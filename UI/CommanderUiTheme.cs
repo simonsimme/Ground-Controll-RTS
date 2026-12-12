@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 
 namespace GroundControlRts;
@@ -102,6 +102,9 @@ internal static class CommanderUiTheme
 
     /// <summary>The refusal banner: a red plate the player cannot mistake for a status line.</summary>
     internal static GUIStyle Alert { get; private set; } = null!;
+
+    /// <summary>The <see cref="Alert"/> banner in green, for good news the player must act on.</summary>
+    internal static GUIStyle GoodAlert { get; private set; } = null!;
 
     /// <summary>Plateless label for markers drawn over the 3D scene. It carries its own dark
     /// halo instead of a background box, because a box big enough to read is a box big enough
@@ -313,6 +316,7 @@ internal static class CommanderUiTheme
             fontSize = 17 + bump,
             alignment = TextAnchor.MiddleCenter,
         };
+        GoodAlert = new GUIStyle(Alert) { normal = { background = primaryTexture, textColor = Color.white } };
         HelpButton = new GUIStyle(ChromeButton);
 
         // No plate of its own: Check draws the box, centred on the row, and this is the label.
@@ -347,6 +351,10 @@ internal static class CommanderUiTheme
             font = title,
             fontSize = 15 + bump,
             alignment = TextAnchor.MiddleCenter,
+
+            // Panel's 8-unit padding leaves no room for the digits in the 22-unit rows this sits in.
+            padding = new RectOffset(4, 4, 0, 0),
+            clipping = TextClipping.Overflow,
         };
 
         BuildSkin();

@@ -9,14 +9,15 @@ using NuclearOption.SavedMission;
 namespace GroundControlRts;
 
 /// <summary>
-/// Per-team nuclear escalation on the duel and Champions. The base game keeps one
-/// <c>MissionManager.currentEscalation</c>, ratcheted to the leading faction's score, and asks it
-/// through the static <c>AllowTactical</c> / <c>AllowStrategic</c>, so the leader's kills unlocked
-/// nukes for the losing side too. Here each faction is cleared by its own <c>factionScore</c> (a
-/// SyncVar, so right on a guest). The static calls carry no faction, so the three callers that have
-/// one set <see cref="askingHq"/> around themselves; anything else is the local UI and falls back to
-/// the local HQ. <c>currentEscalation</c> itself is still written (the leader's score) so nothing
-/// unpatched breaks; the readouts that show it are transpiled to the player's own score.
+/// Per-team nuclear escalation on the duel and Champions, cleared by research only. The base game
+/// keeps one <c>MissionManager.currentEscalation</c>, ratcheted to the leading faction's score, and
+/// asks it through the static <c>AllowTactical</c> / <c>AllowStrategic</c>. Here score clears
+/// nothing: a faction stands at the tactical threshold once it has researched Tactical Clearance
+/// and at the strategic one with Strategic Clearance (STRATEGIC branch). The static calls carry no
+/// faction, so the three callers that have one set <see cref="askingHq"/> around themselves;
+/// anything else is the local UI and falls back to the local HQ. <c>currentEscalation</c> is
+/// still raised to the highest cleared level so nothing unpatched breaks; the readouts that show
+/// it are transpiled to the player's own level.
 /// </summary>
 [HarmonyPatch]
 internal static class CommanderEscalationPatches
@@ -34,7 +35,27 @@ internal static class CommanderEscalationPatches
 
     private static FactionHQ? askingHq;
 
-    private static bool PerTeam => CommanderEnemyCommanderService.IsDuelMission;
+    /// <summary>With research off the base game's shared, score-driven escalation plays as it is.</summary>
+    private static bool PerTeam => CommanderEnemyCommanderService.IsDuelMission && CommanderSettings.ResearchEnabled;
+
+    /// <summary>Host only: a faction just finished a clearance tech. Raises the shared level and
+    /// tells every side, as the base game does when score crosses a threshold.</summary>
+    internal static void OnClearanceResearched(FactionHQ hq, bool strategic)
+    {
+        MissionManager mm = NetworkSceneSingleton<MissionManager>.i;
+        if (!PerTeam || mm == null)
+        {
+            return;
+        }
+
+        float level = strategic ? mm.strategicThreshold : mm.tacticalThreshold;
+        if (level > mm.currentEscalation)
+        {
+            mm.NetworkcurrentEscalation = level;
+        }
+
+        Announce(hq, strategic ? StrategicMessage : TacticalMessage, strategic ? "strategic" : "tactical");
+    }
 
     [HarmonyPatch(typeof(MissionManager), nameof(MissionManager.AllowTactical))]
     [HarmonyPrefix]
@@ -94,39 +115,11 @@ internal static class CommanderEscalationPatches
         askingHq = __state;
     }
 
-    // Clearance messages go to the team that earned it, and a warning to everyone else.
-    [HarmonyPatch(typeof(FactionHQ), nameof(FactionHQ.SetScore))]
-    [HarmonyPrefix]
-    private static void SetScorePrefix(FactionHQ __instance, out float __state)
-    {
-        __state = __instance.factionScore;
-    }
-
     [HarmonyPatch(typeof(FactionHQ), "CheckEscalation")]
     [HarmonyPrefix]
     private static bool CheckEscalationPrefix()
     {
         return !PerTeam;
-    }
-
-    [HarmonyPatch(typeof(FactionHQ), nameof(FactionHQ.SetScore))]
-    [HarmonyPostfix]
-    private static void SetScorePostfix(FactionHQ __instance, float __state)
-    {
-        MissionManager mm = NetworkSceneSingleton<MissionManager>.i;
-        if (!PerTeam || mm == null || !__instance.IsServer)
-        {
-            return;
-        }
-
-        float score = __instance.factionScore;
-        if (score > mm.currentEscalation)
-        {
-            mm.NetworkcurrentEscalation = score;
-        }
-
-        Announce(__instance, __state, score, mm.tacticalThreshold, TacticalMessage, "tactical");
-        Announce(__instance, __state, score, mm.strategicThreshold, StrategicMessage, "strategic");
     }
 
     private static bool Answer(bool strategic, ref bool __result)
@@ -137,8 +130,8 @@ internal static class CommanderEscalationPatches
             return true;
         }
 
-        float score = ScoreOf(askingHq ?? CommanderGameAccess.GetLocalHq(), mm);
-        __result = score >= (strategic ? mm.strategicThreshold : mm.tacticalThreshold);
+        FactionHQ? hq = askingHq ?? CommanderGameAccess.GetLocalHq();
+        __result = CommanderEconomyService.HasTech(hq, strategic ? CommanderTech.StrategicClearance : CommanderTech.TacticalClearance);
         return false;
     }
 
@@ -151,10 +144,11 @@ internal static class CommanderEscalationPatches
         }
     }
 
-    private static void Announce(FactionHQ hq, float before, float after, float threshold, string own, string level)
+    // Clearance messages go to the team that earned it, and a warning to everyone else.
+    private static void Announce(FactionHQ hq, string own, string level)
     {
         MessageManager messages = NetworkSceneSingleton<MessageManager>.i;
-        if (messages == null || before >= threshold || after < threshold)
+        if (messages == null)
         {
             return;
         }
@@ -165,9 +159,17 @@ internal static class CommanderEscalationPatches
         }
     }
 
+    /// <summary>The faction's escalation: the threshold its clearance research has reached, else none.</summary>
     private static float ScoreOf(FactionHQ? hq, MissionManager mm)
     {
-        return hq != null ? hq.factionScore : mm.currentEscalation;
+        if (hq == null)
+        {
+            return mm.currentEscalation;
+        }
+
+        return CommanderEconomyService.HasTech(hq, CommanderTech.StrategicClearance) ? mm.strategicThreshold
+            : CommanderEconomyService.HasTech(hq, CommanderTech.TacticalClearance) ? mm.tacticalThreshold
+            : 0f;
     }
 
     private static float ForPlayer(MissionManager mm)

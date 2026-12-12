@@ -9,6 +9,7 @@ namespace GroundControlRts;
 /// one, until it is lost or the player gives it another order. Its own pilot back home pays
 /// <see cref="RescueRewardFunds"/>; an enemy pilot is interrogated, which puts every enemy unit
 /// within <see cref="IntelRadiusMeters"/> of where he was picked up on the faction's radar, once.
+/// The INTEL rescue techs scale the pay and radius, hold the contacts and bank research points.
 /// </summary>
 /// <remarks>
 /// The pickup is the sling lift's (<see cref="CommanderSlingLiftService.TryStartRescue"/>) and the
@@ -23,6 +24,12 @@ internal sealed class CommanderRecoveryService : ICommanderTickPersistent, IComm
     internal const float RescueRewardFunds = 20f;
 
     internal const float IntelRadiusMeters = 25000f;
+
+    /// <summary>Follow-Up Leads: how long a given-away unit stays on radar, per level.</summary>
+    private const float LeadSecondsPerLevel = 20f;
+
+    /// <summary>Debriefing: research points per interrogated pilot.</summary>
+    private const float DebriefPoints = 100f;
 
     private const float TickSeconds = 1f;
 
@@ -363,6 +370,7 @@ internal sealed class CommanderRecoveryService : ICommanderTickPersistent, IComm
         int interrogated = 0;
         int revealed = 0;
         bool draft = CommanderDraftService.IsDraftMission;
+        float reward = RescueRewardFunds * CommanderEconomyService.GetResearchFactor(hq, CommanderTech.CombatSearchAndRescue);
         string airframes = string.Empty;
         for (int i = 0; i < duty.Aboard.Count; i++)
         {
@@ -379,7 +387,7 @@ internal sealed class CommanderRecoveryService : ICommanderTickPersistent, IComm
                 }
                 else if (!draft)
                 {
-                    hq.AddFunds(RescueRewardFunds);
+                    hq.AddFunds(reward);
                 }
 
                 rescued++;
@@ -398,7 +406,7 @@ internal sealed class CommanderRecoveryService : ICommanderTickPersistent, IComm
             ? string.Empty
             : !draft
                 ? $"{label} brought {rescued} pilot{(rescued == 1 ? string.Empty : "s")} home to {where}: "
-                    + $"+{CommanderEconomyService.FundsLabel(RescueRewardFunds * rescued)}."
+                    + $"+{CommanderEconomyService.FundsLabel(reward * rescued)}."
                 : airframes.Length > 0
                     ? $"{label} brought {rescued} pilot{(rescued == 1 ? string.Empty : "s")} home to {where}: back in stock {airframes}."
                     : $"{label} brought {rescued} pilot{(rescued == 1 ? string.Empty : "s")} home to {where}.";
@@ -406,6 +414,11 @@ internal sealed class CommanderRecoveryService : ICommanderTickPersistent, IComm
         {
             text += (text.Length > 0 ? " " : string.Empty)
                 + $"Captured pilot interrogated at {where}: {revealed} enemy positions on radar.";
+            if (CommanderEconomyService.HasTech(hq, CommanderTech.Debriefing))
+            {
+                CommanderEconomyService.AddResearchPoints(hq, DebriefPoints * interrogated);
+                text += $" Debriefing: +{CommanderEconomyService.PointsLabel(DebriefPoints * interrogated)}.";
+            }
         }
 
         CommanderPlugin.Log.LogInfo($"Recovery: {text}");
@@ -428,6 +441,8 @@ internal sealed class CommanderRecoveryService : ICommanderTickPersistent, IComm
     private static int RevealAround(FactionHQ hq, GlobalPosition center)
     {
         int count = 0;
+        float radius = IntelRadiusMeters * CommanderEconomyService.GetResearchFactor(hq, CommanderTech.InterrogationTechniques);
+        float hold = LeadSecondsPerLevel * CommanderEconomyService.GetTechLevel(hq, CommanderTech.FollowUpLeads);
         foreach (FactionHQ other in FactionRegistry.GetAllHQs())
         {
             if (other == null || ReferenceEquals(other, hq) || other.factionUnits == null)
@@ -442,9 +457,10 @@ internal sealed class CommanderRecoveryService : ICommanderTickPersistent, IComm
                     && !unit.disabled
                     && unit is not PilotDismounted
                     && unit is not Missile
-                    && HorizontalDistance(unit.GlobalPosition(), center) <= IntelRadiusMeters)
+                    && HorizontalDistance(unit.GlobalPosition(), center) <= radius)
                 {
                     hq.RpcUpdateTrackingInfo(id);
+                    CommanderEconomyService.HoldContact(hq, id, hold);
                     count++;
                 }
             }

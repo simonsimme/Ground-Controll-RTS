@@ -6,6 +6,8 @@ namespace GroundControlRts;
 internal sealed class CommanderInputController
 {
     private const float DoubleClickSeconds = 0.35f;
+    private const float RotateRepeatDelay = 0.25f;
+    private const float RotateStepSeconds = 1f / 120f;
 
     private readonly CommanderOverlayUi overlayUi;
     private readonly CommanderSelectionService selectionService;
@@ -20,6 +22,7 @@ internal sealed class CommanderInputController
     private CommanderPovCrewUi? povCrewUi;
     private Unit? lastClickedUnit;
     private float lastClickAt;
+    private float rotateHeldSeconds;
     private bool suppressPrimaryRelease;
     private bool primaryPressOverUi;
     private bool typedLastFrame;
@@ -246,9 +249,20 @@ internal sealed class CommanderInputController
             moveService.StopSelectedUnits();
         }
 
+        // A tap turns 1 degree; held, it keeps turning in 1 degree steps. Shift turns the other way.
+        float rotateStep = Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift) ? -1f : 1f;
         if (economyService.AwaitingPlacement && CommanderShortcutInput.IsDown(CommanderSettings.RotateBuilding))
         {
-            economyService.RotatePlacement(45f);
+            economyService.RotatePlacement(rotateStep);
+            rotateHeldSeconds = -RotateRepeatDelay;
+        }
+        else if (economyService.AwaitingPlacement && CommanderShortcutInput.IsPressed(CommanderSettings.RotateBuilding))
+        {
+            rotateHeldSeconds += Time.unscaledDeltaTime;
+            for (; rotateHeldSeconds >= RotateStepSeconds; rotateHeldSeconds -= RotateStepSeconds)
+            {
+                economyService.RotatePlacement(rotateStep);
+            }
         }
 
         if (CommanderShortcutInput.IsDown(CommanderSettings.CancelBlueprint))
@@ -355,7 +369,8 @@ internal sealed class CommanderInputController
             || spawnService.AwaitingRallyPointSelection
             || CommanderNavalPurchaseService.Instance?.AwaitingRallySelection == true
             || CommanderSlingLiftService.Instance?.AwaitingSelection == true
-            || CommanderAreaFire.AwaitingTarget;
+            || CommanderAreaFire.AwaitingTarget
+            || CommanderGroupControl.AwaitingTarget;
     }
 
     private bool TryHandlePlacementClick(Vector2 mousePosition, bool overMap)
@@ -376,6 +391,15 @@ internal sealed class CommanderInputController
             CommanderNavalPurchaseService.Instance?.CancelRallySelection();
             CommanderSlingLiftService.Instance?.CancelSelection();
             CommanderAreaFire.Cancel();
+            CommanderGroupControl.Cancel();
+            return true;
+        }
+
+        // GROUP CONTROL's target pick: a hostile unit in the world, or near the click on the map.
+        if (CommanderGroupControl.AwaitingTarget
+            && CommanderShortcutInput.IsDown(CommanderSettings.PrimaryAction))
+        {
+            CommanderGroupControl.Pick(mousePosition, overMap, CommanderShortcutInput.IsPressed(CommanderSettings.QueueWaypoint));
             return true;
         }
 
@@ -495,6 +519,13 @@ internal sealed class CommanderInputController
             return;
         }
 
+        // Builders on a blueprint build it, even when a unit icon (often a builder parked there) is under the cursor.
+        bool append = CommanderShortcutInput.IsPressed(CommanderSettings.QueueWaypoint);
+        if (CommanderEconomyService.Instance?.TryAssignBuilders(selectionService.SelectedUnits, position, append) == true)
+        {
+            return;
+        }
+
         Unit? attackTarget = null;
         if (TryGetMapUnitUnderCursor(dynamicMap, out Unit hoveredUnit))
         {
@@ -511,6 +542,6 @@ internal sealed class CommanderInputController
             }
         }
 
-        moveService.IssueOrderAt(position, attackTarget, CommanderShortcutInput.IsPressed(CommanderSettings.QueueWaypoint));
+        moveService.IssueOrderAt(position, attackTarget, append);
     }
 }

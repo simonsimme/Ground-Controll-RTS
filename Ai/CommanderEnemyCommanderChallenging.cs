@@ -373,7 +373,7 @@ internal sealed partial class CommanderEnemyCommanderService
     private int NoteReserve(FactionHQ hq)
     {
         int waiting = 0;
-        foreach (KeyValuePair<VehicleDefinition, FactionHQ.RuntimeSupply> entry in hq.VehicleSupply)
+        foreach (KeyValuePair<VehicleDefinition, FactionHQ.RuntimeSupply> entry in CommanderBaseScope.VehicleReserveOf(hq))
         {
             for (int i = 0; entry.Key != null && i < entry.Value.Count; i++)
             {
@@ -392,12 +392,12 @@ internal sealed partial class CommanderEnemyCommanderService
         opposition.Clear();
         oppositionWeight = 0f;
         oppositionAircraft = 0;
-        if (opponent.factionUnits == null)
+        if (CommanderBaseScope.UnitsOf(opponent) == null)
         {
             return;
         }
 
-        foreach (PersistentID id in opponent.factionUnits)
+        foreach (PersistentID id in CommanderBaseScope.UnitsOf(opponent))
         {
             if (!id.TryGetUnit(out Unit unit)
                 || unit == null

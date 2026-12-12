@@ -58,6 +58,9 @@ internal static class CommanderWindowScale
     private static bool resizingSize;
     private static Vector2 resizeStartSize;
 
+    /// <summary>Resizing from a bottom-left grip: the window's right side stays here, in GUI units.</summary>
+    private static float resizeRightEdge = -1f;
+
     private static int draggingId;
     private static Vector2 dragOffset;
 
@@ -177,11 +180,6 @@ internal static class CommanderWindowScale
         Rect result = GUI.Window(id, rect, Wrap(id, draw), title, CommanderUiTheme.Window);
         GUI.matrix = previous;
 
-        if (extentId == id && extentRightEdge >= 0f)
-        {
-            result.x = extentRightEdge - (Section(id, WidthSlot) * scale);
-        }
-
         // Unity's own title drag works in the window's scaled space, so a scaled window would
         // drift off the cursor. Once it starts moving, pin its corner to the cursor instead.
         if (result.position != rect.position || draggingId == id)
@@ -194,6 +192,17 @@ internal static class CommanderWindowScale
             }
 
             result.position = mouse - dragOffset;
+        }
+
+        // After the drag check: moving x to hold the right side would read as a title drag.
+        scale = Get(id);
+        if (extentId == id && extentRightEdge >= 0f)
+        {
+            result.x = extentRightEdge - (Section(id, WidthSlot) * scale);
+        }
+        else if (resizingId == id && resizeRightEdge >= 0f)
+        {
+            result.x = resizeRightEdge - ((resizingSize ? Section(id, WidthSlot) : result.width) * scale);
         }
 
         return result;
@@ -217,6 +226,21 @@ internal static class CommanderWindowScale
         return id == CommanderSupplyHeliUi.WindowId ? CommanderAirCommandUi.WindowId : id;
     }
 
+    /// <summary>
+    /// The grip sits in the bottom corner that faces the middle of the screen, so it never ends up in
+    /// a screen corner: a window on the right half gets it bottom-left and grows leftward. It follows
+    /// the window when moved, but holds still while being dragged.
+    /// </summary>
+    private static bool GripOnLeft(int id)
+    {
+        if (resizingId == id)
+        {
+            return resizeRightEdge >= 0f;
+        }
+
+        return Rects.TryGetValue(id, out Rect rect) && rect.x + (rect.width * Get(id) * 0.5f) > CommanderUiScale.Width * 0.5f;
+    }
+
     private static void TickPointer(int id, Rect rect)
     {
         if (Input.GetMouseButton(0))
@@ -224,12 +248,19 @@ internal static class CommanderWindowScale
             if (resizingId == id)
             {
                 Vector2 delta = CommanderUiScale.ScreenToGui(Input.mousePosition) - resizeStartMouse;
+                bool leftGrip = resizeRightEdge >= 0f;
+                if (leftGrip)
+                {
+                    delta.x = -delta.x;
+                }
+
                 if (resizingSize)
                 {
                     // Stops at the screen edge, as the edges do, or the clamp would slide the window.
                     float scale = Get(id);
                     Vector2 min = MinSizes[id];
-                    Extents[(id, WidthSlot)] = Mathf.Clamp(resizeStartSize.x + (delta.x / scale), min.x, Mathf.Max(min.x, (CommanderUiScale.Width - 12f - rect.x) / scale));
+                    float maxWidth = leftGrip ? resizeRightEdge - 12f : CommanderUiScale.Width - 12f - rect.x;
+                    Extents[(id, WidthSlot)] = Mathf.Clamp(resizeStartSize.x + (delta.x / scale), min.x, Mathf.Max(min.x, maxWidth / scale));
                     Extents[(id, HeightSlot)] = Mathf.Clamp(resizeStartSize.y + (delta.y / scale), min.y, Mathf.Max(min.y, (CommanderUiScale.Height - 12f - rect.y) / scale));
                 }
                 else
@@ -252,6 +283,7 @@ internal static class CommanderWindowScale
             Save();
         }
 
+        resizeRightEdge = resizingId == id ? -1f : resizeRightEdge;
         resizingId = resizingId == id ? 0 : resizingId;
         draggingId = draggingId == id ? 0 : draggingId;
     }
@@ -334,10 +366,12 @@ internal static class CommanderWindowScale
             Rect known = Rects.TryGetValue(windowId, out Rect stored) ? stored : default;
             Vector2 size = known.size;
             bool edges = MinSizes.TryGetValue(windowId, out Vector2 min);
-            Rect left = new(0f, TitleHeight, EdgeSize, size.y - TitleHeight - EdgeSize);
-            Rect right = new(size.x - EdgeSize, TitleHeight, EdgeSize, size.y - TitleHeight - GripSize - 2f);
-            Rect bottom = new(0f, size.y - EdgeSize, size.x - GripSize - 2f, EdgeSize);
-            Rect grip = new(size.x - GripSize - 2f, size.y - GripSize - 2f, GripSize, GripSize);
+            bool leftGrip = GripOnLeft(windowId);
+            float gripRoom = GripSize + 2f;
+            Rect left = new(0f, TitleHeight, EdgeSize, size.y - TitleHeight - (leftGrip ? gripRoom : EdgeSize));
+            Rect right = new(size.x - EdgeSize, TitleHeight, EdgeSize, size.y - TitleHeight - (leftGrip ? EdgeSize : gripRoom));
+            Rect bottom = new(leftGrip ? gripRoom : 0f, size.y - EdgeSize, size.x - gripRoom, EdgeSize);
+            Rect grip = new(leftGrip ? 2f : size.x - gripRoom, size.y - gripRoom, GripSize, GripSize);
 
             // Pressed before the window draws, unlike the plain grip: the AIR window's scroll bar
             // runs down the right edge into the corner and would take the press otherwise. An edge
@@ -415,11 +449,15 @@ internal static class CommanderWindowScale
         }
         else if (current.button == 0)
         {
+            bool leftGrip = GripOnLeft(id);
             resizingId = id;
             resizeStartScale = Get(id);
             resizeStartMouse = CommanderUiScale.ScreenToGui(Input.mousePosition);
             resizingSize = !current.control && MinSizes.ContainsKey(id);
             resizeStartSize = resizingSize ? Rects[id].size : Vector2.zero;
+            resizeRightEdge = leftGrip && Rects.TryGetValue(id, out Rect known)
+                ? known.x + (known.width * resizeStartScale)
+                : -1f;
         }
 
         current.Use();

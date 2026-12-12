@@ -56,6 +56,16 @@ internal sealed class CommanderModeController : MonoBehaviour
         Activate();
     }
 
+    /// <summary>
+    /// The player's own new aircraft is about to take the camera. RTS mode has to be gone before
+    /// that: while it is open <c>SetFollowingUnit</c> is blocked, so the game's cockpit switch would
+    /// enter a cockpit with no aircraft behind it and the player could not fly.
+    /// </summary>
+    internal void EndForLocalAircraftSpawn(Aircraft aircraft)
+    {
+        Deactivate($"new local aircraft '{aircraft.name}' spawning", restorePreviousCamera: false);
+    }
+
     private static bool IsInGame()
     {
         return GameManager.gameState is GameState.SinglePlayer or GameState.Multiplayer;

@@ -161,6 +161,12 @@ internal static class CommanderUnitCap
     /// </summary>
     internal static bool IsFull(FactionHQ? hq, bool tellPlayer = true)
     {
+        // A hired commander's own cap, set on its row: its buy review and launches stop there.
+        if (CommanderBaseScope.Covers(hq) && CommanderBaseScope.IsAtHiredCap())
+        {
+            return true;
+        }
+
         if (!Enabled || hq == null || hq.factionUnits == null)
         {
             return false;

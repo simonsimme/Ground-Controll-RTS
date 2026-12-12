@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
 using RoadPathfinding;
@@ -95,6 +95,9 @@ internal sealed class CommanderBuildPreview
     private static readonly float[] PavementEdges = new float[32];
 
     private static readonly RaycastHit[] PavementHits = new RaycastHit[16];
+
+    /// <summary>The pavement under the footprint the last <see cref="IsFootprintPaved"/> found.</summary>
+    private static readonly HashSet<Collider> PavedColliders = new();
 
     /// <summary>Padded road bounding boxes, rebuilt when the level's road network changes. Static
     /// because the home guard's post search asks the same question with no preview instance.</summary>
@@ -264,7 +267,7 @@ internal sealed class CommanderBuildPreview
             return true;
         }
 
-        return CommanderEconomyService.IsNearBuiltTower(hq, target);
+        return CommanderEconomyService.IsNearBuiltTower(hq, target) || CommanderEconomyService.IsSeaBaseSite(hq, target);
     }
 
     /// <summary>
@@ -430,9 +433,9 @@ internal sealed class CommanderBuildPreview
     /// <summary>What <see cref="IsPavement"/> saw: P pavement, T terrain on top, H too high over the
     /// ground, S not flat, U no game assets yet. <paramref name="top"/> is the top
     /// non-terrain surface.</summary>
-    internal static char SurfaceKind(GlobalPosition point, out string top)
+    internal static char SurfaceKind(GlobalPosition point, out Collider? top)
     {
-        top = string.Empty;
+        top = null;
         if (GameAssets.i == null)
         {
             return 'U';
@@ -473,7 +476,14 @@ internal sealed class CommanderBuildPreview
         }
 
         RaycastHit hit = PavementHits[best];
-        top = $"{hit.collider.name} {hit.point.y - terrainY:0.0} m up, normal {hit.normal.y:0.000}";
+        top = hit.collider;
+
+        // An airfield's pavement is one mesh laid in a hole cut in the terrain collider, so under it
+        // the ray finds no terrain and the sea made a taxiway look 135 m up, a roof.
+        if (terrainY <= Datum.LocalSeaY)
+        {
+            terrainY = Mathf.Max(terrainY, CommanderGameAccess.SnapToTerrain(point).ToLocalPosition().y);
+        }
 
         // The map's road meshes are named for their terrain tile (terrain2_roads69) and stand well
         // above the terrain collider under them (16-20 m on Heartland's highway grid), so the name,
@@ -820,6 +830,35 @@ internal sealed class CommanderBuildPreview
     }
 
     /// <summary>
+    /// True when the middle, corners and edge middles of the footprint are all map pavement: an
+    /// apron or taxiway the hangar or pad can stand on as it is, with no floor or ramp of the mod's.
+    /// The pavement colliders seen go in <see cref="PavedColliders"/>, so the site check does not
+    /// read the ground it stands on as a map building.
+    /// </summary>
+    internal bool IsFootprintPaved(BuildingDefinition candidate, GlobalPosition target, Quaternion rotation)
+    {
+        PavedColliders.Clear();
+        Vector3 half = GetFootprint(candidate);
+        Vector3 middle = GetFootprintCentre(candidate) + candidate.spawnOffset;
+        for (int x = -1; x <= 1; x++)
+        {
+            for (int z = -1; z <= 1; z++)
+            {
+                Vector3 offset = rotation * new Vector3(middle.x + (x * half.x), 0f, middle.z + (z * half.z));
+                if (SurfaceKind(new GlobalPosition(target.x + offset.x, target.y, target.z + offset.z), out Collider? top) != 'P')
+                {
+                    PavedColliders.Clear();
+                    return false;
+                }
+
+                PavedColliders.Add(top!);
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
     /// The ground a building at <paramref name="target"/> is put down on: the terrain under its
     /// middle, or for a hangar the level floor over its whole footprint.
     /// </summary>
@@ -827,7 +866,9 @@ internal sealed class CommanderBuildPreview
     {
         return CommanderBuiltHangar.HasFloor(candidate)
             ? CommanderBuiltHangar.GetFloorGround(this, candidate, target, rotation, out _)
-            : CommanderGameAccess.SnapToTerrain(target);
+            : CommanderBuiltHangar.IsHangar(candidate) && IsPavement(target)
+                ? new GlobalPosition(target.x, GetSurfaceY(target), target.z)
+                : CommanderGameAccess.SnapToTerrain(target);
     }
 
     /// <summary>
@@ -843,7 +884,12 @@ internal sealed class CommanderBuildPreview
     {
         site = cursor;
         rotation = Rotation;
-        if (!CommanderBuiltHangar.IsHangar(candidate) || !TryGetDoor(candidate, out _, out Vector3 door))
+
+        // Wholly on an apron or taxiway it stands where the player put it. A highway is pavement
+        // too, and off that it still snaps.
+        if (!CommanderBuiltHangar.IsHangar(candidate)
+            || !TryGetDoor(candidate, out _, out Vector3 door)
+            || (IsFootprintPaved(candidate, cursor, Rotation) && !IsFootprintOnRoad(candidate, cursor, Rotation, RoadClearanceMeters)))
         {
             return false;
         }
@@ -918,6 +964,19 @@ internal sealed class CommanderBuildPreview
         if (((cursor.x - onRoad.x) * side.x) + ((cursor.z - onRoad.z) * side.z) < 0f)
         {
             side = -side;
+        }
+
+        // Through a junction the road data turns on a curve while the pavement keeps its square
+        // corners, so a hangar snapped to the curve stood askew. On a paved road the pavement's edge
+        // sets the facing; the centreline only keeps the clearance.
+        if (IsPavement(onRoad)
+            && TrySnapToPavement(cursor, door, front, out GlobalPosition edgeSite, out Quaternion edgeRotation)
+            && Vector3.Dot(pavementNormal, side) < 0f)
+        {
+            float off = ((onRoad.x - edgeSite.x) * pavementNormal.x) + ((onRoad.z - edgeSite.z) * pavementNormal.z);
+            site = edgeSite - (pavementNormal * Mathf.Max(0f, setback - off));
+            rotation = edgeRotation;
+            return true;
         }
 
         // A highway's pavement reaches well past the clearance, which left the hangar standing on it
@@ -1136,6 +1195,16 @@ internal sealed class CommanderBuildPreview
         return reach;
     }
 
+    /// <summary>Where the prefab's pivot will stand: SpawnBuilding places it at ground + rotation *
+    /// spawnOffset, so the picture and the blueprint's blocker do too.</summary>
+    internal Vector3 GetBlueprintOrigin(BuildingDefinition candidate, GlobalPosition target, Quaternion rotation)
+    {
+        GlobalPosition ground = CommanderBuiltHangar.HasFloor(candidate) || CommanderBuiltHangar.IsHangar(candidate)
+            ? GetBuildGround(candidate, target, rotation)
+            : target;
+        return ground.ToLocalPosition() + (rotation * candidate.spawnOffset);
+    }
+
     /// <summary>
     /// A placed blueprint: the see-through outline where the building will stand, and the building
     /// itself in its own materials, sunk into the ground by the share still to be built. The terrain
@@ -1145,12 +1214,7 @@ internal sealed class CommanderBuildPreview
     {
         blueprintBlock.SetColor("_BaseColor", BlueprintTint);
         blueprintBlock.SetColor("_Color", BlueprintTint);
-
-        // SpawnBuilding places the prefab at ground + rotation * spawnOffset, so the picture does too.
-        GlobalPosition ground = CommanderBuiltHangar.HasFloor(candidate)
-            ? CommanderBuiltHangar.GetFloorGround(this, candidate, target, rotation, out _)
-            : target;
-        Vector3 origin = ground.ToLocalPosition() + (rotation * candidate.spawnOffset);
+        Vector3 origin = GetBlueprintOrigin(candidate, target, rotation);
         DrawParts(candidate, origin, rotation, blueprintBlock);
         if (progress > 0f)
         {
@@ -1677,9 +1741,18 @@ internal sealed class CommanderBuildPreview
             return false;
         }
 
+        // A hangar or pad wholly on an apron or taxiway stands on the pavement as it is: no taxiway
+        // rule, and the pavement under it is ground, not a map building.
+        bool hangar = CommanderBuiltHangar.IsHangar(candidate);
+        bool paved = hangar && !dock && IsFootprintPaved(candidate, target, rotation);
+        if (paved)
+        {
+            target = new GlobalPosition(target.x, GetSurfaceY(target), target.z);
+        }
+
         // The site is snapped to the ground, and over water that is the seabed: the enemy's dart
         // once put an AA emplacement on the sea floor, where nothing could reach it.
-        if (!dock && CommanderGameAccess.IsBelowSeaLevel(target))
+        if (!dock && !paved && CommanderGameAccess.IsBelowSeaLevel(target))
         {
             reason = "Blocked: that is water.";
             return false;
@@ -1730,7 +1803,7 @@ internal sealed class CommanderBuildPreview
                 return false;
             }
 
-            if (occupant == null && IsMapStructure(hit))
+            if (occupant == null && IsMapStructure(hit) && !(paved && PavedColliders.Contains(hit!)))
             {
                 reason = "Blocked by a building.";
                 return false;
@@ -1746,9 +1819,8 @@ internal sealed class CommanderBuildPreview
 
         // A hangar is measured from its walls on a taxiway, the way it is on a road, because beside
         // the taxiway is where it belongs. Runways keep the wide margin for everything.
-        bool hangar = CommanderBuiltHangar.IsHangar(candidate);
         if (IsOnAirfieldSurface(target, span + RunwayClearanceMeters, taxiways: !hangar)
-            || (hangar && IsFootprintOnRoad(candidate, target, rotation, TaxiClearanceMeters, taxiways: true)))
+            || (hangar && !paved && IsFootprintOnRoad(candidate, target, rotation, TaxiClearanceMeters, taxiways: true)))
         {
             reason = "Blocked: that is a runway or taxiway.";
             return false;

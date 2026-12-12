@@ -46,6 +46,11 @@ internal sealed class CommanderDirectPathService : ICommanderResetSession
         }
     }
 
+    internal static bool IsOffRoad(GroundVehicle vehicle)
+    {
+        return Instance?.directRouteVehicles.Contains(vehicle) == true;
+    }
+
     internal static void Forget(GroundVehicle? vehicle)
     {
         if (Instance != null && vehicle != null)

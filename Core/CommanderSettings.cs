@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using BepInEx.Configuration;
 using UnityEngine;
 
@@ -34,6 +34,10 @@ internal static class CommanderSettings
     // Off by default. On, no base changes hands: the capture bar never moves, the player gets no
     // capture orders and the AI commanders only attack and defend.
     internal static bool DisableCapture { get => CommanderMapSettings.OverrideBool(CommanderMapSettings.CaptureOffPrefix) ?? Get("Gameplay", "DisableCapture", false); set => Set("Gameplay", "DisableCapture", value); }
+
+    // On by default. Off, there are no labs or techs, and nuclear weapons are cleared by the
+    // game's own escalation score, as in the base game.
+    internal static bool ResearchEnabled { get => CommanderMapSettings.OverrideBool(CommanderMapSettings.ResearchPrefix) ?? Get("Gameplay", "ResearchEnabled", true); set => Set("Gameplay", "ResearchEnabled", value); }
 
     internal static bool DisableFriendlyAi { get => CommanderMapSettings.OverrideBool(CommanderMapSettings.FriendlyAiOffPrefix) ?? Get("Gameplay", "DisableFriendlyAi", false); set => Set("Gameplay", "DisableFriendlyAi", value); }
 
@@ -126,6 +130,9 @@ internal static class CommanderSettings
     // A new key since the UI went to native scale (was UI/TacticalMapSize, in 2/3-scale units).
     internal static float TacticalMapSize { get => Get("UI", "TacticalMapPixels", 540f); set => Set("UI", "TacticalMapPixels", value); }
 
+    // The compact map is no longer square: this is its width, TacticalMapSize its height.
+    internal static float TacticalMapWidth { get => Get("UI", "TacticalMapWidthPixels", TacticalMapSize); set => Set("UI", "TacticalMapWidthPixels", value); }
+
     // Renamed from MapDragSensitivity because the meaning changed: the pan is now driven by real
     // cursor pixels against the map's on-screen scale, so 1.0 means the map sticks to the cursor.
     // A rename is the only way to reissue a default, since BepInEx keeps whatever is in the file.
@@ -217,11 +224,6 @@ internal static class CommanderSettings
 
     internal static bool AlertWindow { get => Get("UI", "AlertWindow", true); set => Set("UI", "AlertWindow", value); }
 
-    // 1 MATCHED, 2 MISSION FUNDS (0, the retired AUTO, plays as MATCHED). OFF is never saved:
-    // it lasts one match (CommanderEnemyCommanderService.OffThisMatch), so the duel always opens
-    // with an opponent.
-    internal static int EnemyCommanderMode { get => CommanderMapSettings.OverrideInt(CommanderMapSettings.EnemyModePrefix) ?? Get("Gameplay", "EnemyCommanderMode", 0); set => Set("Gameplay", "EnemyCommanderMode", CommanderMapSettings.FollowInMatch(CommanderMapSettings.EnemyModePrefix, value)); }
-
     /// <summary>Which missions get AI commanders: 0 the Ground Control missions (and Carrier Duel)
     /// only, 1 the other side on every mission, base game and custom alike, 2 every side, the host's
     /// own included. See <c>CommanderEnemyCommanderService.AiCommanders</c>.</summary>
@@ -288,8 +290,10 @@ internal static class CommanderSettings
     // repairTime makes this tens of minutes, which reads as a repair that never finishes.
     internal static float RepairSeconds { get => Get("Economy", "RepairSeconds", 240f); set => Set("Economy", "RepairSeconds", value); }
 
-    // Seconds one repair vehicle takes to put up a building; two on site take half as long.
-    internal static float ConstructionSeconds { get => Get("Economy", "ConstructionSeconds", 5f); set => Set("Economy", "ConstructionSeconds", value); }
+    // Seconds one repair vehicle takes to put up a building 20 m across. A smaller one is quicker
+    // (down to half), a bigger one slower (up to five times), and two on site take half as long.
+    // New key so existing configs drop the old flat 5 s.
+    internal static float ConstructionSeconds { get => Get("Economy", "ConstructionSeconds20m", 45f); set => Set("Economy", "ConstructionSeconds20m", value); }
 
     // Both commanders may only build within this distance of an airbase their faction holds.
     internal static float BuildRadiusKm { get => CommanderMapSettings.Override(CommanderMapSettings.BuildRadiusPrefix) ?? Get("Economy", "BuildRadiusKm", 2.5f); set => Set("Economy", "BuildRadiusKm", value); }
@@ -394,6 +398,8 @@ internal static class CommanderSettings
 
     internal static KeyboardShortcut OpenNaval { get => GetShortcut("OpenNaval", KeyCode.V, "Open or close the ship purchase window."); set => Set("Keybinds", "OpenNaval", value); }
 
+    internal static KeyboardShortcut OpenResearch { get => GetShortcut("OpenResearch", KeyCode.R, "Open or close the RESEARCH tech tree. While placing a building R rotates it instead."); set => Set("Keybinds", "OpenResearch", value); }
+
     internal static KeyboardShortcut OpenOrderOfBattle { get => GetShortcut("OpenOrderOfBattle", KeyCode.O, "Open or close the ORDER OF BATTLE window."); set => Set("Keybinds", "OpenOrderOfBattle", value); }
 
     internal static KeyboardShortcut ToggleTacticalMap { get => GetShortcut("ToggleTacticalMap", KeyCode.J, "Open or close the tactical map."); set => Set("Keybinds", "ToggleTacticalMap", value); }
@@ -432,7 +438,7 @@ internal static class CommanderSettings
 
     internal static KeyboardShortcut ClearSelection { get => GetShortcut("ClearSelection", KeyCode.C, "Deselect everything."); set => Set("Keybinds", "ClearSelection", value); }
 
-    internal static KeyboardShortcut RotateBuilding { get => GetShortcut("RotateBuilding", KeyCode.R, "While placing a building, turn it 45 degrees."); set => Set("Keybinds", "RotateBuilding", value); }
+    internal static KeyboardShortcut RotateBuilding { get => GetShortcut("RotateBuilding", KeyCode.R, "While placing a building, tap to turn it 1 degree, hold to keep turning."); set => Set("Keybinds", "RotateBuilding", value); }
 
     internal static KeyboardShortcut CancelBlueprint { get => GetShortcut("CancelBlueprint", KeyCode.Delete, "Over one of your blueprints, cancel it for a full refund."); set => Set("Keybinds", "CancelBlueprint", value); }
 
@@ -486,6 +492,10 @@ internal static class CommanderSettings
     /// <summary>Hides the generated role and base-game standard presets, so the PRESETS list holds
     /// only the player's own saved loadouts.</summary>
     internal static bool AirHideBuiltInPresets { get => Get("Air Command", "HideBuiltInPresets", false); set => Set("Air Command", "HideBuiltInPresets", value); }
+
+    /// <summary>Saved group presets from the depot's GROUP PRESETS window, one per line: name, F (free send)
+    /// or W (wait for all), then <c>vehicleKey;x;z</c> per vehicle, tab separated.</summary>
+    internal static string ConvoyPresets { get => Get("Depot", "ConvoyPresets", string.Empty); set => Set("Depot", "ConvoyPresets", value); }
 
     // The last army this player took into a Ground Control Draft battle, for the draft screen's LOAD LAST.
     internal static string DraftLastPicks { get => Get("Draft", "LastPicks", string.Empty); set => Set("Draft", "LastPicks", value); }
@@ -555,12 +565,12 @@ internal static class CommanderSettings
         _ = FormationCohesionMeters;
         _ = CombatAlerts;
         _ = AlertWindow;
-        _ = EnemyCommanderMode;
         _ = EnemyCommanderHumanTeams;
         _ = AiCommanders;
         _ = EnemyDifficulty;
         _ = ForceGodDifficulty;
         _ = TacticalMapSize;
+        _ = TacticalMapWidth;
         _ = MapDragSpeed;
         _ = MapZoomSpeed;
         _ = LeviathanFlesh;
@@ -626,6 +636,7 @@ internal static class CommanderSettings
         _ = AirLoadoutPresetOrder;
         _ = AirHideBuiltInPresets;
         _ = DraftLastPicks;
+        _ = ConvoyPresets;
     }
 
     private static KeyboardShortcut GetShortcut(string key, KeyCode defaultKey, string description)

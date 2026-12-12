@@ -67,6 +67,7 @@ internal static class CommanderFactionVehiclePatches
     [HarmonyPrefix]
     private static void UnitStartServerPrefix(Unit __instance)
     {
+        CommanderBaseScope.NoteSpawned(__instance);
         CommanderFreeAiPilots.NotifyFactionUnitRegistered(__instance.NetworkHQ, __instance);
     }
 
@@ -74,6 +75,7 @@ internal static class CommanderFactionVehiclePatches
     [HarmonyPostfix]
     private static void RegisterFactionUnitPostfix(FactionHQ __instance, Unit unit)
     {
+        CommanderBaseScope.NoteSpawned(unit);
         CommanderFreeAiPilots.NotifyFactionUnitRegistered(__instance, unit);
     }
 
@@ -129,8 +131,9 @@ internal static class CommanderFactionVehiclePatches
         // unit to the next depot in turn, until the one at the right tier takes it.
         if (CommanderEconomyService.Instance != null
             && !CommanderDraftService.IsDraftMission
-            && CommanderEconomyService.GetDepotLevel(CommanderGameAccess.GetDepotOwner(__instance))
-                < CommanderEconomyService.GetRequiredDepotLevel(vehicleDefinition))
+            && (CommanderEconomyService.GetDepotLevel(CommanderGameAccess.GetDepotOwner(__instance))
+                    < CommanderEconomyService.GetRequiredDepotLevel(vehicleDefinition)
+                || CommanderEconomyService.IsResearchLocked(__instance!.NetworkHQ, vehicleDefinition)))
         {
             __result = false;
             return false;

@@ -100,9 +100,9 @@ internal sealed partial class CommanderEnemyCommanderService
     private static int CountOwned(FactionHQ hq, VehicleDefinition definition)
     {
         int owned = hq.GetUnitSupply(definition);
-        if (hq.factionUnits != null)
+        if (CommanderBaseScope.UnitsOf(hq) != null)
         {
-            foreach (PersistentID id in hq.factionUnits)
+            foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
             {
                 if (id.TryGetUnit(out Unit unit) && unit != null && !unit.disabled && unit.definition == definition)
                 {

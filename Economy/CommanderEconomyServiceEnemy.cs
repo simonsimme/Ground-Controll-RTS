@@ -286,6 +286,14 @@ internal sealed partial class CommanderEconomyService
             return GetStructureCost(supply);
         }
 
+        // The first lab once the home base can see, fuel and arm: radar SAMs, guns and launchers all
+        // wait on research. Further down the ladder it never came, behind rungs every capture reopens.
+        float firstLab = CountResearchLabs(hq) + CountBlueprints(hq, CommanderBuildKind.ResearchLab) > 0 ? 0f : service.GetEnemyLabCost(hq, out _, out _);
+        if (firstLab > 0f)
+        {
+            return firstLab;
+        }
+
         BuildingDefinition? defence = service.ResolveCategoryDefinition(BuildingType.DEF, preferDearest: false);
         if (defence != null && CountBuildings(hq, BuildingType.DEF) == 0 && TryGetUndefendedBase(hq, 1, out _))
         {
@@ -352,6 +360,12 @@ internal sealed partial class CommanderEconomyService
 
         // Uranium for the GPO-N, once the income is there. Behind the per-base rungs it was never
         // reached: every base captured reopens a depot, a radar and two AA posts ahead of it.
+        float lab = service.GetEnemyLabCost(hq, out _, out _);
+        if (lab > 0f)
+        {
+            return lab;
+        }
+
         float enrichment = service.GetEnemyEnrichmentCost(hq, out _, out _);
         if (enrichment > 0f)
         {
@@ -557,9 +571,9 @@ internal sealed partial class CommanderEconomyService
 
         int builders = 0;
         float radius = CommanderSettings.BuildRadiusKm * 1000f;
-        if (hq.factionUnits != null)
+        if (CommanderBaseScope.UnitsOf(hq) != null)
         {
-            foreach (PersistentID id in hq.factionUnits)
+            foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
             {
                 if (id.TryGetUnit(out Unit unit)
                     && unit is GroundVehicle
@@ -603,14 +617,14 @@ internal sealed partial class CommanderEconomyService
     /// </summary>
     private static int GetEnemyBlueprintLimit(FactionHQ hq)
     {
-        if (hq.factionUnits == null)
+        if (CommanderBaseScope.UnitsOf(hq) == null)
         {
             return 1;
         }
 
         float radius = CommanderSettings.BuildRadiusKm * 1000f;
         int builders = 0;
-        foreach (PersistentID id in hq.factionUnits)
+        foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
         {
             if (!id.TryGetUnit(out Unit unit)
                 || unit is not GroundVehicle
@@ -741,13 +755,13 @@ internal sealed partial class CommanderEconomyService
 
     private static int CountBuildingsNear(FactionHQ hq, BuildingType type, GlobalPosition position, float radius)
     {
-        if (hq.factionUnits == null)
+        if (CommanderBaseScope.UnitsOf(hq) == null)
         {
             return 0;
         }
 
         int count = 0;
-        foreach (PersistentID id in hq.factionUnits)
+        foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
         {
             if (id.TryGetUnit(out Unit unit) && IsBuildingOfTypeNear(unit, type, position, radius))
             {
@@ -780,12 +794,12 @@ internal sealed partial class CommanderEconomyService
         at = default;
         float best = CommanderSettings.BuildRadiusKm * 1000f;
         bool found = false;
-        if (hq.factionUnits == null)
+        if (CommanderBaseScope.UnitsOf(hq) == null)
         {
             return false;
         }
 
-        foreach (PersistentID id in hq.factionUnits)
+        foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
         {
             if (id.TryGetUnit(out Unit unit)
                 && unit is GroundVehicle
@@ -807,7 +821,7 @@ internal sealed partial class CommanderEconomyService
     private static bool HasRepairUnitNear(FactionHQ hq, GlobalPosition position)
     {
         float radius = CommanderSettings.BuildRadiusKm * 1000f;
-        foreach (PersistentID id in hq.factionUnits)
+        foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
         {
             if (id.TryGetUnit(out Unit unit)
                 && unit is GroundVehicle
@@ -855,13 +869,13 @@ internal sealed partial class CommanderEconomyService
 
     private static int CountBuildings(FactionHQ hq, BuildingType type)
     {
-        if (hq.factionUnits == null)
+        if (CommanderBaseScope.UnitsOf(hq) == null)
         {
             return 0;
         }
 
         int count = 0;
-        foreach (PersistentID id in hq.factionUnits)
+        foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
         {
             if (id.TryGetUnit(out Unit unit)
                 && unit != null
@@ -947,14 +961,14 @@ internal sealed partial class CommanderEconomyService
 
     private static bool TryPickEnemyBuildSite(FactionHQ hq, ref GlobalPosition site)
     {
-        if (hq.factionUnits == null)
+        if (CommanderBaseScope.UnitsOf(hq) == null)
         {
             return false;
         }
 
         Unit? anchor = null;
         int seen = 0;
-        foreach (PersistentID id in hq.factionUnits)
+        foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
         {
             if (!id.TryGetUnit(out Unit unit) || unit == null || unit.disabled || unit is not Building)
             {
@@ -1187,6 +1201,12 @@ internal sealed partial class CommanderEconomyService
             return true;
         }
 
+        // The first lab after the supply rung, as in GetEnemyBuildReserve.
+        if (CountResearchLabs(hq) + CountBlueprints(hq, CommanderBuildKind.ResearchLab) == 0 && TryBuildEnemyLab(hq))
+        {
+            return true;
+        }
+
         if (CountBuildings(hq, BuildingType.DEF) == 0 && TryBuildEnemyDefence(hq, 1))
         {
             return true;
@@ -1229,6 +1249,11 @@ internal sealed partial class CommanderEconomyService
         }
 
         if (TryBuildEnemyDock(hq, EnemyEarlyDockLevel))
+        {
+            return true;
+        }
+
+        if (TryBuildEnemyLab(hq))
         {
             return true;
         }

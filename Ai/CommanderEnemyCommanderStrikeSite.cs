@@ -199,12 +199,12 @@ internal sealed partial class CommanderEnemyCommanderService
     /// <summary>Any munitions truck that is not the home guard's.</summary>
     private static Unit? RecruitStrikeTruck(FactionHQ hq, CommanderState state)
     {
-        if (hq.factionUnits == null)
+        if (CommanderBaseScope.UnitsOf(hq) == null)
         {
             return null;
         }
 
-        foreach (PersistentID id in hq.factionUnits)
+        foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
         {
             if (id.TryGetUnit(out Unit unit)
                 && unit is GroundVehicle

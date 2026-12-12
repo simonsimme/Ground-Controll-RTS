@@ -153,13 +153,13 @@ internal sealed partial class CommanderEnemyCommanderService
     /// and the depot's uranium gate charges them as for the player.</summary>
     private void ReviewGodNukes(FactionHQ hq, FactionHQ localHq, CommanderState state)
     {
-        if (hq.factionUnits == null)
+        if (CommanderBaseScope.UnitsOf(hq) == null)
         {
             return;
         }
 
         state.NuclearLaunchers.RemoveWhere(unit => unit == null || unit.disabled || unit.NetworkHQ != hq);
-        foreach (PersistentID id in hq.factionUnits)
+        foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
         {
             if (id.TryGetUnit(out Unit unit)
                 && unit is GroundVehicle

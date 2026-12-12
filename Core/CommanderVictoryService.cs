@@ -143,6 +143,12 @@ internal sealed class CommanderVictoryService : ICommanderTickPersistent, IComma
     /// <summary>The base a faction loses the duel with, once the first check has seen it.</summary>
     internal static bool TryGetHomeBase(FactionHQ hq, out Airbase home)
     {
+        if (CommanderBaseScope.Covers(hq))
+        {
+            home = CommanderBaseScope.Base!;
+            return true;
+        }
+
         return HomeBases.TryGetValue(hq, out home) && home != null;
     }
 

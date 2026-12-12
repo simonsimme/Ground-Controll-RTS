@@ -1,8 +1,7 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Globalization;
 using Mirage;
-using UnityEngine;
 
 namespace GroundControlRts;
 
@@ -106,7 +105,7 @@ internal static class CommanderQueuePayment
             return;
         }
 
-        float cost = definition != null ? Mathf.Max(0f, definition.value) : 0f;
+        float cost = definition != null ? CommanderEconomyService.ShipPriceOf(definition, hq) : 0f;
         if (definition == null || cost <= 0f || !CommanderGameAccess.TrySpend(hq, cost))
         {
             string label = definition != null ? definition.unitName : "THAT UNIT";

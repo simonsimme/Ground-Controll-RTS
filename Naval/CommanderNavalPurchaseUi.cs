@@ -119,7 +119,7 @@ internal sealed class CommanderNavalPurchaseUi
     private static string PriceLabel(ShipDefinition ship)
     {
         int held = CommanderNavalPurchaseService.GetReserve(CommanderGameAccess.GetLocalHq(), ship);
-        return held > 0 ? $"FREE ({held} in reserve)" : CommanderEconomyService.FundsLabel(ship.value);
+        return held > 0 ? $"FREE ({held} in reserve)" : CommanderEconomyService.FundsLabel(CommanderEconomyService.ShipPriceOf(ship, CommanderGameAccess.GetLocalHq()));
     }
 
     private static float DrawStat(float x, float y, float width, string label, string value)
@@ -367,7 +367,7 @@ internal sealed class CommanderNavalPurchaseUi
                 $"T{CommanderNavalPurchaseService.GetRequiredDockLevel(ship)}",
                 ReferenceEquals(ship, selected),
                 LockText(ship, dockLevel),
-                CommanderBuildTimes.Format(CommanderBuildTimes.For(ship))))
+                CommanderBuildTimes.Format(CommanderBuildTimes.For(ship, CommanderGameAccess.GetLocalHq()))))
             {
                 service.SelectDefinition(i);
                 for (int n = Event.current.shift ? 5 : 0; n > 0; n--)

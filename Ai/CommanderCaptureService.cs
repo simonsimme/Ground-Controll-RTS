@@ -55,6 +55,11 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
     /// </summary>
     private const int MinEnemyDrives = 3;
 
+    /// <summary>Free fighters one base keeps round its depots before the rest are sent to attack,
+    /// and how far out from the base they count. Covers the depot belt (EnemyDepotBaseMeters).</summary>
+    private const int CongestionFreeVehicles = 6;
+    private const float CongestionRadiusMeters = 3500f;
+
     /// <summary>How far short of a defended base a squad forms up before it goes in.</summary>
     private const float FormUpMeters = 5000f;
 
@@ -789,6 +794,12 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
         return count;
     }
 
+    /// <summary>A hired commander's capture and attack drives, from its base, inside its turn.</summary>
+    internal void ReviewHiredDrives()
+    {
+        ReviewEnemies();
+    }
+
     /// <summary>Horizontal distance from a point to the nearest runway edge, hangar or pad.</summary>
     private static float DistanceToField(Airbase airbase, GlobalPosition point)
     {
@@ -832,7 +843,8 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
             && airbase.center != null
             && airbase.SavedAirbase != null
             && airbase.SavedAirbase.Capturable
-            && !ReferenceEquals(airbase.CurrentHQ, hq);
+            && !ReferenceEquals(airbase.CurrentHQ, hq)
+            && !CommanderFactionsBridge.AreAllied(airbase.CurrentHQ, hq);
     }
 
     /// <summary>Lifts the hold-point pin off every unit a drive had committed.</summary>
@@ -1032,9 +1044,9 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
     private static int CountFightingVehicles(FactionHQ? hq)
     {
         int count = 0;
-        if (hq != null && hq.factionUnits != null)
+        if (hq != null && CommanderBaseScope.UnitsOf(hq) != null)
         {
-            foreach (PersistentID id in hq.factionUnits)
+            foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
             {
                 if (id.TryGetUnit(out Unit unit) && CommanderEnemyCommanderService.IsFightingVehicle(unit))
                 {
@@ -1050,14 +1062,14 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
     private static int CountDefenders(Airbase target, GlobalPosition hold, float ring)
     {
         FactionHQ? owner = target.CurrentHQ;
-        if (owner == null || owner.factionUnits == null)
+        if (owner == null || CommanderBaseScope.UnitsOf(owner) == null)
         {
             return 0;
         }
 
         float reach = Mathf.Max(ring * 1.5f, 2500f);
         int count = 0;
-        foreach (PersistentID id in owner.factionUnits)
+        foreach (PersistentID id in CommanderBaseScope.UnitsOf(owner))
         {
             if (id.TryGetUnit(out Unit unit)
                 && CommanderEnemyCommanderService.IsFightingVehicle(unit)
@@ -1299,7 +1311,7 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
     /// </summary>
     private void UpdateDiscovery(FactionHQ hq)
     {
-        if (hq.factionUnits == null)
+        if (CommanderBaseScope.UnitsOf(hq) == null)
         {
             return;
         }
@@ -1325,7 +1337,7 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
             }
 
             GlobalPosition center = airbase.center.GlobalPosition();
-            foreach (PersistentID id in hq.factionUnits)
+            foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
             {
                 if (!id.TryGetUnit(out Unit unit) || unit == null || unit.disabled)
                 {
@@ -1466,9 +1478,16 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
             {
                 ReviewMainEffort(hq, localHq);
             }
+
+            // Last, so only what no drive or guard took is counted.
+            ClearCongestion(hq);
         }
 
-        PruneDrives(localHq);
+        // A hired turn sees the other side as local, and would prune that side's drives as the player's.
+        if (!CommanderBaseScope.Active)
+        {
+            PruneDrives(localHq);
+        }
     }
 
     /// <summary>
@@ -1673,6 +1692,62 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
                 $"Enemy commander ({hq.faction.name}) is moving on {GetAirbaseLabel(drive.Target)} "
                     + $"from {GetAirbaseLabel(staging)} with {squad.Count} unit(s).");
         }
+    }
+
+    /// <summary>
+    /// A rich commander buys faster than its drives spend: the vehicles no drive or ring took stood
+    /// round the depots, the base game's obstacle check driving them back and forth until the roads
+    /// were jammed. Past <see cref="CongestionFreeVehicles"/> free fighters at one base, the rest are
+    /// sent at the nearest enemy base. A base taken that way becomes the next one this checks.
+    /// </summary>
+    private void ClearCongestion(FactionHQ hq)
+    {
+        if (CommanderBaseScope.UnitsOf(hq) == null)
+        {
+            return;
+        }
+
+        for (int i = 0; i < stagingBases.Count; i++)
+        {
+            GlobalPosition at = stagingBases[i].center.GlobalPosition();
+            if (!TryGetNearestEnemyBase(hq, at, out GlobalPosition hold))
+            {
+                continue;
+            }
+
+            // One already sent and still driving out through the belt is not idle.
+            squad.Clear();
+            foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
+            {
+                if (id.TryGetUnit(out Unit unit)
+                    && IsSquadCandidate(unit, anyFighter: true)
+                    && !CommanderEnemyCommanderService.IsWantedByGuard(hq, unit)
+                    && FastMath.InRange(unit.transform.GlobalPosition(), at, CongestionRadiusMeters)
+                    && !(CommanderGameAccess.TryGetCurrentCommandPosition(unit, out GlobalPosition order)
+                        && FastMath.InRange(order, hold, CongestionRadiusMeters)))
+                {
+                    squad.Add(unit);
+                }
+            }
+
+            if (squad.Count <= CongestionFreeVehicles)
+            {
+                continue;
+            }
+
+            int sent = squad.Count - CongestionFreeVehicles;
+            for (int s = 0; s < sent; s++)
+            {
+                claimed.Add(squad[s]);
+                CommanderEnemyCommanderService.PinTo(squad[s], SpreadAround(hold, squad[s], sent));
+            }
+
+            CommanderPlugin.Log.LogInfo(
+                $"Enemy commander ({hq.faction.name}) clears {sent} idle vehicle(s) out of {GetAirbaseLabel(stagingBases[i])} "
+                    + "toward the nearest enemy base.");
+        }
+
+        squad.Clear();
     }
 
     /// <summary>
@@ -1911,7 +1986,7 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
     {
         squad.Clear();
         squadDistances.Clear();
-        if (hq.factionUnits == null)
+        if (CommanderBaseScope.UnitsOf(hq) == null)
         {
             return;
         }
@@ -1928,7 +2003,7 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
 
         int kept = squad.Count;
         int room = limit - kept;
-        foreach (PersistentID id in hq.factionUnits)
+        foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
         {
             // A vehicle standing on the commander's own base ring is spoken for: the home guard
             // pins it with a player command and this would order it away again every review.
@@ -2046,7 +2121,7 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
         {
             Unit? nearest = null;
             float best = float.MaxValue;
-            foreach (PersistentID id in hq.factionUnits)
+            foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
             {
                 if (id.TryGetUnit(out Unit unit) && IsEscortCandidate(unit, spaag))
                 {
@@ -2131,7 +2206,9 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
                 || airbase.disabled
                 || airbase.CurrentHQ == null
                 || (entry.Value.Owner != null && !ReferenceEquals(airbase.CurrentHQ, entry.Value.Owner))
-                || (!CommanderEnemyCommanderService.LocalSideRotates && ReferenceEquals(airbase.CurrentHQ, localHq)))
+                || (!CommanderEnemyCommanderService.LocalSideRotates
+                    && ReferenceEquals(airbase.CurrentHQ, localHq)
+                    && !CommanderBaseScope.IsHiredBase(airbase)))
             {
                 staleDrives.Add(entry.Key);
             }

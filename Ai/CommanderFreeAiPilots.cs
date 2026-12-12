@@ -264,7 +264,7 @@ internal static class CommanderFreeAiPilots
         }
 
         bool bought = player.Funds >= choice.value;
-        float munitions = Mathf.Min(CommanderAirCommandService.GetMunitionsCost(choice, loadout), Mathf.Max(player.Funds - (bought ? choice.value : 0f), 0f));
+        float munitions = Mathf.Min(CommanderAirCommandService.GetMunitionsCost(choice, loadout, null), Mathf.Max(player.Funds - (bought ? choice.value : 0f), 0f));
         float cost = (bought ? choice.value : 0f) + munitions;
 
         player.PendingDefinition = choice;

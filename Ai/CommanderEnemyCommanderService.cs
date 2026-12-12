@@ -11,7 +11,7 @@ namespace GroundControlRts;
 /// into reinforcements is the difference between a sandbox and a game.
 /// </summary>
 /// <remarks>
-/// The design goal is a fair duel: in MATCHED mode both commanders start on the same balance and
+/// The design goal is a fair duel: both commanders start on the mission's authored balance and
 /// earn at the same rate, and neither gets a stipend, so the only thing that separates them is
 /// what they spend it on. That choice is the <see cref="EnemyPlan"/> — the enemy reads what the
 /// player is fielding and commits to the plan that counters it, which the player then has to
@@ -23,9 +23,8 @@ namespace GroundControlRts;
 /// </remarks>
 internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPersistent, ICommanderResetSession
 {
-    // Effective modes. A saved 0 is the retired AUTO and plays as MATCHED, see EffectiveMode.
+    // Effective modes: off, or on and funded by the mission.
     internal const int ModeOff = 0;
-    internal const int ModeMatched = 1;
     internal const int ModeMission = 2;
 
     internal const int AiCommandersListed = 0;
@@ -112,11 +111,13 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
     /// <summary>Share of one review's budget set aside for airframes.</summary>
     private const float DuelAirframeBudgetShare = 0.6f;
 
-    /// <summary>Builders the commander keeps; more while its blueprints queue up with nobody on them.</summary>
-    private const int MinEnemyBuilders = 2;
-    private const int MaxEnemyBuilders = 6;
-    private const int GodMinEnemyBuilders = 5;
-    private const int GodMaxEnemyBuilders = 10;
+    /// <summary>Builders the commander keeps; more while its blueprints queue up with nobody on them.
+    /// A building takes minutes with one truck on it and each truck on site shortens it, so the crew is big.</summary>
+    private const int MinEnemyBuilders = 5;
+    private const int MaxEnemyBuilders = 16;
+    private const int GodMinEnemyBuilders = 10;
+    private const int GodMaxEnemyBuilders = 24;
+    private const int BuildersPerBlueprint = 3;
 
     /// <summary>Hard ceiling on the guns one AI faction fields at once, whatever its plan or balance:
     /// past it every buy path skips artillery, and the guns' upkeep stops growing with them.</summary>
@@ -254,7 +255,7 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
     /// <summary>
     /// OFF, for this match only. Deliberately not saved: a saved OFF would silently leave every
     /// later duel without an opponent, and the duel is meant to have one out of the box. Cleared on
-    /// scene change, so the next match starts on the saved setting (MATCHED unless changed).
+    /// scene change, so the next match starts with one.
     /// </summary>
     internal static bool OffThisMatch { get; private set; }
 
@@ -299,7 +300,9 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
     /// off there in singleplayer. Carrier Duel too: off this list, the base game's free AI aircraft
     /// flew both sides and NORMAL and CHALLENGING played exactly the same match.</summary>
     /// With AI COMMANDERS set past the listed missions, every mission is one, custom ones included.
-    internal static bool IsDuelMission => IsListedDuelMission || (CommandersEverywhere && CommanderFeatureGate.MissionName.Length > 0);
+    internal static bool IsDuelMission => IsListedDuelMission
+        || (CommandersEverywhere && CommanderFeatureGate.MissionName.Length > 0)
+        || CommanderBaseScope.Active;
 
     /// <summary>Team Duel and Team Duel PvE.</summary>
     internal static bool IsTeamDuelMission =>
@@ -334,6 +337,12 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
     {
         get
         {
+            // A hired base commander runs the AI on any mission.
+            if (CommanderBaseScope.Active)
+            {
+                return ModeMission;
+            }
+
             // The Leviathan is the opponent there; its name contains Champions,
             // so this has to come first.
             if (CommanderLeviathanService.IsLeviathanMission)
@@ -354,10 +363,8 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
             }
 
             // AI Commanders decides whether there is one, singleplayer and multiplayer alike: anything
-            // but Off is on. Teams with players stay theirs (IsAiFaction). The mode setting only picks
-            // its funding (the retired AUTO, 0, plays as MATCHED).
-            bool present = !OffThisMatch && IsDuelMission;
-            return !present ? ModeOff : CommanderSettings.EnemyCommanderMode == ModeMission ? ModeMission : ModeMatched;
+            // but Off is on. Teams with players stay theirs (IsAiFaction). Funding is always the mission's.
+            return !OffThisMatch && IsDuelMission ? ModeMission : ModeOff;
         }
     }
 
@@ -420,30 +427,13 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
         defenceQueue.Clear();
     }
 
-    /// <summary>The settings button: MATCHED -> MISSION FUNDS -> OFF (this match) -> MATCHED.</summary>
+    /// <summary>The settings button: toggles between MISSION FUNDS and OFF (this match only).</summary>
     internal static void CycleSetting()
     {
-        if (IsChampionsMission)
+        if (!IsChampionsMission)
         {
-            return;
+            OffThisMatch = !OffThisMatch;
         }
-
-        if (OffThisMatch)
-        {
-            OffThisMatch = false;
-            return;
-        }
-
-        int setting = CommanderSettings.EnemyCommanderMode;
-        if (setting == ModeMission)
-        {
-            // What gets saved is MATCHED, so the next match is back to normal.
-            CommanderSettings.EnemyCommanderMode = ModeMatched;
-            OffThisMatch = true;
-            return;
-        }
-
-        CommanderSettings.EnemyCommanderMode = ModeMission;
     }
 
     /// <summary>
@@ -454,6 +444,12 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
     /// </summary>
     internal static bool IsAiFaction(FactionHQ? hq, FactionHQ? localHq)
     {
+        // A hired base commander's turn: its own faction is the one AI faction there is.
+        if (CommanderBaseScope.Active)
+        {
+            return CommanderBaseScope.Covers(hq);
+        }
+
         return EffectiveMode != ModeOff
             && hq != null
             && hq.faction != null
@@ -469,6 +465,12 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
     internal static bool HasHumanPlayers(FactionHQ hq)
     {
         return hq.GetPlayers(sortByScore: false).Count > 0;
+    }
+
+    /// <summary>The plan <paramref name="hq"/>'s commander plays, for its research; RECON SCREEN before its first review.</summary>
+    internal static EnemyPlan GetPlan(FactionHQ hq)
+    {
+        return Instance != null && Instance.states.TryGetValue(hq, out CommanderState state) ? state.Plan : EnemyPlan.ReconScreen;
     }
 
     /// <summary>Opposing factions left to their players by <see cref="IsAiFaction"/>, for the settings readout.</summary>
@@ -495,7 +497,6 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
     {
         return mode switch
         {
-            ModeMatched => "MATCHED",
             ModeMission => "MISSION FUNDS",
             _ => "OFF",
         };
@@ -532,6 +533,26 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
         CheckCounterBatteryPick();
         CheckCounterWeights();
         CommanderTargetPriorityPatches.SelfCheck();
+    }
+
+    internal static bool IsAirDefence(VehicleDefinition definition)
+    {
+        return definition.vehicleType is VehicleType.AAA or VehicleType.IR_SAM or VehicleType.R_SAM;
+    }
+
+    internal static bool IsCombatVehicle(VehicleDefinition definition)
+    {
+        // Type before the prefab walk: IsSupplyVehicle reaches into the prefab, and this runs over
+        // every vehicle the faction owns on every review now.
+        return definition.value > 0f
+            && definition.vehicleType is VehicleType.AAA
+                or VehicleType.IR_SAM
+                or VehicleType.R_SAM
+                or VehicleType.MBT
+                or VehicleType.AFV
+                or VehicleType.ART
+                or VehicleType.LCV
+            && !IsSupplyVehicle(definition);
     }
 
     /// <summary>Rating first, price only as a tie-break. Split out so <see cref="SelfCheck"/> can run
@@ -691,7 +712,7 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
     /// </summary>
     private static void PrepareDuel(FactionHQ hq, FactionHQ localHq)
     {
-        // Applied in every mode, MISSION FUNDS included: the authored balance is the base the head
+        // Applied always: the authored balance is the base the head
         // start multiplies, single player or multiplayer alike.
         // A GC RTS map may set its own multiple in the editor.
         // NORMAL takes no head start; CHALLENGING keeps it.
@@ -745,12 +766,12 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
     /// </summary>
     private static void RevealPlayerBase(FactionHQ hq, FactionHQ localHq)
     {
-        if (localHq.factionUnits == null || HasHumanPlayers(hq) || (BothSides && !hq.preventJoin))
+        if (CommanderBaseScope.UnitsOf(localHq) == null || HasHumanPlayers(hq) || (BothSides && !hq.preventJoin))
         {
             return;
         }
 
-        foreach (PersistentID id in localHq.factionUnits)
+        foreach (PersistentID id in CommanderBaseScope.UnitsOf(localHq))
         {
             if (id.TryGetUnit(out Unit unit)
                 && unit != null
@@ -761,40 +782,6 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
                 hq.RpcUpdateTrackingInfo(id);
             }
         }
-    }
-
-    /// <summary>
-    /// Puts the enemy on the player's kill/tax rates, once, the first time this commander is
-    /// reviewed, and resets it to its own authored opening balance (the player's only when the
-    /// mission authors none), so turning the commander on mid-mission still starts from the
-    /// opening position.
-    /// </summary>
-    private static void LevelEconomy(FactionHQ hq, FactionHQ localHq)
-    {
-        // Use the authored balance, not the live threshold, which the treasury hold raises and which
-        // survives a restart. Prefer the enemy's own authored balance; only fall back to the player's
-        // when the mission does not author this faction at all (an authored 0 is kept).
-        float baseline;
-        if (CommanderEconomyService.TryGetAuthoredBalance(hq, out float authored))
-        {
-            baseline = authored;
-        }
-        else if (CommanderEconomyService.TryGetAuthoredBalance(localHq, out authored))
-        {
-            baseline = authored;
-        }
-        else
-        {
-            authored = localHq.excessFundsThreshold;
-            baseline = authored > 0f ? authored : localHq.factionFunds;
-        }
-
-        hq.SetFunds(baseline);
-        hq.excessFundsThreshold = authored;
-        hq.killReward = localHq.killReward;
-        hq.playerTaxRate = localHq.playerTaxRate;
-        CommanderPlugin.Log.LogInfo(
-            $"Enemy commander ({hq.faction.name}) matched to the player economy at {baseline:0}.");
     }
 
     /// <summary>
@@ -878,7 +865,7 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
 
     private static bool HasAirDefenceInReserve(FactionHQ hq)
     {
-        foreach (KeyValuePair<VehicleDefinition, FactionHQ.RuntimeSupply> entry in hq.VehicleSupply)
+        foreach (KeyValuePair<VehicleDefinition, FactionHQ.RuntimeSupply> entry in CommanderBaseScope.VehicleReserveOf(hq))
         {
             // Ring air defence only: a StratoLance waiting is its site's, and WantsSamSite reads that.
             if (entry.Key != null && entry.Value.Count > 0 && IsAirDefence(entry.Key) && !IsSamSiteLauncher(entry.Key))
@@ -888,11 +875,6 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
         }
 
         return false;
-    }
-
-    private static bool IsAirDefence(VehicleDefinition definition)
-    {
-        return definition.vehicleType is VehicleType.AAA or VehicleType.IR_SAM or VehicleType.R_SAM;
     }
 
     /// <summary>A rearm truck: its prefab carries the game's ammunition stockpile component.</summary>
@@ -955,32 +937,17 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
         return unit.definition is VehicleDefinition definition && IsFireControlVehicle(definition);
     }
 
-    private static bool IsCombatVehicle(VehicleDefinition definition)
-    {
-        // Type before the prefab walk: IsSupplyVehicle reaches into the prefab, and this runs over
-        // every vehicle the faction owns on every review now.
-        return definition.value > 0f
-            && definition.vehicleType is VehicleType.AAA
-                or VehicleType.IR_SAM
-                or VehicleType.R_SAM
-                or VehicleType.MBT
-                or VehicleType.AFV
-                or VehicleType.ART
-                or VehicleType.LCV
-            && !IsSupplyVehicle(definition);
-    }
-
     /// <summary>What the player is actually fielding, which is the only input to the plan choice.</summary>
     private static ForceRead ReadForce(FactionHQ hq)
     {
         ForceRead read = default;
         read.HomeAfloat = CommanderVictoryService.TryGetHomeBase(hq, out Airbase home) && !CommanderGameAccess.IsLandBase(home);
-        if (hq.factionUnits == null)
+        if (CommanderBaseScope.UnitsOf(hq) == null)
         {
             return read;
         }
 
-        foreach (PersistentID id in hq.factionUnits)
+        foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
         {
             if (!id.TryGetUnit(out Unit unit) || unit == null || unit.disabled)
             {
@@ -1155,7 +1122,7 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
             : 0f;
     }
 
-    private void Review(FactionHQ hq, FactionHQ localHq, int mode, in ForceRead playerForce)
+    private void Review(FactionHQ hq, FactionHQ localHq, in ForceRead playerForce)
     {
         if (!states.TryGetValue(hq, out CommanderState state))
         {
@@ -1166,11 +1133,6 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
         bool duel = IsDuelMission;
         if (!state.Prepared)
         {
-            if (mode == ModeMatched)
-            {
-                LevelEconomy(hq, localHq);
-            }
-
             if (duel)
             {
                 PrepareDuel(hq, localHq);
@@ -1214,7 +1176,7 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
         // GOD DIFFICULTY's opening holds the convoys too, and the plants it still has to build: aircraft
         // and air defence fly meanwhile, the attack column comes once the plants stand.
         bool godOpening = CommanderEconomyService.IsGodOpening(hq);
-        bool holdArmy = (duel && !CommanderCaptureService.HasForwardBase(hq)) || godOpening;
+        bool holdArmy = (duel && !CommanderCaptureService.HasForwardBase(hq)) || godOpening || CommanderBaseScope.HoldsArmy;
 
         // A short army still saves for income (a mine out of its fund, an upgrade at its price): with
         // nothing held, 45% of the balance went every review, the balance sat near one minute's
@@ -1381,7 +1343,7 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
         {
             // Deeper with more depots: the cap was six whatever was built, and a Champions commander
             // with a dozen depots and an empty reserve banked 1800 while buying six a review.
-            int depots = CommanderCaptureSpoils.DepotsRef(hq)?.Count ?? 0;
+            int depots = CommanderBaseScope.DepotsOf(hq)?.Count ?? 0;
             purchases = Mathf.Clamp(
                 Mathf.Max(ChallengingReserveDepth, depots) - reserveDepth,
                 0,
@@ -1495,21 +1457,21 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
     }
 
     /// <summary>
-    /// Buys a repair vehicle when the commander has fewer than <see cref="MinEnemyBuilders"/>, or one
-    /// more (up to <see cref="MaxEnemyBuilders"/>) while more blueprints wait unattended than there are
-    /// builders on their way out of a depot. Counts the reserve, or every review would buy another.
+    /// Buys a repair vehicle when the commander has fewer than <see cref="MinEnemyBuilders"/>, fewer than
+    /// <see cref="BuildersPerBlueprint"/> per blueprint, or one more while blueprints wait unattended
+    /// (all up to <see cref="MaxEnemyBuilders"/>). Counts the reserve, or every review would buy another.
     /// </summary>
     private float TryBuyBuilder(FactionHQ hq, float spendable)
     {
         VehicleDefinition? builder = CommanderGameAccess.FindRepairVehicleDefinition(hq);
-        if (builder == null || hq.factionUnits == null)
+        if (builder == null || CommanderBaseScope.UnitsOf(hq) == null)
         {
             return 0f;
         }
 
         int reserve = hq.GetUnitSupply(builder);
         int owned = reserve;
-        foreach (PersistentID id in hq.factionUnits)
+        foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
         {
             if (id.TryGetUnit(out Unit unit) && unit is GroundVehicle && !unit.disabled && CommanderRepairService.IsRepairUnit(unit))
             {
@@ -1519,20 +1481,32 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
 
         int minBuilders = GetBuilderBound(hq, min: true);
         int maxBuilders = GetBuilderBound(hq, min: false);
+
+        // A blueprint takes a while with one truck on it, so keep two per blueprint, plus one more
+        // while any wait with nobody on them.
         bool waiting = (CommanderEconomyService.Instance?.CountBlueprintsWithoutBuilders(hq) ?? 0) > reserve;
-        int wanted = waiting ? Mathf.Min(maxBuilders, Mathf.Max(minBuilders, owned + 1)) : minBuilders;
+        int perBlueprint = (CommanderEconomyService.CountBlueprints(hq) * BuildersPerBlueprint) + (waiting ? 1 : 0);
+        int wanted = Mathf.Clamp(Mathf.Max(perBlueprint, waiting ? owned + 1 : 0), minBuilders, maxBuilders);
         float cost = Mathf.Max(0f, builder.value);
-        if (owned >= wanted || cost > spendable || !CommanderGameAccess.TrySpend(hq, cost))
+
+        // The whole shortfall in one review, not one truck every half minute.
+        int bought = 0;
+        while (owned + bought < wanted && cost * (bought + 1) <= spendable && CommanderGameAccess.TrySpend(hq, cost))
+        {
+            hq.ModifyUnitSupply(builder, 1);
+            bought++;
+        }
+
+        if (bought == 0)
         {
             return 0f;
         }
 
-        hq.ModifyUnitSupply(builder, 1);
-        TotalPurchases++;
+        TotalPurchases += bought;
         CommanderPlugin.Log.LogInfo(
-            $"Enemy commander ({hq.faction.name}) bought a {CommanderGameAccess.GetVehicleLabel(builder)} builder for {cost:0} "
-                + $"({owned} before, {(waiting ? "blueprints are queued" : "keeping a minimum")}).");
-        return cost;
+            $"Enemy commander ({hq.faction.name}) bought {bought} {CommanderGameAccess.GetVehicleLabel(builder)} builder(s) for {cost * bought:0} "
+                + $"({owned} before, {wanted} wanted, {(waiting ? "blueprints are queued" : "keeping a minimum")}).");
+        return cost * bought;
     }
 
     /// <summary>
@@ -1723,12 +1697,12 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
         ballisticWaitsForSam = !IsChallenging(hq)
             && ChooseSamLauncherUnit(float.MaxValue) != null
             && CountSamLaunchers(hq) < Mathf.Clamp(CommanderVictoryService.CountBases(hq) * SamSitesPerBase, 1, MaxSamSites);
-        if (hq.factionUnits == null)
+        if (CommanderBaseScope.UnitsOf(hq) == null)
         {
             return;
         }
 
-        foreach (PersistentID id in hq.factionUnits)
+        foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
         {
             if (!id.TryGetUnit(out Unit unit)
                 || unit == null
@@ -2211,6 +2185,7 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
                 if (constituents[unitIndex].Type is VehicleDefinition definition
                     && CommanderGameAccess.IsSpawnableVehicleDefinition(definition)
                     && CommanderEconomyService.GetRequiredDepotLevel(definition) <= depotLevel
+                    && !CommanderEconomyService.IsResearchLocked(hq, definition)
                     && !CommanderUnitBanService.IsBanned(definition)
                     && !catalog.Contains(definition))
                 {
@@ -2227,6 +2202,7 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
         {
             VehicleDefinition part = rosterParts[i];
             if (CommanderEconomyService.GetRequiredDepotLevel(part) <= depotLevel
+                && !CommanderEconomyService.IsResearchLocked(hq, part)
                 && !CommanderUnitBanService.IsBanned(part)
                 && !catalog.Contains(part))
             {
@@ -2385,7 +2361,7 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
             FactionHQ hq = reviewQueue.Dequeue();
             if (hq != null && IsAiFaction(hq, localHq))
             {
-                Review(hq, localHq, mode, queuedPlayerForce);
+                Review(hq, localHq, queuedPlayerForce);
             }
 
             if (reviewQueue.Count == 0)

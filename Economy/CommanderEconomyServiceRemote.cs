@@ -21,6 +21,7 @@ internal sealed partial class CommanderEconomyService
         CommanderNetwork.OnHost("build", HostBuild);
         CommanderNetwork.OnHost("build.assign", HostAssignBuilders);
         CommanderNetwork.OnHost("build.cancel", HostCancelBlueprint);
+        CommanderNetwork.OnHost("build.release", HostReleaseBuilders);
         CommanderNetwork.OnHost("upgrade", HostUpgrade);
         CommanderNetwork.OnHost("demolish", HostDemolish);
         CommanderNetwork.OnHost("depot.up", HostUpgradeDepot);
@@ -29,6 +30,8 @@ internal sealed partial class CommanderEconomyService
         CommanderNetwork.OnSync(SyncBlueprints);
         CommanderNetwork.OnGuest("blueprints", ApplyBlueprints);
         CommanderNetwork.OnGuest("st.eco", args => StatusText = CommanderNetwork.Arg(args, 1));
+        RegisterResearchRemote();
+        RegisterHiredRemote();
 
         // The host pays the income, so a guest's tick bar runs on the host's clock, not its own
         // load-time phase: otherwise the money lands while the guest's bar is still filling.
@@ -159,12 +162,34 @@ internal sealed partial class CommanderEconomyService
     }
 
     /// <summary>
-    /// This guest's faction's blueprints: the host's build time, then six fields per site (kind,
-    /// building, where, progress, builders on site, facing), so the guest can draw them rising.
+    /// A guest's move order: "id id ...". The order lives on the guest, so ReviewBuilders never sees
+    /// it and kept the vehicle on the job, sending it back to the blueprint over the guest's order.
+    /// </summary>
+    private void HostReleaseBuilders(FactionHQ hq, string[] args)
+    {
+        for (int i = 1; i < args.Length; i++)
+        {
+            if (!CommanderNetwork.TryUnit(args, i, out Unit unit) || !ReferenceEquals(unit.NetworkHQ, hq))
+            {
+                continue;
+            }
+
+            GuestMoved.Add(unit);
+            for (int s = 0; s < constructionSites.Count; s++)
+            {
+                constructionSites[s].Builders.Remove(unit);
+                constructionSites[s].Ordered.Remove(unit);
+            }
+        }
+    }
+
+    /// <summary>
+    /// This guest's faction's blueprints, six fields per site (kind, building, where, progress,
+    /// builders on site, facing), so the guest can draw them rising and count them down.
     /// </summary>
     private void SyncBlueprints(FactionHQ hq, List<string[]> messages)
     {
-        List<string> args = new() { "blueprints", CommanderNetwork.Num(ConstructionSeconds) };
+        List<string> args = new() { "blueprints" };
         for (int i = 0; i < constructionSites.Count; i++)
         {
             ConstructionSite site = constructionSites[i];
@@ -197,8 +222,7 @@ internal sealed partial class CommanderEconomyService
             return;
         }
 
-        float seconds = Mathf.Max(0.5f, CommanderNetwork.Float(args, 1));
-        for (int i = 2; i + 5 < args.Length; i += 6)
+        for (int i = 1; i + 5 < args.Length; i += 6)
         {
             CommanderBuildKind kind = (CommanderBuildKind)CommanderNetwork.Int(args, i);
             BuildingDefinition? definition = CommanderNetwork.Definition<BuildingDefinition>(CommanderNetwork.Arg(args, i + 1));
@@ -208,12 +232,15 @@ internal sealed partial class CommanderEconomyService
             }
 
             string label = kind == CommanderBuildKind.Structure ? GetStructureLabel(definition) : BuildLabel(kind);
-            constructionSites.Add(new ConstructionSite(kind, definition, null, hq, position, 0f, label, GetRingRadius(definition))
+            ConstructionSite copy = new(kind, definition, null, hq, position, 0f, label, GetRingRadius(definition))
             {
                 Progress = CommanderNetwork.Float(args, i + 3),
-                RemoteRate = CommanderNetwork.Int(args, i + 4) / seconds,
+                Working = CommanderNetwork.Int(args, i + 4),
+                BuildSeconds = GetBuildSeconds(definition),
                 Rotation = Quaternion.Euler(0f, CommanderNetwork.Float(args, i + 5), 0f),
-            });
+            };
+            copy.RemoteRate = GetBuildRate(copy);
+            constructionSites.Add(copy);
         }
     }
 
@@ -268,6 +295,11 @@ internal sealed partial class CommanderEconomyService
             {
                 kind = "f";
             }
+            else if (researchLabs.Contains(unit))
+            {
+                kind = "r";
+                level = 0;
+            }
             else
             {
                 kind = "b";
@@ -287,6 +319,15 @@ internal sealed partial class CommanderEconomyService
             }
         }
 
+        // Other factions' labs, only so the guest draws their dome: the dome is local, not networked.
+        foreach (Unit lab in researchLabs)
+        {
+            if (lab != null && !ReferenceEquals(lab.NetworkHQ, hq))
+            {
+                args.Add($"{CommanderNetwork.Id(lab)} x 0");
+            }
+        }
+
         messages.Add(args.ToArray());
     }
 
@@ -298,6 +339,7 @@ internal sealed partial class CommanderEconomyService
         factoryLevels.Clear();
         dockLevels.Clear();
         depotLevels.Clear();
+        researchLabs.Clear();
         builtUnits.Clear();
         for (int i = 1; i < args.Length; i++)
         {
@@ -311,6 +353,12 @@ internal sealed partial class CommanderEconomyService
             if (fields[1] == "p")
             {
                 depotLevels[unit] = level;
+                continue;
+            }
+
+            if (fields[1] == "x")
+            {
+                AddRadome(unit.transform);
                 continue;
             }
 
@@ -334,6 +382,10 @@ internal sealed partial class CommanderEconomyService
                     break;
                 case "f":
                     factoryLevels[unit] = level;
+                    break;
+                case "r":
+                    researchLabs.Add(unit);
+                    AddRadome(unit.transform);
                     break;
             }
         }

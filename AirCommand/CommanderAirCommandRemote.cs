@@ -163,7 +163,7 @@ internal sealed partial class CommanderAirCommandService
         CommanderNetwork.OnHost("air.alt", (hq, args) => HostOrder(
             hq,
             args,
-            aircraft => StepMissionAltitude(aircraft, CommanderNetwork.Float(args, 5))));
+            aircraft => SetMissionAltitude(aircraft, ClampTargetAltitude(CommanderNetwork.Float(args, 5)))));
         CommanderNetwork.OnHost("air.autopilot", (hq, args) => HostOrder(hq, args, aircraft =>
         {
             RemoveMission(aircraft);

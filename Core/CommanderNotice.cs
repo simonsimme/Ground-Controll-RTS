@@ -12,6 +12,7 @@ internal static class CommanderNotice
 
     private static string text = string.Empty;
     private static float until;
+    private static bool good;
 
     /// <summary>Something the player asked for did not happen, and this is why.</summary>
     internal static void Fail(string message)
@@ -28,8 +29,16 @@ internal static class CommanderNotice
             return;
         }
 
-        text = message.ToUpperInvariant();
-        until = Time.unscaledTime + DurationSeconds;
+        Show(message, false);
+    }
+
+    /// <summary>Good news the player has to act on, such as a rank to claim: the same banner in green.</summary>
+    internal static void Info(string message)
+    {
+        if (!string.IsNullOrWhiteSpace(message))
+        {
+            Show(message, true);
+        }
     }
 
     internal static void Clear()
@@ -46,14 +55,22 @@ internal static class CommanderNotice
         }
 
         CommanderUiTheme.Ensure();
-        string message = "! " + text;
+        string message = good ? text : "! " + text;
+        GUIStyle style = good ? CommanderUiTheme.GoodAlert : CommanderUiTheme.Alert;
         float width = Mathf.Min(760f, CommanderUiScale.Width - 40f);
 
         // The plate grows to however many lines the message takes.
-        float height = CommanderUiTheme.RowHeight(CommanderUiTheme.Alert, width, message, 54f);
+        float height = CommanderUiTheme.RowHeight(style, width, message, 54f);
 
         // Below the funds box, which sits at the top centre, and below the Leviathan's health bar.
         Rect rect = new((CommanderUiScale.Width - width) * 0.5f, Mathf.Max(96f, CommanderLeviathanUi.BottomY + 8f), width, height);
-        GUI.Box(rect, message, CommanderUiTheme.Alert);
+        GUI.Box(rect, message, style);
+    }
+
+    private static void Show(string message, bool isGood)
+    {
+        text = message.ToUpperInvariant();
+        good = isGood;
+        until = Time.unscaledTime + (isGood ? DurationSeconds * 1.5f : DurationSeconds);
     }
 }

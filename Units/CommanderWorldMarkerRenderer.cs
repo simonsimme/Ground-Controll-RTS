@@ -81,10 +81,12 @@ internal sealed class CommanderWorldMarkerRenderer
         }
 
         CommanderOrderPing.Draw(camera);
+        CommanderGroupControl.Draw(camera);
         CommanderEconomyService.Instance?.DrawPlacementRing(camera);
         CommanderCockpitMarkerUi.DrawCommanderView(camera, IsSceneHiddenByMap);
         DrawCaptureTargets(camera);
         DrawRepairCountdowns(camera);
+        DrawBuildCountdowns(camera);
         DrawShieldCountdowns(camera, selectionService.SelectedUnits);
         CommanderRadarExposure.Draw();
 
@@ -228,6 +230,36 @@ internal sealed class CommanderWorldMarkerRenderer
             int whole = Mathf.CeilToInt(seconds);
             string label = $"REPAIRING  {whole / 60}:{whole % 60:00}";
             GlobalPosition above = building.startPosition + (Vector3.up * (building.definition.height + 10f));
+            DrawWorldPoint(camera, above, label, RepairColor, 30f);
+        }
+    }
+
+    /// <summary>
+    /// How long is left on each of the local side's blueprints at the builders it has on site now,
+    /// floated above it like a repair. One with no builder on site says so instead.
+    /// </summary>
+    private static void DrawBuildCountdowns(Camera camera)
+    {
+        IReadOnlyList<CommanderEconomyService.ConstructionSite>? sites = CommanderEconomyService.Blueprints;
+        FactionHQ? hq = CommanderGameAccess.GetLocalHq();
+        if (sites == null || hq == null || IsSceneHiddenByMap)
+        {
+            return;
+        }
+
+        for (int i = 0; i < sites.Count; i++)
+        {
+            CommanderEconomyService.ConstructionSite site = sites[i];
+            if (!ReferenceEquals(site.Hq, hq))
+            {
+                continue;
+            }
+
+            float rate = CommanderEconomyService.GetBuildRate(site);
+            string label = rate > 0f
+                ? $"BUILDING  {CommanderBuildTimes.Format((1f - site.Progress) / rate)}"
+                : "WAITING FOR BUILDER";
+            GlobalPosition above = site.Site + (Vector3.up * (site.Definition.height + 10f));
             DrawWorldPoint(camera, above, label, RepairColor, 30f);
         }
     }

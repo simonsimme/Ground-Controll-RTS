@@ -404,7 +404,7 @@ internal sealed partial class CommanderEnemyCommanderService
         roster.Clear();
         foreach (KeyValuePair<AircraftDefinition, FactionHQ.RuntimeSupply> entry in hq.AircraftSupply)
         {
-            AddToRoster(roster, entry.Key);
+            AddToRoster(roster, entry.Key, hq);
         }
 
         foreach (Airbase airbase in hq.GetAirbases())
@@ -413,7 +413,7 @@ internal sealed partial class CommanderEnemyCommanderService
             {
                 foreach (AircraftDefinition definition in airbase.GetAvailableAircraft())
                 {
-                    AddToRoster(roster, definition);
+                    AddToRoster(roster, definition, hq);
                 }
             }
         }
@@ -422,12 +422,13 @@ internal sealed partial class CommanderEnemyCommanderService
         return roster;
     }
 
-    private static void AddToRoster(List<AircraftDefinition> roster, AircraftDefinition? definition)
+    private static void AddToRoster(List<AircraftDefinition> roster, AircraftDefinition? definition, FactionHQ hq)
     {
         if (definition != null
             && definition.unitPrefab != null
             && definition.aircraftParameters != null
             && !CommanderUnitBanService.IsBanned(definition)
+            && !CommanderEconomyService.IsResearchLocked(hq, definition)
             && !roster.Contains(definition))
         {
             roster.Add(definition);
@@ -506,13 +507,13 @@ internal sealed partial class CommanderEnemyCommanderService
     /// nothing to reinforce, so no reason to own a helicopter at all.</summary>
     private static int CountGroundVehicles(FactionHQ hq)
     {
-        if (hq.factionUnits == null)
+        if (CommanderBaseScope.UnitsOf(hq) == null)
         {
             return 0;
         }
 
         int count = 0;
-        foreach (PersistentID id in hq.factionUnits)
+        foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
         {
             if (id.TryGetUnit(out Unit unit) && unit is GroundVehicle && !unit.disabled)
             {
@@ -560,12 +561,12 @@ internal sealed partial class CommanderEnemyCommanderService
     /// <summary>Every live aircraft on this faction's books.</summary>
     private static IEnumerable<Aircraft> EnumerateAircraft(FactionHQ hq)
     {
-        if (hq.factionUnits == null)
+        if (CommanderBaseScope.UnitsOf(hq) == null)
         {
             yield break;
         }
 
-        foreach (PersistentID id in hq.factionUnits)
+        foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
         {
             if (id.TryGetUnit(out Unit unit) && unit is Aircraft aircraft && !unit.disabled && !CommanderFreeAiPilots.IsFree(aircraft))
             {
@@ -1047,7 +1048,7 @@ internal sealed partial class CommanderEnemyCommanderService
     private static Unit? PickShipTarget(FactionHQ hq, FactionHQ localHq, Aircraft aircraft, out GlobalPosition at)
     {
         at = default;
-        if (localHq.factionUnits == null)
+        if (CommanderBaseScope.UnitsOf(localHq) == null)
         {
             return null;
         }
@@ -1056,7 +1057,7 @@ internal sealed partial class CommanderEnemyCommanderService
         GlobalPosition from = aircraft.GlobalPosition();
         Unit? best = null;
         float bestScore = float.MinValue;
-        foreach (PersistentID id in localHq.factionUnits)
+        foreach (PersistentID id in CommanderBaseScope.UnitsOf(localHq))
         {
             if (!id.TryGetUnit(out Unit unit)
                 || unit is not Ship
@@ -1128,13 +1129,13 @@ internal sealed partial class CommanderEnemyCommanderService
     /// <summary>How many airframes of one role this faction already has in the world.</summary>
     private static int CountRole(FactionHQ hq, AirRole role)
     {
-        if (hq.factionUnits == null)
+        if (CommanderBaseScope.UnitsOf(hq) == null)
         {
             return 0;
         }
 
         int count = 0;
-        foreach (PersistentID id in hq.factionUnits)
+        foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
         {
             if (id.TryGetUnit(out Unit unit)
                 && unit is Aircraft aircraft
@@ -1278,8 +1279,7 @@ internal sealed partial class CommanderEnemyCommanderService
 
     private static bool IsJammerMount(WeaponMount? mount)
     {
-        return mount != null
-            && (mount.info?.jammer == true || mount.prefab?.GetComponentInChildren<JammingPod>(true) != null);
+        return CommanderEconomyService.IsJammerMount(mount);
     }
 
     private static int CountPickets(FactionHQ hq)
@@ -1455,7 +1455,8 @@ internal sealed partial class CommanderEnemyCommanderService
             && !CommanderAirCommandService.IsDeckBusy(airbase)
             && CommanderAirCommandService.IsCompatibleAirbase(airbase, hq, definition)
             && CommanderAirCommandService.HasTakeoffRunway(airbase, definition)
-            && airbase.CanSpawnAircraft(definition);
+            && airbase.CanSpawnAircraft(definition)
+            && CommanderAirCommandService.CanLandAnywhere(hq, definition);
     }
 
     /// <summary>Some field this faction holds launches the type and has never seen it fail there.</summary>
@@ -2054,7 +2055,7 @@ internal sealed partial class CommanderEnemyCommanderService
     {
         spearhead = target;
         pastHalfway = false;
-        if (hq.factionUnits == null)
+        if (CommanderBaseScope.UnitsOf(hq) == null)
         {
             return false;
         }
@@ -2064,7 +2065,7 @@ internal sealed partial class CommanderEnemyCommanderService
         float closest = float.MaxValue;
         bool found = false;
         CommanderCaptureService? capture = CommanderCaptureService.Instance;
-        foreach (PersistentID id in hq.factionUnits)
+        foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
         {
             // Only vehicles on a push count, not a SAM launcher set up forward or a base guard.
             if (!id.TryGetUnit(out Unit unit)
@@ -2220,13 +2221,13 @@ internal sealed partial class CommanderEnemyCommanderService
 
     private static int CountAirborne(FactionHQ hq)
     {
-        if (hq.factionUnits == null)
+        if (CommanderBaseScope.UnitsOf(hq) == null)
         {
             return 0;
         }
 
         int count = 0;
-        foreach (PersistentID id in hq.factionUnits)
+        foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
         {
             if (id.TryGetUnit(out Unit unit) && unit is Aircraft aircraft && !unit.disabled && !CommanderFreeAiPilots.IsFree(aircraft))
             {
@@ -2572,12 +2573,12 @@ internal sealed partial class CommanderEnemyCommanderService
     private void CountAirframesOwned(FactionHQ hq)
     {
         airframesOwned.Clear();
-        if (hq.factionUnits == null)
+        if (CommanderBaseScope.UnitsOf(hq) == null)
         {
             return;
         }
 
-        foreach (PersistentID id in hq.factionUnits)
+        foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
         {
             if (id.TryGetUnit(out Unit unit)
                 && unit is Aircraft airframe
@@ -2906,11 +2907,12 @@ internal sealed partial class CommanderEnemyCommanderService
         // The air fund is money set aside earlier, and the balance may have been spent since. The
         // stores are paid for on every launch, as the player's are. A null loadout is the hangar's
         // random pick, which cannot be priced before it spawns.
-        float munitions = CommanderAirCommandService.GetMunitionsCost(choice, loadout);
+        float munitions = CommanderAirCommandService.GetMunitionsCost(choice, loadout, hq);
+        float airframe = CommanderEconomyService.AirframePriceOf(choice, hq);
         bool fromStock = hq.GetUnitSupply(choice) > 0;
 
         // An airframe in stock is already paid for and goes up on whatever the balance can pay of its stores.
-        if (!fromStock && hq.factionFunds < munitions + CommanderEconomyService.PriceOf(choice))
+        if (!fromStock && hq.factionFunds < munitions + airframe)
         {
             return false;
         }
@@ -2923,7 +2925,7 @@ internal sealed partial class CommanderEnemyCommanderService
             && !stores.CanCoverSpawnSupply(hq, airbase.center.GlobalPosition(), choice, out _))
         {
             restock = stores.TopUpForSpawn(
-                hq, airbase.center.GlobalPosition(), choice, Mathf.Max(0f, hq.factionFunds - munitions - (fromStock ? 0f : CommanderEconomyService.PriceOf(choice))));
+                hq, airbase.center.GlobalPosition(), choice, Mathf.Max(0f, hq.factionFunds - munitions - (fromStock ? 0f : airframe)));
         }
 
         // Full tanks, as the player's launches get. A standard loadout's fuel ratio is part-filled,
@@ -2942,7 +2944,7 @@ internal sealed partial class CommanderEnemyCommanderService
             hq.ModifyUnitSupply(choice, -1);
         }
 
-        cost = (fromStock ? 0f : Mathf.Max(0f, CommanderEconomyService.PriceOf(choice))) + munitions;
+        cost = (fromStock ? 0f : Mathf.Max(0f, airframe)) + munitions;
         lastLaunchTimes[airbase] = Time.timeSinceLevelLoad;
         cost = Mathf.Min(cost, Mathf.Max(0f, hq.factionFunds));
         CommanderGameAccess.TrySpend(hq, cost);
@@ -3056,7 +3058,7 @@ internal sealed partial class CommanderEnemyCommanderService
     {
         ReportLostAircraft(hq);
         CommanderAirCommandService? airCommand = CommanderAirCommandService.Instance;
-        if (airCommand == null || hq.factionUnits == null)
+        if (airCommand == null || CommanderBaseScope.UnitsOf(hq) == null)
         {
             return;
         }
@@ -3184,7 +3186,7 @@ internal sealed partial class CommanderEnemyCommanderService
                 : $"Enemy commander ({hq.faction.name}) pulls its strike wing back ({strikeWing} left) to wait for the next wave.");
         }
 
-        foreach (PersistentID id in hq.factionUnits)
+        foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
         {
             if (!id.TryGetUnit(out Unit unit) || unit is not Aircraft aircraft || unit.disabled || CommanderFreeAiPilots.IsFree(aircraft))
             {

@@ -199,7 +199,9 @@ internal sealed partial class CommanderOverlayUi
         }
 
         float roomKg = shelfKg - haveKg;
-        float price = fuel ? CommanderSettings.SupplyFuelPurchaseCost : CommanderSettings.SupplyAmmoPurchaseCost;
+        float price = fuel
+            ? CommanderSupplyStoreService.FuelPurchaseCost(CommanderGameAccess.GetLocalHq())
+            : CommanderSupplyStoreService.AmmoPurchaseCost(CommanderGameAccess.GetLocalHq());
 
         // Fuel is priced per kilogram of the standard shelf, so a bunker's bigger tank is not a discount.
         float priceShelfKg = fuel ? CommanderSupplyStoreService.FuelCapacityKg : shelfKg;
@@ -382,7 +384,7 @@ internal sealed partial class CommanderOverlayUi
             label += $"  |  UPKEEP {CommanderEconomyService.FundsLabel(upkeep)}/min";
         }
 
-        GUI.Label(new Rect(selectionBarRect.x + 14f, selectionBarRect.y + 37f, selectionBarRect.width - 200f, 24f), label, CommanderUiTheme.Header);
+        GUI.Label(new Rect(selectionBarRect.x + 14f, selectionBarRect.y + 37f, selectionBarRect.width - 284f, 24f), label, CommanderUiTheme.Header);
         if (count > 1)
         {
             DrawSelectionChips();
@@ -400,6 +402,15 @@ internal sealed partial class CommanderOverlayUi
 
         bool oldEnabled = GUI.enabled;
         bool advanced = CommanderFeatureGate.AdvancedFeaturesEnabled;
+        if (GroupControlAvailable
+            && GUI.Button(
+            new Rect(selectionBarRect.xMax - 260f, selectionBarRect.y + 32f, 78f, 34f),
+            new GUIContent("GROUP", "Shows or hides GROUP CONTROL for this selection: a shared target, volley FIRE per missile, rocket and bomb type across the whole selection, stance and formation. It stays open across new selections until closed."),
+            GroupWindowShown ? CommanderUiTheme.SelectedButton : CommanderUiTheme.Button))
+        {
+            SetGroupWindowShown(!GroupWindowShown);
+        }
+
         GUI.enabled = oldEnabled && moveService.HasCommandableSelection;
         if (GUI.Button(
             new Rect(selectionBarRect.xMax - 176f, selectionBarRect.y + 32f, 78f, 34f),
@@ -479,8 +490,12 @@ internal sealed partial class CommanderOverlayUi
         bool movable = moveService.HasCommandableSelection;
         bool radarSam = radarService.TryGetSelectionIgnoreArtillery(out bool ignoreArtillery);
         bool shield = CommanderLeviathanShieldService.TryGetSelectionOn(selectionService.SelectedUnits, out bool shieldLive, out bool shieldOn);
-        float columns = (movable ? 5.5f : 4f) + (radarSam ? 1f : 0f) + (shield ? 1f : 0f);
-        float gaps = (movable ? 4f : 3f) + (radarSam ? 1f : 0f) + (shield ? 1f : 0f);
+
+        // A selected depot sets the choice for every vehicle it builds from now on, and adds HOLD FIRE.
+        CommanderSpawnService.DepotSpawnQueue? depotQueue = spawnService.GetSelectedQueue();
+        float extra = (radarSam ? 1f : 0f) + (shield ? 1f : 0f) + (depotQueue != null ? 1f : 0f);
+        float columns = (movable ? 5.5f : 4f) + extra;
+        float gaps = (movable ? 4f : 3f) + extra;
         float width = (selectionMoreRect.width - 28f - (gaps * 6f)) / columns;
         float x = selectionMoreRect.x + 14f;
         float y = selectionMoreRect.y + 5f;
@@ -496,8 +511,6 @@ internal sealed partial class CommanderOverlayUi
 
         x += width + 6f;
 
-        // A selected depot sets the choice for every vehicle it builds from now on.
-        CommanderSpawnService.DepotSpawnQueue? depotQueue = spawnService.GetSelectedQueue();
         bool canToggleRoad = advanced && (depotQueue != null || directPathService.HasConfigurableSelection());
         bool roadEnabled = depotQueue != null ? !depotQueue.OffRoad : !directPathService.IsSelectionOffRoad();
         string roadTip = depotQueue != null
@@ -575,6 +588,21 @@ internal sealed partial class CommanderOverlayUi
             else
             {
                 radarService.ToggleSelectionRadar();
+            }
+        }
+
+        if (depotQueue != null)
+        {
+            x += width + 6f;
+            GUI.enabled = oldEnabled;
+            if (CommanderUiTheme.FitWordButton(
+                new Rect(x, y, width, 32f),
+                new GUIContent(
+                    depotQueue.HoldFire ? "HOLD FIRE: ON" : "HOLD FIRE: OFF",
+                    "On: every vehicle this depot builds rolls out on HOLD FIRE, turrets quiet until you change its stance."),
+                depotQueue.HoldFire ? CommanderUiTheme.SelectedButton : CommanderUiTheme.Button))
+            {
+                depotQueue.HoldFire = !depotQueue.HoldFire;
             }
         }
 
@@ -661,16 +689,14 @@ internal sealed partial class CommanderOverlayUi
             return;
         }
 
-        int picked = CommanderAirCommandService.AltitudeNotch(altitude)
-            + Mathf.RoundToInt(delta / CommanderAirCommandService.TargetAltitudeStepMeters);
+        float picked = CommanderAirCommandService.StepAltitude(altitude, delta);
         for (int i = 0; i < selected.Count; i++)
         {
             if (selected[i] is Aircraft aircraft && CommanderAirCommandService.IsTaskableAircraft(aircraft))
             {
-                int notch = CommanderAirCommandService.AltitudeNotch(air.GetMissionAltitude(aircraft));
-                if (notch != picked)
+                if (air.GetMissionAltitude(aircraft) != picked)
                 {
-                    air.StepMissionAltitude(aircraft, (picked - notch) * CommanderAirCommandService.TargetAltitudeStepMeters);
+                    air.SetMissionAltitude(aircraft, picked);
                 }
             }
         }
@@ -805,8 +831,8 @@ internal sealed partial class CommanderOverlayUi
         if (GUI.Button(
             new Rect(x + (step * 2f), rowY, buttonWidth, 34f),
             new GUIContent(
-                CommanderMoveService.Formation.ToString().ToUpperInvariant() + " >",
-                "Formation, click to cycle: ring, line, column, wedge. Column is the one for roads."),
+                CommanderMoveService.FormationLabel + " >",
+                "Formation, click to cycle: ring, line, column, wedge. Column is the one for roads. A group bought from a group preset also has PRESET: it ends on the spots it was built with."),
             CommanderUiTheme.Button))
         {
             CommanderMoveService.CycleFormation();
@@ -851,7 +877,7 @@ internal sealed partial class CommanderOverlayUi
                 new Rect(x + (step * next), rowY, buttonWidth, 34f),
                 new GUIContent(
                     armed ? "CLICK AREA" : "AREA FIRE",
-                    "Click, then click the ground or the map: the selected artillery stops and shells that area until given another order. Anything hostile spotted inside it is targeted first. Unguided shells and rockets only. Right-click cancels."),
+                    "Click, then click the ground or the map: the selected artillery, rocket launchers and ships' main guns stop and shell that area until given another order. Anything hostile spotted inside it is targeted first. Unguided shells and rockets only. Right-click cancels."),
                 armed ? CommanderUiTheme.SelectedButton : CommanderUiTheme.Button))
             {
                 if (armed)
@@ -1180,7 +1206,7 @@ internal sealed partial class CommanderOverlayUi
     }
 
     /// <summary>
-    /// Level, upgrade and demolition for a building this commander put down — in the selection bar
+    /// Level and upgrade for a building this commander put down — in the selection bar
     /// rather than a window of its own. A separate window holding one DESTROY button was a second
     /// thing to find and dismiss for every shed on the map.
     /// </summary>
@@ -1200,12 +1226,8 @@ internal sealed partial class CommanderOverlayUi
         bool oldEnabled = GUI.enabled;
         FactionHQ? hq = CommanderGameAccess.GetLocalHq();
         float funds = hq != null ? hq.factionFunds : 0f;
-        bool armed = ReferenceEquals(demolishArmedUnit, building);
 
-        GUI.Label(
-            new Rect(x, y, width, 22f),
-            armed ? "NO REFUND. CLICK AGAIN TO LEVEL IT." : GetStructureSummary(building),
-            armed ? CommanderUiTheme.Header : CommanderUiTheme.MutedLabel);
+        GUI.Label(new Rect(x, y, width, 22f), GetStructureSummary(building), CommanderUiTheme.MutedLabel);
         y += 24f;
 
         if (economyService.IsIncomeBuilding(building))
@@ -1253,23 +1275,6 @@ internal sealed partial class CommanderOverlayUi
         else
         {
             GUI.Label(new Rect(x, y, half, 36f), "NO UPGRADE", CommanderUiTheme.MutedLabel);
-        }
-
-        GUI.enabled = oldEnabled && friendly;
-        if (GUI.Button(
-            new Rect(x + half + 8f, y, half, 36f),
-            armed ? "CONFIRM DEMOLITION" : "DESTROY BUILDING",
-            CommanderUiTheme.DangerButton))
-        {
-            if (armed)
-            {
-                economyService.Demolish(building);
-                demolishArmedUnit = null;
-            }
-            else
-            {
-                demolishArmedUnit = building;
-            }
         }
 
         GUI.enabled = oldEnabled;

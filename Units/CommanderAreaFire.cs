@@ -94,7 +94,8 @@ internal static class CommanderAreaFire
 
         for (int i = 0; i < selection.Count; i++)
         {
-            if (!IsAreaFiring(selection[i]))
+            // A launcher's attack order is locked on its target: no area to size or move.
+            if (selection[i] == null || !Orders.TryGetValue(selection[i], out AreaOrder order) || order.Target is not null)
             {
                 return false;
             }
@@ -194,6 +195,7 @@ internal static class CommanderAreaFire
     /// the same way an Air Command CAS mission is placed.</summary>
     internal static void Arm()
     {
+        CommanderGroupControl.Cancel();
         AwaitingTarget = true;
         CommanderTacticalMapService? map = CommanderTacticalMapService.Instance;
         if (map != null)
@@ -794,7 +796,8 @@ internal static class CommanderAreaFire
 
     private static void BeginTargeted(FactionHQ? hq, string[] args, int first)
     {
-        if (hq == null || !CommanderNetwork.TryUnit(args[first], out Unit target) || target.disabled)
+        if (hq == null || !CommanderNetwork.TryUnit(args[first], out Unit target) || target.disabled
+            || CommanderFactionsBridge.AreFriends(hq, target.NetworkHQ))
         {
             return;
         }
@@ -1105,7 +1108,8 @@ internal static class CommanderAreaFire
 
             Turret turret = station.Turrets[0];
             return (turret != null && TurretAimSolver(turret) != null && SolverArtillery(TurretAimSolver(turret)))
-                || (unit.definition is VehicleDefinition { vehicleType: VehicleType.ART });
+                || (unit.definition is VehicleDefinition { vehicleType: VehicleType.ART })
+                || IsNavalSurfaceGun(unit, station.WeaponInfo);
         }
 
         if (weapon is not MissileLauncher launcher || launcher.missile?.unitPrefab == null)
@@ -1122,6 +1126,21 @@ internal static class CommanderAreaFire
         }
 
         return HasInertialSeeker(launcher.missile);
+    }
+
+    /// <summary>
+    /// A ship's main gun: rated against surface targets at least as much as against aircraft,
+    /// not a missile defence gun, and long-ranged. A CIWS held to a ground area would stop
+    /// defending the ship, so anything rated against missiles is left out.
+    /// </summary>
+    private static bool IsNavalSurfaceGun(Unit unit, WeaponInfo info)
+    {
+        RoleIdentity role = info.effectiveness;
+        return unit is Ship
+            && role.antiSurface > 0f
+            && role.antiSurface >= role.antiAir
+            && role.antiMissile < role.antiSurface
+            && info.targetRequirements.maxRange >= 4000f;
     }
 
     private static bool HasInertialSeeker(MissileDefinition missile)
@@ -1211,7 +1230,9 @@ internal static class CommanderAreaFire
 
         internal FactionHQ Hq { get; }
 
-        internal bool TargetLost => Target is not null && (Target == null || Target.disabled);
+        // An alliance or pact signed mid-order ends it too.
+        internal bool TargetLost => Target is not null
+            && (Target == null || Target.disabled || CommanderFactionsBridge.AreFriends(Hq, Target.NetworkHQ));
 
         internal MapArea Area { get; }
 

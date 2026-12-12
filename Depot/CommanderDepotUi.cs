@@ -29,6 +29,7 @@ internal sealed class CommanderDepotUi
     private static GUIStyle? descriptionStyle;
 
     private readonly CommanderSpawnService spawnService;
+    private readonly CommanderConvoyUi convoyUi;
     private VehicleDepot? trackedDepot;
     private Rect windowRect;
     private Vector2 vehicleScroll;
@@ -40,6 +41,7 @@ internal sealed class CommanderDepotUi
     internal CommanderDepotUi(CommanderSpawnService spawnService)
     {
         this.spawnService = spawnService;
+        convoyUi = new CommanderConvoyUi(spawnService);
     }
 
     internal bool Visible { get; private set; }
@@ -128,6 +130,7 @@ internal sealed class CommanderDepotUi
         trackedDepot = null;
         Visible = false;
         helpVisible = false;
+        convoyUi.Hide();
     }
 
     internal void Tick()
@@ -142,6 +145,11 @@ internal sealed class CommanderDepotUi
         else if (selectedDepot == null)
         {
             Visible = false;
+        }
+
+        if (!Visible && convoyUi.Visible)
+        {
+            convoyUi.Hide();
         }
 
         Vector2 size = CommanderWindowScale.Size(
@@ -173,7 +181,7 @@ internal sealed class CommanderDepotUi
     internal bool ContainsScreenPoint(Vector2 screenPoint)
     {
         Vector2 guiPoint = CommanderUiScale.ScreenToGui(screenPoint);
-        return Visible && CommanderWindowScale.Visual(WindowId, windowRect).Contains(guiPoint);
+        return Visible && (CommanderWindowScale.Visual(WindowId, windowRect).Contains(guiPoint) || convoyUi.ContainsScreenPoint(screenPoint));
     }
 
     internal void Draw()
@@ -186,6 +194,7 @@ internal sealed class CommanderDepotUi
         CommanderUiTheme.Ensure();
         windowRect = CommanderWindowScale.Window(WindowId, windowRect, DrawWindow, "VEHICLE DEPOT");
         windowRect = CommanderWindowScale.Clamp(WindowId, windowRect);
+        convoyUi.Draw();
     }
 
     private static void DrawCategoryButton(string label, bool active, ref float x, float y, float width, Action action)
@@ -224,6 +233,7 @@ internal sealed class CommanderDepotUi
 
         VehicleDepot? depot = spawnService.SelectedDepot;
         int level = depot != null ? CommanderEconomyService.GetDepotLevel(CommanderGameAccess.GetDepotOwner(depot)) : 1;
+        bool draft = CommanderDraftService.IsDraftMission;
         GUI.Label(new Rect(12f, y, windowRect.width - 120f, 22f), spawnService.GetSelectedDepotLabel(), CommanderUiTheme.Header);
         GUI.Label(new Rect(windowRect.width - 108f, y, 96f, 22f), $"LEVEL {level}", RightCaption);
         y += 22f;
@@ -235,7 +245,9 @@ internal sealed class CommanderDepotUi
 
         y += 24f;
 
-        float third = (windowRect.width - 24f - 8f) / 3f;
+        // GROUP PRESETS sits with the other buttons about what this depot builds; nothing is bought in a draft.
+        int columns = draft ? 3 : 4;
+        float third = (windowRect.width - 24f - (4f * (columns - 1))) / columns;
         if (GUI.Button(new Rect(12f, y, third, 28f), new GUIContent("SET RALLY", "Click, then click where this depot's new units should gather. A right click with the depot selected does the same."), CommanderUiTheme.Button))
         {
             spawnService.BeginRallyPointSelection();
@@ -260,6 +272,14 @@ internal sealed class CommanderDepotUi
             {
                 spawnService.CycleReinforceGroup();
             }
+        }
+
+        if (!draft && GUI.Button(
+            new Rect(24f + (third * 3f), y, third, 28f),
+            new GUIContent("GROUP PRESETS", "Save a group of vehicles with where each one stands, and buy the whole group in one click."),
+            convoyUi.Visible ? CommanderUiTheme.SelectedButton : CommanderUiTheme.Button))
+        {
+            convoyUi.Toggle();
         }
 
         y += 36f;
@@ -364,6 +384,9 @@ internal sealed class CommanderDepotUi
 
             VehicleDefinition vehicle = vehicles[i];
             int tier = CommanderEconomyService.GetRequiredDepotLevel(vehicle);
+            string? lockLabel = !spawnService.IsLockedAtSelectedDepot(vehicle) ? null
+                : CommanderEconomyService.IsResearchLocked(CommanderGameAccess.GetLocalHq(), vehicle) ? "RESEARCH"
+                : $"DEPOT LEVEL {tier}";
             if (CommanderUiTheme.DrawCard(
                 card,
                 vehicle,
@@ -371,8 +394,8 @@ internal sealed class CommanderDepotUi
                 draft ? $"{CommanderFactionVehicleService.GetReserveCount(vehicle)} LEFT" : CommanderEconomyService.FundsLabel(CommanderFactionVehicleService.GetPurchaseCost(vehicle)),
                 draft ? string.Empty : $"T{tier}",
                 selected: false,
-                spawnService.IsLockedAtSelectedDepot(vehicle) ? $"DEPOT LEVEL {tier}" : null,
-                CommanderBuildTimes.Format(CommanderFactionVehicleService.GetReserveCount(vehicle) > 0 ? 0f : CommanderBuildTimes.For(vehicle))))
+                lockLabel,
+                CommanderBuildTimes.Format(CommanderFactionVehicleService.GetReserveCount(vehicle) > 0 ? 0f : CommanderBuildTimes.For(vehicle, CommanderGameAccess.GetLocalHq()))))
             {
                 detailDefinition = vehicles[i];
                 for (int n = Event.current.shift ? 5 : 1; n > 0; n--)
@@ -421,8 +444,8 @@ internal sealed class CommanderDepotUi
 
         if (CommanderFeatureGate.AdvancedFeaturesEnabled)
         {
-            y = DrawStat(x, y, width, "FUEL DRAW", $"{CommanderSupplyStoreService.GetSpawnFuelKg(definition):0} kg");
-            y = DrawStat(x, y, width, "AMMO DRAW", $"{CommanderSupplyStoreService.GetSpawnAmmoKg(definition):0} kg");
+            y = DrawStat(x, y, width, "FUEL DRAW", $"{CommanderSupplyStoreService.GetSpawnFuelKg(definition, CommanderGameAccess.GetLocalHq()):0} kg");
+            y = DrawStat(x, y, width, "AMMO DRAW", $"{CommanderSupplyStoreService.GetSpawnAmmoKg(definition, CommanderGameAccess.GetLocalHq()):0} kg");
         }
 
         int warheads = CommanderFactionVehicleService.GetWarheadCost(definition);

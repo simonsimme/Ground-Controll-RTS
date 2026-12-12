@@ -318,13 +318,13 @@ internal static class CommanderMissionEditorPatches
 
         // Customize Mission's GC RTS Settings page, in its order, at the mod's defaults.
         Row("AI Commanders", CommanderMapSettings.AiCommandersPrefix, string.Empty, CommanderEnemyCommanderService.AiCommandersBoth + 1, i => i, CommanderMissionSettingsPatches.AiCommandersLabel, CommanderEnemyCommanderService.AiCommandersEnemy);
-        Row("Enemy Commander", CommanderMapSettings.EnemyModePrefix, string.Empty, 2, i => i + CommanderEnemyCommanderService.ModeMatched, i => CommanderMissionSettingsPatches.EnemyModeLabel(i + CommanderEnemyCommanderService.ModeMatched), 0);
         Row("Enemy Difficulty", CommanderMapSettings.EnemyDifficultyPrefix, string.Empty, CommanderEnemyCommanderService.DifficultyChallenging + 1, i => i, CommanderEnemyCommanderService.GetDifficultyLabel, CommanderEnemyCommanderService.DifficultyNormal);
         Row("Enemy AI also runs teams with players", CommanderMapSettings.HumanTeamsPrefix, string.Empty, 2, i => i, OffOn, 0);
         Row(CommanderMissionSettingsPatches.FactionVehiclesOnlyLabel, CommanderMapSettings.FactoryVehiclesPrefix, string.Empty, 2, i => i, OffOn, 0);
         Row("Friendly AI off: only units you spawn", CommanderMapSettings.FriendlyAiOffPrefix, string.Empty, 2, i => i, OffOn, 0);
         Row("Fog of war: enemies unseen are not drawn", CommanderMapSettings.FogOfWarPrefix, string.Empty, 2, i => i, OffOn, 0);
         Row("Capture off: bases never change hands", CommanderMapSettings.CaptureOffPrefix, string.Empty, 2, i => i, OffOn, 0);
+        Row("Research: labs, techs, nukes cleared by research", CommanderMapSettings.ResearchPrefix, string.Empty, 2, i => i, OffOn, 1);
         Row("Unit ban vote before the match", CommanderMapSettings.BanVotePrefix, string.Empty, 2, i => i, OffOn, 0);
         Row("Voted bans per side", CommanderMapSettings.BansPerSidePrefix, string.Empty, 21, i => i, i => i == 0 ? "None" : Number(i), 2);
         Row("Unit Cap", CommanderMapSettings.UnitCapPrefix, string.Empty, CommanderUnitCap.ModeCount + 1, i => i, CommanderMissionSettingsPatches.UnitCapLabel, 0);

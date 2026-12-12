@@ -6,11 +6,8 @@ namespace GroundControlRts;
 
 internal sealed partial class CommanderOverlayUi
 {
-    /// <summary>The building whose DESTROY button is armed, so a stray click cannot level a mine.</summary>
-    private Unit? demolishArmedUnit;
-
-    /// <summary>When the selection bar's DELETE button stops being armed. Arm-then-confirm, the same
-    /// two-click rule DESTROY BUILDING uses, because this one takes the whole selection.</summary>
+    /// <summary>When the selection bar's DELETE button stops being armed. Arm-then-confirm, because
+    /// this one takes the whole selection.</summary>
     private float deleteArmedUntil;
 
     /// <summary>
@@ -268,7 +265,7 @@ internal sealed partial class CommanderOverlayUi
                 off ? "REPAIR: OFF" : nearest ? "REPAIR: NEAREST" : "REPAIR: PRIORITY",
                 nearest || off ? CommanderUiTheme.SelectedButton : CommanderUiTheme.Button))
             {
-                repairService.CycleRepairMode(focusedUnit);
+                repairService.CycleRepairMode(focusedUnit, SelectionWith(focusedUnit));
             }
 
             y += 40f;
@@ -278,7 +275,7 @@ internal sealed partial class CommanderOverlayUi
                 stay ? "AFTER BUILD: STAY" : "AFTER BUILD: RETURN",
                 stay ? CommanderUiTheme.SelectedButton : CommanderUiTheme.Button))
             {
-                repairService.ToggleStayAfterBuild(focusedUnit);
+                repairService.ToggleStayAfterBuild(focusedUnit, SelectionWith(focusedUnit));
             }
 
             GUI.enabled = oldEnabled;
@@ -337,6 +334,19 @@ internal sealed partial class CommanderOverlayUi
         radarContentHeight = y + 8f;
         CommanderUiTheme.DrawTooltip(new Rect(0f, 0f, radarWindowRect.width, radarWindowRect.height));
         GUI.DragWindow(new Rect(0f, 0f, radarWindowRect.width - 44f, 28f));
+    }
+
+    /// <summary>Per-unit toggles apply to every selected unit, not just the focused one.</summary>
+    private IEnumerable<Unit> SelectionWith(Unit focused)
+    {
+        yield return focused;
+        foreach (Unit unit in selectionService.SelectedUnits)
+        {
+            if (unit != null && !ReferenceEquals(unit, focused))
+            {
+                yield return unit;
+            }
+        }
     }
 
     private float DrawSamSiteLogistics(

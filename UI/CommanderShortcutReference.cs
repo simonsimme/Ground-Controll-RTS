@@ -131,7 +131,7 @@ internal static class CommanderShortcutReference
         buffer.Add(new Entry(
             "Rotate building",
             Key(CommanderSettings.RotateBuilding),
-            "Turns the blueprint 45 degrees while you place it. The next one keeps the same facing."));
+            "Tap to turn the blueprint 1 degree, hold to keep turning. The next one keeps the same facing."));
         buffer.Add(new Entry(
             "Cancel blueprint",
             Key(CommanderSettings.CancelBlueprint),
@@ -147,6 +147,7 @@ internal static class CommanderShortcutReference
 
         buffer.Add(Entry.Section("WINDOWS"));
         buffer.Add(new Entry("Build", Key(CommanderSettings.OpenBuild), "Opens or closes BUILD."));
+        buffer.Add(new Entry("Research", Key(CommanderSettings.OpenResearch), "Opens or closes the tech tree. Not while placing a building, where it rotates."));
         buffer.Add(new Entry("Buy ground units", Key(CommanderSettings.OpenGroundUnits), "Selects the nearest depot."));
         buffer.Add(new Entry("Air Command", Key(CommanderSettings.OpenAirCommand), "Opens or closes AIR COMMAND."));
         buffer.Add(new Entry("Buy ships", Key(CommanderSettings.OpenNaval), "Needs a naval dock."));

@@ -147,7 +147,7 @@ internal sealed partial class CommanderEnemyCommanderService
 
         Unit? weakest = null;
         float weakestValue = float.MaxValue;
-        foreach (PersistentID id in hq.factionUnits)
+        foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
         {
             if (id.TryGetUnit(out Unit unit)
                 && !unit.disabled
@@ -207,7 +207,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// </summary>
     private void ScrapIdleBuilders(FactionHQ hq)
     {
-        if (!CommanderUnitCap.Enabled || hq.factionUnits == null)
+        if (!CommanderUnitCap.Enabled || CommanderBaseScope.UnitsOf(hq) == null)
         {
             return;
         }
@@ -231,7 +231,7 @@ internal sealed partial class CommanderEnemyCommanderService
         CommanderRepairService? repair = CommanderRepairService.Instance;
         Unit? longestIdle = null;
         float idleSince = float.MaxValue;
-        foreach (PersistentID id in hq.factionUnits)
+        foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
         {
             if (!id.TryGetUnit(out Unit unit) || unit is not GroundVehicle || unit.disabled || !CommanderRepairService.IsRepairUnit(unit))
             {

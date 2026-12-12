@@ -37,6 +37,7 @@ Join us on **[Discord](https://discord.gg/F5DGy9ystd)**.
 - **Command:** box select, control groups, multi-point routes, attack orders, stances and pings.
 - **Production:** buy ground units at depots and ships at naval docks.
 - **Economy:** income buildings, factories, fuel and ammunition stores, and builders to put it all up.
+- **Research:** research labs and seven tech branches, with a free starter tech, doctrines you choose between, capstones, cross-branch synergies and abilities you fire.
 - **Air Command:** launch, task and land aircraft, with loadouts and cargo runs.
 - **Capture:** take airbases with ground units or air assaults.
 - **Enemy commander:** an AI opponent with its own economy, air force and difficulty levels.

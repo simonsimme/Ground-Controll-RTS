@@ -21,11 +21,7 @@ internal static class CommanderMissionInstaller
     {
         "Ground Control Duel",
         "Ground Control Champions",
-        "Ground Control Draft",
         "Ground Control Team Duel",
-
-        // Team Duel against the AI, which plays a side picked at random (CommanderTeamDuelPvePatches).
-        "Ground Control Team Duel PvE",
 
         // The duel's map against a passive enemy, with the step card of CommanderTutorialService.
         "Ground Control Tutorial",

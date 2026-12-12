@@ -7,8 +7,9 @@ namespace GroundControlRts;
 /// Flies the player's own aircraft while the Commander view is open from the cockpit.
 /// <c>PilotPlayerState</c> reads the same keys and mouse the RTS camera uses (WASD is pitch and
 /// roll, the left button is Fire), so both of its ticks are skipped and the game's own autopilot
-/// holds the course and height the aircraft had when the view opened: <c>AutoAim</c> for an
-/// aeroplane, <c>Hover</c> for anything with auto-hover. On the ground it just sits on its brakes.
+/// holds the course and height above ground the aircraft had when the view opened, with
+/// <c>AutoAim</c> (the aeroplane overload, or the helicopter one for helicopters and tiltwings),
+/// auto-hover off. On the ground it just sits on its brakes.
 /// </summary>
 [HarmonyPatch(typeof(PilotPlayerState))]
 internal static class CommanderFlightHold
@@ -85,10 +86,11 @@ internal static class CommanderFlightHold
             return;
         }
 
+        // Auto-hover (helicopters, tiltwings, the Vagrant) brakes the aircraft to a stop on top of
+        // whatever the autopilot asks for, so it is switched off for the cruise.
         if (aircraft.IsAutoHoverEnabled())
         {
-            aircraft.autopilot.Hover(holdPoint, 0f, holdHeading);
-            return;
+            aircraft.GetControlsFilter().SetAutoHover(false);
         }
 
         // The point slides ahead with the aircraft, so it never arrives and never turns round.
@@ -97,6 +99,17 @@ internal static class CommanderFlightHold
             here.x + (holdHeading.x * HoldLookAheadMeters),
             holdPoint.y,
             here.z + (holdHeading.z * HoldLookAheadMeters));
+
+        // Helicopters and tiltwings only override the five-argument AutoAim, so the aeroplane
+        // overload below would do nothing for them. This is how the AI transport helicopters
+        // cruise: flight assist on, terrain followed with the autopilot's own obstacle avoidance.
+        if (aircraft.autopilot is not AutopilotPlane)
+        {
+            aircraft.SetFlightAssist(enabled: true);
+            aircraft.autopilot.AutoAim(ahead, holdHeightAboveGround, Vector3.zero, Vector3.zero, true);
+            return;
+        }
+
         inputs.throttle = Mathf.Max(inputs.throttle, aircraft.GetAircraftParameters().cruiseThrottle);
 
         // Without followTerrain AutoAim flies dead level and only nudges up at the last moment, so

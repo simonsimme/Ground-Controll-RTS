@@ -25,13 +25,15 @@ namespace GroundControlRts;
 internal static class CommanderMapSettings
 {
     internal const string ObjectivesWinTag = "GC Objectives Win";
+
+    /// <summary>A test map: buildings go up at once, units roll out at once, money never runs out.</summary>
+    internal const string SandboxTag = "GC Sandbox";
     internal const string BuildersPrefix = "GC Builders ";
     internal const string HeadStartPrefix = "GC AI Head Start ";
     internal const string AiIncomePrefix = "GC AI Income ";
     internal const string BaseIncomePrefix = "GC Base Income ";
 
     internal const string AiCommandersPrefix = "GC AI Commanders ";
-    internal const string EnemyModePrefix = "GC Enemy Mode ";
     internal const string EnemyDifficultyPrefix = "GC Enemy Difficulty ";
     internal const string HumanTeamsPrefix = "GC AI Human Teams ";
     internal const string FactoryVehiclesPrefix = "GC Factory Vehicles Only ";
@@ -47,19 +49,27 @@ internal static class CommanderMapSettings
     internal const string AircraftCapturePrefix = "GC Aircraft Capture ";
     internal const string FogOfWarPrefix = "GC Fog Of War ";
     internal const string CaptureOffPrefix = "GC Capture Off ";
+    internal const string ResearchPrefix = "GC Research ";
 
     internal const int DefaultBuilders = 2;
     internal const int MaxBuilders = 4;
     internal const int DefaultHeadStartPercent = 150;
 
+    // The sandbox tag is a dev-only test tool: the public build (NoLogs) compiles it out.
+#if GC_LOGS
+    private const bool DevBuild = true;
+#else
+    private const bool DevBuild = false;
+#endif
+
     /// <summary>Every numbered prefix, parsed once per mission into <see cref="Cached"/>. None is the
     /// start of another, or a tag would read as both.</summary>
     private static readonly string[] NumberPrefixes =
     {
-        BuildersPrefix, HeadStartPrefix, AiIncomePrefix, BaseIncomePrefix, AiCommandersPrefix, EnemyModePrefix,
+        BuildersPrefix, HeadStartPrefix, AiIncomePrefix, BaseIncomePrefix, AiCommandersPrefix,
         EnemyDifficultyPrefix, HumanTeamsPrefix, FactoryVehiclesPrefix, FriendlyAiOffPrefix,
         BanVotePrefix, BansPerSidePrefix, UnitCapPrefix, ShipCapPrefix, ArtilleryCapPrefix, AircraftCapPrefix,
-        BuildRadiusPrefix, DockRadiusPrefix, AircraftCapturePrefix, FogOfWarPrefix, CaptureOffPrefix,
+        BuildRadiusPrefix, DockRadiusPrefix, AircraftCapturePrefix, FogOfWarPrefix, CaptureOffPrefix, ResearchPrefix,
     };
 
     // Settings are read every frame and a tag's number is a substring parse. Every write of ours goes
@@ -77,6 +87,9 @@ internal static class CommanderMapSettings
     /// <summary>Only the map's own objectives end the match; losing the starting base is no defeat.</summary>
     internal static bool ObjectivesWinOnly =>
         CommanderFeatureGate.IsTaggedMission && HasTag(MissionManager.CurrentMission, ObjectivesWinTag);
+
+    /// <summary>The mission is a <see cref="SandboxTag"/> test map; dev builds only.</summary>
+    internal static bool Sandbox => DevBuild && InMatch && HasTag(MissionManager.CurrentMission, SandboxTag);
 
     /// <summary>Free builders each side starts with.</summary>
     internal static int StartingBuilders =>

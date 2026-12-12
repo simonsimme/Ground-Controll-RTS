@@ -71,8 +71,26 @@ internal static class CommanderBuildTimes
         ["Annex Class Carrier"] = 60f,
     };
 
-    internal static float For(UnitDefinition definition)
+    /// <summary>The roll-out time for <paramref name="hq"/>, after its Assembly Lines or Mosquito Fleet research.</summary>
+    internal static float For(UnitDefinition definition, FactionHQ? hq)
     {
+        return For(definition) * CommanderEconomyService.BuildTimeFactor(hq, definition);
+    }
+
+    /// <summary>"1:05", for the countdown on a queue picture.</summary>
+    internal static string Format(float seconds)
+    {
+        int whole = Mathf.CeilToInt(Mathf.Max(0f, seconds));
+        return $"{whole / 60}:{whole % 60:00}";
+    }
+
+    private static float For(UnitDefinition definition)
+    {
+        if (CommanderMapSettings.Sandbox)
+        {
+            return 0f;
+        }
+
         if (Seconds.TryGetValue(definition.unitName, out float seconds))
         {
             return seconds;
@@ -91,12 +109,5 @@ internal static class CommanderBuildTimes
         }
 
         return Mathf.Clamp(5f + (18.3f * Mathf.Log10(1f + Mathf.Max(0f, definition.value))), 3f, MaxSeconds);
-    }
-
-    /// <summary>"1:05", for the countdown on a queue picture.</summary>
-    internal static string Format(float seconds)
-    {
-        int whole = Mathf.CeilToInt(Mathf.Max(0f, seconds));
-        return $"{whole / 60}:{whole % 60:00}";
     }
 }

@@ -10,7 +10,7 @@ namespace GroundControlRts;
 /// told apart by <c>incomeKinds</c>.
 /// </summary>
 /// <remarks>
-/// Prices are a fixed balance table, not config. Tier 2 costs less than tier 1 on purpose, so the
+/// Prices are a balance table the player's price profile can override. Tier 2 costs less than tier 1 on purpose, so the
 /// self-check does not ask for a rising price ladder here.
 /// The two fuel prefabs are not supply stores: <c>CommanderSupplyStoreService</c> asks
 /// <see cref="IsIncomeBuildingUnit"/> first, so they hold no fuel and sell none, like a gold mine.
@@ -69,11 +69,26 @@ internal sealed partial class CommanderEconomyService
         return GetStage(kind).Name;
     }
 
-    /// <summary>Build price at <paramref name="level"/> 0, else the price of the next level up.</summary>
+    /// <summary>Build price at <paramref name="level"/> 0, else the price of the next level up:
+    /// the player's profile price if it has one, else the mod's.</summary>
     internal static float GetIncomeCost(CommanderBuildKind kind, int level)
+    {
+        return CommanderPriceProfile.TryGetBuildingPrice(GetIncomePriceName(kind, level), out float price)
+            ? price
+            : GetModIncomeCost(kind, level);
+    }
+
+    internal static float GetModIncomeCost(CommanderBuildKind kind, int level)
     {
         float[] costs = GetStage(kind).Costs;
         return costs[Mathf.Clamp(level, 0, costs.Length - 1)];
+    }
+
+    /// <summary>The PRICES tab's name for an income building's build price, or its upgrade to the next level.</summary>
+    internal static string GetIncomePriceName(CommanderBuildKind kind, int level)
+    {
+        level = Mathf.Clamp(level, 0, MaxLevel - 1);
+        return level == 0 ? GetIncomeName(kind) : $"{GetIncomeName(kind)} upgrade to level {level + 1}";
     }
 
     internal static float GetIncomePerMinute(CommanderBuildKind kind, int level)
@@ -153,7 +168,7 @@ internal sealed partial class CommanderEconomyService
         {
             CommanderBuildKind kind = IncomeStages[i].Kind;
             bool open = kind == CommanderBuildKind.Mine ? mineOpen : !starterFull(kind);
-            if (open && IncomeStages[i].Costs[0] <= funds * EnemyIncomeSpendShare)
+            if (open && GetIncomeCost(kind, 0) <= funds * EnemyIncomeSpendShare)
             {
                 return kind;
             }

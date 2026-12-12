@@ -83,6 +83,7 @@ Bought in the BUILD window. Any other building costs the game's own value, with 
 | Building | Price |
 | --- | --- |
 | Radar station | 50 |
+| Research lab | 600 |
 | `Helipad` | 100 |
 | Ammunition bunker | 300 |
 | `Hardened Aircraft Shelter` | 500 |

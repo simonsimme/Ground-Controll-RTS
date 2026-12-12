@@ -184,16 +184,31 @@ internal sealed class CommanderSupplyStoreService : ICommanderTickPersistent, IC
 
     internal static float GetFuelCapacityKg(Unit? store)
     {
-        if (store is GroundVehicle)
-        {
-            return GetRearmer(store) != null ? MunitionsTruckFuelKg : FuelTruckFuelKg;
-        }
-
-        return store != null
-            && store.definition is BuildingDefinition building
-            && building.buildingType == BuildingType.AMMO
-            ? MunitionsBunkerFuelKg
+        float kg = store is GroundVehicle ? (GetRearmer(store) != null ? MunitionsTruckFuelKg : FuelTruckFuelKg)
+            : store != null && store.definition is BuildingDefinition building && building.buildingType == BuildingType.AMMO ? MunitionsBunkerFuelKg
             : FuelCapacityKg;
+
+        // Fuel Bladders: a transport's tank only, never a building's.
+        return CommanderEconomyService.IsSupplyTransport(store) ? kg * CommanderEconomyService.TransportFuelFactor(store!.NetworkHQ) : kg;
+    }
+
+    /// <summary>
+    /// Writes a rearmer's remaining stock. <c>Unit.RpcUpdateRearmerCapacity</c> is the base game's
+    /// own path — it calls <c>SetCapacity</c> on the host and mirrors it to every client — so the
+    /// number a player reads on a depot stays the number the game is spending.
+    /// </summary>
+    internal static void SetAmmoKg(Unit store, Rearmer rearmer, float kg)
+    {
+        float clamped = Mathf.Clamp(kg, 0f, rearmer.GetMaxCapacity());
+
+        // Written locally first: the RPC's handler only looks on the unit's own object
+        // (TryGetComponent), and GetRearmer also finds one on a child, where the RPC alone
+        // charged the BUY and left the shelf where it was.
+        rearmer.SetCapacity(clamped);
+        if (store.IsServer && rearmer.gameObject == store.gameObject)
+        {
+            store.RpcUpdateRearmerCapacity(clamped);
+        }
     }
 
     /// <summary>Whole percent, 1 to 100: a BUY of nothing, or of more than a shelf, is not an order.</summary>
@@ -401,6 +416,18 @@ internal sealed class CommanderSupplyStoreService : ICommanderTickPersistent, IC
         return missing;
     }
 
+    /// <summary>What one fuel purchase costs <paramref name="hq"/>, after its Fuel Efficiency research.</summary>
+    internal static float FuelPurchaseCost(FactionHQ? hq)
+    {
+        return CommanderSettings.SupplyFuelPurchaseCost * CommanderEconomyService.FuelFactor(hq);
+    }
+
+    /// <summary>What one ammunition purchase costs <paramref name="hq"/>, after its Munition Efficiency research.</summary>
+    internal static float AmmoPurchaseCost(FactionHQ? hq)
+    {
+        return CommanderSettings.SupplyAmmoPurchaseCost * CommanderEconomyService.GetResearchFactor(hq, CommanderTech.MunitionEfficiency);
+    }
+
     /// <summary>What <paramref name="kg"/> costs at a depot's price of one purchase per quarter of <paramref name="depotKg"/>.</summary>
     internal static float GetBaseCost(float pricePerPurchase, float kg, float depotKg)
     {
@@ -450,14 +477,14 @@ internal sealed class CommanderSupplyStoreService : ICommanderTickPersistent, IC
     }
 
     /// <summary>Fuel a spawn draws: the usual share plus, for a supply truck, the load it rolls out with.</summary>
-    internal static float GetSpawnFuelKg(UnitDefinition? definition)
+    internal static float GetSpawnFuelKg(UnitDefinition? definition, FactionHQ? hq)
     {
-        return GetSpawnSupplyKg(definition) + GetTruckLoadKg(definition, fuel: true);
+        return GetSpawnSupplyKg(definition) + GetTruckLoadKg(definition, fuel: true, hq);
     }
 
-    internal static float GetSpawnAmmoKg(UnitDefinition? definition)
+    internal static float GetSpawnAmmoKg(UnitDefinition? definition, FactionHQ? hq)
     {
-        float kg = GetSpawnSupplyKg(definition) + GetTruckLoadKg(definition, fuel: false);
+        float kg = GetSpawnSupplyKg(definition) + GetTruckLoadKg(definition, fuel: false, hq);
         return IsArtillery(definition) ? kg * ArtilleryAmmoMultiplier : kg;
     }
 
@@ -570,9 +597,9 @@ internal sealed class CommanderSupplyStoreService : ICommanderTickPersistent, IC
     /// <summary>
     /// A truck spawns full, so its load comes off the shelves it leaves from, or a depot queue would
     /// be free stock. Same tests as the live unit: a <c>Rearmer</c> is a munitions truck, "fuel" in
-    /// the name a fuel truck.
+    /// the name a fuel truck. Grown by <paramref name="hq"/>'s transport techs, which it rolls out with.
     /// </summary>
-    internal static float GetTruckLoadKg(UnitDefinition? definition, bool fuel)
+    internal static float GetTruckLoadKg(UnitDefinition? definition, bool fuel, FactionHQ? hq)
     {
         if (definition is not VehicleDefinition vehicle
             || vehicle.unitPrefab == null
@@ -583,10 +610,11 @@ internal sealed class CommanderSupplyStoreService : ICommanderTickPersistent, IC
 
         if (vehicle.unitPrefab.GetComponentInChildren<Rearmer>(true) != null)
         {
-            return fuel ? MunitionsTruckFuelKg : MunitionsTruckAmmoKg;
+            return fuel ? MunitionsTruckFuelKg * CommanderEconomyService.TransportFuelFactor(hq)
+                : MunitionsTruckAmmoKg * CommanderEconomyService.TransportAmmoFactor(hq);
         }
 
-        return fuel && IsFuelTruckName(vehicle.unitName) ? FuelTruckFuelKg : 0f;
+        return fuel && IsFuelTruckName(vehicle.unitName) ? FuelTruckFuelKg * CommanderEconomyService.TransportFuelFactor(hq) : 0f;
     }
 
     /// <summary>
@@ -985,7 +1013,7 @@ internal sealed class CommanderSupplyStoreService : ICommanderTickPersistent, IC
 
         float have = GetTotalFuelKg(stores);
         float wanted = GetBaseWanted(have, max, percent);
-        float cost = GetBaseCost(CommanderSettings.SupplyFuelPurchaseCost, wanted, capacity);
+        float cost = GetBaseCost(FuelPurchaseCost(hq), wanted, capacity);
         if (!CanPayForBase(hq, baseName, "fuel", wanted, cost, out message))
         {
             return false;
@@ -1042,7 +1070,7 @@ internal sealed class CommanderSupplyStoreService : ICommanderTickPersistent, IC
         }
 
         float wanted = GetBaseWanted(have, max, percent);
-        float cost = GetBaseCost(CommanderSettings.SupplyAmmoPurchaseCost, wanted, largest);
+        float cost = GetBaseCost(AmmoPurchaseCost(hq), wanted, largest);
         if (!CanPayForBase(hq, baseName, "ammunition", wanted, cost, out message))
         {
             return false;
@@ -1126,7 +1154,7 @@ internal sealed class CommanderSupplyStoreService : ICommanderTickPersistent, IC
             return false;
         }
 
-        float cost = CommanderSettings.SupplyFuelPurchaseCost
+        float cost = FuelPurchaseCost(hq)
             * (wanted / (capacity * CommanderSettings.SupplyPurchaseFraction));
         if (hq.factionFunds < cost)
         {
@@ -1184,7 +1212,7 @@ internal sealed class CommanderSupplyStoreService : ICommanderTickPersistent, IC
             return false;
         }
 
-        float cost = CommanderSettings.SupplyAmmoPurchaseCost
+        float cost = AmmoPurchaseCost(hq)
             * (wanted / (capacity * CommanderSettings.SupplyPurchaseFraction));
         if (hq.factionFunds < cost)
         {
@@ -1377,8 +1405,8 @@ internal sealed class CommanderSupplyStoreService : ICommanderTickPersistent, IC
         }
 
         CollectNearbyStores(hq, at, CommanderSettings.SupplyStoreRangeKm * 1000f, nearby);
-        float fuelKg = GetSpawnFuelKg(definition);
-        float ammoKg = GetSpawnAmmoKg(definition);
+        float fuelKg = GetSpawnFuelKg(definition, hq);
+        float ammoKg = GetSpawnAmmoKg(definition, hq);
         float spent = 0f;
         while (spent < budget)
         {
@@ -1481,8 +1509,8 @@ internal sealed class CommanderSupplyStoreService : ICommanderTickPersistent, IC
 
         if (nearby.Count > 0)
         {
-            DrawFuel(nearby, GetSpawnFuelKg(definition));
-            DrawAmmo(nearby, GetSpawnAmmoKg(definition));
+            DrawFuel(nearby, GetSpawnFuelKg(definition, hq));
+            DrawAmmo(nearby, GetSpawnAmmoKg(definition, hq));
         }
 
         return true;
@@ -1504,8 +1532,8 @@ internal sealed class CommanderSupplyStoreService : ICommanderTickPersistent, IC
         // no way to answer it.
         // A drafted unit's first trip out was paid for in draft points, full tanks and racks
         // included. Only an airframe ever comes back into stock, and its next launch is a resupply.
-        float wantedFuel = GetSpawnFuelKg(definition);
-        float wantedAmmo = GetSpawnAmmoKg(definition);
+        float wantedFuel = GetSpawnFuelKg(definition, hq);
+        float wantedAmmo = GetSpawnAmmoKg(definition, hq);
         if (hq == null
             || (CommanderDraftService.IsDraftMission
                 && (definition is not AircraftDefinition || CommanderDraftService.HasPrepaidLaunch(hq, definition)))
@@ -1576,7 +1604,7 @@ internal sealed class CommanderSupplyStoreService : ICommanderTickPersistent, IC
         // topped up where it stands never drives back to restock.
         float shelf = rearmer.GetMaxCapacity();
         float wanted = Mathf.Min(shelf * AiPurchaseFraction, shelf - rearmer.Capacity);
-        float cost = CommanderSettings.SupplyAmmoPurchaseCost
+        float cost = AmmoPurchaseCost(hq)
             * (wanted / (shelf * CommanderSettings.SupplyPurchaseFraction));
         if (IsTruckFed(store) || wanted <= 1f || cost > budget || !CommanderGameAccess.TrySpend(hq, cost))
         {
@@ -1668,25 +1696,6 @@ internal sealed class CommanderSupplyStoreService : ICommanderTickPersistent, IC
 
         message = string.Empty;
         return true;
-    }
-
-    /// <summary>
-    /// Writes a rearmer's remaining stock. <c>Unit.RpcUpdateRearmerCapacity</c> is the base game's
-    /// own path — it calls <c>SetCapacity</c> on the host and mirrors it to every client — so the
-    /// number a player reads on a depot stays the number the game is spending.
-    /// </summary>
-    private static void SetAmmoKg(Unit store, Rearmer rearmer, float kg)
-    {
-        float clamped = Mathf.Clamp(kg, 0f, rearmer.GetMaxCapacity());
-
-        // Written locally first: the RPC's handler only looks on the unit's own object
-        // (TryGetComponent), and GetRearmer also finds one on a child, where the RPC alone
-        // charged the BUY and left the shelf where it was.
-        rearmer.SetCapacity(clamped);
-        if (store.IsServer && rearmer.gameObject == store.gameObject)
-        {
-            store.RpcUpdateRearmerCapacity(clamped);
-        }
     }
 
     private static void Refuel(Aircraft aircraft, float wantedKg)
@@ -1881,7 +1890,7 @@ internal sealed class CommanderSupplyStoreService : ICommanderTickPersistent, IC
     {
         float shelf = GetFuelCapacityKg(store);
         float wanted = Mathf.Min(shelf * AiPurchaseFraction, shelf - GetFuelKg(store));
-        float cost = CommanderSettings.SupplyFuelPurchaseCost
+        float cost = FuelPurchaseCost(hq)
             * (wanted / (FuelCapacityKg * CommanderSettings.SupplyPurchaseFraction));
         if (IsTruckFed(store) || wanted <= 1f || cost > budget || !CommanderGameAccess.TrySpend(hq, cost))
         {
@@ -2257,10 +2266,10 @@ internal sealed class CommanderSupplyStoreService : ICommanderTickPersistent, IC
 
         /// <summary>What the base's next fuel / ammunition BUY costs, 0 when that shelf is full.</summary>
         internal float FuelPrice => GetBaseCost(
-            CommanderSettings.SupplyFuelPurchaseCost, GetBaseWanted(FuelKg, FuelMaxKg), FuelCapacityKg);
+            FuelPurchaseCost(CommanderGameAccess.GetLocalHq()), GetBaseWanted(FuelKg, FuelMaxKg), FuelCapacityKg);
 
         internal float AmmoPrice => GetBaseCost(
-            CommanderSettings.SupplyAmmoPurchaseCost, GetBaseWanted(AmmoKg, AmmoMaxKg), LargestAmmoKg);
+            AmmoPurchaseCost(CommanderGameAccess.GetLocalHq()), GetBaseWanted(AmmoKg, AmmoMaxKg), LargestAmmoKg);
 
         internal float LargestAmmoKg { get; }
 

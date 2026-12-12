@@ -105,8 +105,12 @@ internal static class CommanderBuiltHangar
             for (int z = -1; z <= 1; z++)
             {
                 Vector3 offset = rotation * new Vector3(middle.x + (x * half.x), 0f, middle.z + (z * half.z));
-                float y = CommanderGameAccess.SnapToTerrain(
-                    new GlobalPosition(target.x + offset.x, target.y, target.z + offset.z)).y;
+
+                // On an apron the pavement is the ground; the terrain under it can be well below.
+                GlobalPosition point = new(target.x + offset.x, target.y, target.z + offset.z);
+                float y = CommanderBuildPreview.IsPavement(point)
+                    ? CommanderBuildPreview.GetSurfaceY(point)
+                    : CommanderGameAccess.SnapToTerrain(point).y;
                 highest = Mathf.Max(highest, y);
                 lowest = Mathf.Min(lowest, y);
             }
@@ -131,6 +135,11 @@ internal static class CommanderBuiltHangar
         }
 
         Transform root = unit.transform;
+        if (IsOnPavement(unit, definition, preview))
+        {
+            return;
+        }
+
         Vector3 half = preview.GetFootprint(definition);
         Vector3 middle = preview.GetFootprintCentre(definition);
 
@@ -165,7 +174,8 @@ internal static class CommanderBuiltHangar
         if (unit == null
             || unit.definition is not BuildingDefinition definition
             || !IsHangar(definition)
-            || unit.transform.Find(ApronName) != null)
+            || unit.transform.Find(ApronName) != null
+            || IsOnPavement(unit, definition, preview))
         {
             return;
         }
@@ -260,6 +270,15 @@ internal static class CommanderBuiltHangar
             road.UpdateBB();
             road.TrySplit(taxi, junction);
         }
+    }
+
+    /// <summary>A hangar put down on an apron or taxiway needs no slab and no ramp: the map's own
+    /// pavement is both.</summary>
+    private static bool IsOnPavement(Unit unit, BuildingDefinition definition, CommanderBuildPreview preview)
+    {
+        Quaternion rotation = unit.transform.rotation;
+        GlobalPosition ground = (unit.transform.position - (rotation * definition.spawnOffset)).ToGlobalPosition();
+        return preview.IsFootprintPaved(definition, ground, rotation);
     }
 
     /// <summary>

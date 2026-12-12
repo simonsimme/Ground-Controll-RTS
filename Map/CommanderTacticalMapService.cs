@@ -32,7 +32,10 @@ internal sealed class CommanderTacticalMapService : ICommanderTickActive, IComma
     private bool resizing;
     private float resizeRightEdge;
     private bool helpVisible;
+
+    // Height of the map area; mapWidth is set apart, so the box need not be square.
     private float mapSize = Mathf.Clamp(CommanderSettings.TacticalMapSize, MinimumMapSize, 2000f);
+    private float mapWidth = Mathf.Clamp(CommanderSettings.TacticalMapWidth, MinimumMapSize, 4000f);
     private Vector2 dragOffset;
     private Rect mapWindowRect;
     private Rect gripRect;
@@ -64,11 +67,11 @@ internal sealed class CommanderTacticalMapService : ICommanderTickActive, IComma
 
     internal bool SuppressExtraUiThisFrame => suppressExtraUiFrame == Time.frameCount;
 
-    private static float MaximumMapSize => Mathf.Max(
-        MinimumMapSize,
-        Mathf.Min(CommanderUiScale.Width - (TacticalMapMargin * 2f), CommanderUiScale.Height - (TacticalMapMargin * 2f) - HeaderRowHeight));
+    private static float MaximumMapWidth => Mathf.Max(MinimumMapSize, CommanderUiScale.Width - (TacticalMapMargin * 2f));
 
-    private bool HeaderHasTwoRows => mapSize < OneRowHeaderWidth;
+    private float MaximumMapHeight => Mathf.Max(MinimumMapSize, CommanderUiScale.Height - (TacticalMapMargin * 2f) - HeaderHeight);
+
+    private bool HeaderHasTwoRows => mapWidth < OneRowHeaderWidth;
 
     private float HeaderHeight => HeaderHasTwoRows ? (HeaderRowHeight * 2f) - 4f : HeaderRowHeight;
 
@@ -101,8 +104,8 @@ internal sealed class CommanderTacticalMapService : ICommanderTickActive, IComma
             return;
         }
 
-        mapSize = Mathf.Clamp(mapSize, MinimumMapSize, MaximumMapSize);
-        mapWindowRect.width = mapSize;
+        ClampMapSize();
+        mapWindowRect.width = mapWidth;
         mapWindowRect.height = mapSize + HeaderHeight;
         mapWindowRect = CommanderUiTheme.ClampWindow(mapWindowRect, TacticalMapMargin);
         if (!Mathf.Approximately(lastAppliedUiScale, CommanderUiScale.Scale)
@@ -364,7 +367,7 @@ internal sealed class CommanderTacticalMapService : ICommanderTickActive, IComma
         CommanderUiTheme.DrawAccentLine(new Rect(header.x, header.y, header.width, 2f));
         GUI.Label(new Rect(header.x + 12f, header.y + 3f, 60f, 24f), "MAP", CommanderUiTheme.Header);
         bool oldEnabled = GUI.enabled;
-        float buttonWidth = mapSize >= WideHeaderWidth ? 80f : 66f;
+        float buttonWidth = mapWidth >= WideHeaderWidth ? 80f : 66f;
         float step = buttonWidth + HeaderButtonStep;
 
         // Radar warning rings round every aircraft you command, on this map (CommanderRadarExposure).
@@ -503,9 +506,18 @@ internal sealed class CommanderTacticalMapService : ICommanderTickActive, IComma
 
     private static void RestoreScale(DynamicMap? dynamicMap)
     {
-        if (dynamicMap != null)
+        if (dynamicMap == null)
         {
-            dynamicMap.GetComponent<RectTransform>().localScale = Vector3.one;
+            return;
+        }
+
+        RectTransform rectTransform = dynamicMap.GetComponent<RectTransform>();
+        rectTransform.localScale = Vector3.one;
+        if (DynamicMap.mapMaximized && dynamicMap.mapBackground != null)
+        {
+            // Back to the square Maximize() sets, for the fullscreen map.
+            rectTransform.sizeDelta = Vector2.one * dynamicMap.mapScaleMaximized;
+            dynamicMap.mapBackground.rectTransform.sizeDelta = rectTransform.sizeDelta + new Vector2(20f, 20f);
         }
     }
 
@@ -524,6 +536,12 @@ internal sealed class CommanderTacticalMapService : ICommanderTickActive, IComma
         Open();
     }
 
+    private void ClampMapSize()
+    {
+        mapWidth = Mathf.Clamp(mapWidth, MinimumMapSize, MaximumMapWidth);
+        mapSize = Mathf.Clamp(mapSize, MinimumMapSize, MaximumMapHeight);
+    }
+
     private void EnsureInitialPosition()
     {
         if (positionInitialized)
@@ -531,18 +549,18 @@ internal sealed class CommanderTacticalMapService : ICommanderTickActive, IComma
             return;
         }
 
-        mapSize = Mathf.Clamp(mapSize, MinimumMapSize, MaximumMapSize);
+        ClampMapSize();
         mapWindowRect = new Rect(
-            CommanderUiScale.Width - TacticalMapMargin - mapSize,
+            CommanderUiScale.Width - TacticalMapMargin - mapWidth,
             TacticalMapTop,
-            mapSize,
+            mapWidth,
             mapSize + HeaderHeight);
         positionInitialized = true;
     }
 
     private Rect GetMapGuiRect()
     {
-        return new Rect(mapWindowRect.x, mapWindowRect.y + HeaderHeight, mapSize, mapSize);
+        return new Rect(mapWindowRect.x, mapWindowRect.y + HeaderHeight, mapWidth, mapSize);
     }
 
     private void SyncCoverageLayer()
@@ -648,14 +666,24 @@ internal sealed class CommanderTacticalMapService : ICommanderTickActive, IComma
         Rect mapRect = GetMapGuiRect();
         RectTransform rectTransform = activeMap.GetComponent<RectTransform>();
         rectTransform.localScale = Vector3.one;
-        RectTransform measuredTransform = activeMap.mapBackground != null
-            ? activeMap.mapBackground.rectTransform
-            : rectTransform;
+        RectTransform measuredTransform = rectTransform;
+        if (activeMap.mapBackground != null)
+        {
+            // The game's square viewport, stretched along the box's longer side. The map content
+            // keeps the scale the shorter side gives it, so a wider (or taller) box shows more of
+            // the map that way instead of zooming in.
+            measuredTransform = activeMap.mapBackground.rectTransform;
+            float side = activeMap.mapScaleMaximized + 20f;
+            float shorter = Mathf.Min(mapWidth, mapSize);
+            measuredTransform.sizeDelta = new Vector2(side * mapWidth / shorter, side * mapSize / shorter);
+            rectTransform.sizeDelta = measuredTransform.sizeDelta - new Vector2(20f, 20f);
+        }
+
         measuredTransform.GetWorldCorners(mapCorners);
         Vector2 bottomLeft = RectTransformUtility.WorldToScreenPoint(null, mapCorners[0]);
         Vector2 bottomRight = RectTransformUtility.WorldToScreenPoint(null, mapCorners[3]);
         float sourcePixelSize = Mathf.Max(Vector2.Distance(bottomLeft, bottomRight), 1f);
-        float scale = mapSize * CommanderUiScale.Scale / sourcePixelSize;
+        float scale = mapWidth * CommanderUiScale.Scale / sourcePixelSize;
         rectTransform.localScale = Vector3.one * scale;
         Vector2 screenCenter = CommanderUiScale.GuiToScreen(mapRect.center);
         rectTransform.position = new Vector3(
@@ -705,13 +733,15 @@ internal sealed class CommanderTacticalMapService : ICommanderTickActive, IComma
         {
             // The grip is on the left, so the right side stays put and the map grows toward the
             // cursor; it stops at the screen edge, or the clamp would slide the map off the grip.
-            float wanted = Mathf.Max(
-                resizeRightEdge - current.mousePosition.x,
-                current.mousePosition.y - mapWindowRect.y - HeaderHeight);
-            float largest = Mathf.Max(MinimumMapSize, Mathf.Min(MaximumMapSize, resizeRightEdge - TacticalMapMargin));
-            mapSize = Mathf.Clamp(wanted, MinimumMapSize, largest);
-            mapWindowRect.x = resizeRightEdge - mapSize;
-            mapWindowRect.width = mapSize;
+            // Width and height follow the cursor apart, so the box takes any shape.
+            float widest = Mathf.Max(MinimumMapSize, Mathf.Min(MaximumMapWidth, resizeRightEdge - TacticalMapMargin));
+            float tallest = Mathf.Max(
+                MinimumMapSize,
+                Mathf.Min(MaximumMapHeight, CommanderUiScale.Height - TacticalMapMargin - mapWindowRect.y - HeaderHeight));
+            mapWidth = Mathf.Clamp(resizeRightEdge - current.mousePosition.x, MinimumMapSize, widest);
+            mapSize = Mathf.Clamp(current.mousePosition.y - mapWindowRect.y - HeaderHeight, MinimumMapSize, tallest);
+            mapWindowRect.x = resizeRightEdge - mapWidth;
+            mapWindowRect.width = mapWidth;
             mapWindowRect.height = mapSize + HeaderHeight;
             mapWindowRect = CommanderUiTheme.ClampWindow(mapWindowRect, TacticalMapMargin);
             ApplyLayout();
@@ -722,6 +752,7 @@ internal sealed class CommanderTacticalMapService : ICommanderTickActive, IComma
             // Also when the release went to another control and this never saw a MouseUp.
             resizing = false;
             CommanderSettings.TacticalMapSize = mapSize;
+            CommanderSettings.TacticalMapWidth = mapWidth;
         }
     }
 

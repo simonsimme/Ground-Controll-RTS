@@ -291,30 +291,36 @@ internal sealed class CommanderRepairService : ICommanderTickActive, ICommanderT
         return unit != null && repairOffUnits.Contains(unit);
     }
 
-    /// <summary>Cycles PRIORITY → NEAREST → OFF → PRIORITY.</summary>
-    internal void CycleRepairMode(Unit unit)
+    /// <summary>Cycles PRIORITY → NEAREST → OFF → PRIORITY. The whole selection takes the focused unit's next mode, so mixed groups line up.</summary>
+    internal void CycleRepairMode(Unit focused, IEnumerable<Unit> units)
     {
-        Repairer? repairer = GetRepairer(unit);
-        if (repairer == null)
+        bool nearest = !UsesNearestTarget(focused) && !IsRepairOff(focused);
+        bool off = UsesNearestTarget(focused);
+        foreach (Unit unit in units)
         {
-            return;
+            Repairer? repairer = GetRepairer(unit);
+            if (repairer == null)
+            {
+                continue;
+            }
+
+            nearestTargetUnits.Remove(unit);
+            repairOffUnits.Remove(unit);
+            if (nearest)
+            {
+                nearestTargetUnits.Add(unit);
+            }
+
+            if (off)
+            {
+                repairOffUnits.Add(unit);
+            }
+
+            // The repair search runs on the host; a guest's toggle is only a label without this.
+            CommanderNetwork.Forward("repair.nearest", CommanderNetwork.Id(unit), CommanderNetwork.Flag(nearest), CommanderNetwork.Flag(off));
+            CommanderRepairPatches.RequestImmediateSearch(repairer);
         }
 
-        bool nearest = false;
-        bool off = false;
-        if (nearestTargetUnits.Remove(unit))
-        {
-            off = repairOffUnits.Add(unit);
-        }
-        else if (!repairOffUnits.Remove(unit))
-        {
-            nearest = nearestTargetUnits.Add(unit);
-        }
-
-        // The repair search runs on the host; a guest's toggle is only a label without this.
-        CommanderNetwork.Forward("repair.nearest", CommanderNetwork.Id(unit), CommanderNetwork.Flag(nearest), CommanderNetwork.Flag(off));
-
-        CommanderRepairPatches.RequestImmediateSearch(repairer);
         SetStatus(off
             ? "Repair off: this vehicle only builds blueprints."
             : nearest
@@ -327,16 +333,27 @@ internal sealed class CommanderRepairService : ICommanderTickActive, ICommanderT
         return unit != null && stayAfterBuildUnits.Contains(unit);
     }
 
-    internal void ToggleStayAfterBuild(Unit unit)
+    /// <summary>The whole selection takes the focused unit's flipped state, so mixed groups line up.</summary>
+    internal void ToggleStayAfterBuild(Unit focused, IEnumerable<Unit> units)
     {
-        bool enabled = !stayAfterBuildUnits.Remove(unit);
-        if (enabled)
+        bool enabled = !StaysAfterBuild(focused);
+        foreach (Unit unit in units)
         {
-            stayAfterBuildUnits.Add(unit);
+            if (!IsRepairUnit(unit))
+            {
+                continue;
+            }
+
+            stayAfterBuildUnits.Remove(unit);
+            if (enabled)
+            {
+                stayAfterBuildUnits.Add(unit);
+            }
+
+            // Construction finishes on the host, so a guest's toggle is only a label without this.
+            CommanderNetwork.Forward("repair.stay", CommanderNetwork.Id(unit), CommanderNetwork.Flag(enabled));
         }
 
-        // Construction finishes on the host, so a guest's toggle is only a label without this.
-        CommanderNetwork.Forward("repair.stay", CommanderNetwork.Id(unit), CommanderNetwork.Flag(enabled));
         SetStatus(enabled
             ? "Builder will wait where its build finishes."
             : "Builder will return to its post after building.");
@@ -605,7 +622,8 @@ internal sealed class CommanderRepairService : ICommanderTickActive, ICommanderT
             }
         }
 
-        return (100f - worst) * 0.01f * RepairSeconds;
+        return (100f - worst) * 0.01f * RepairSeconds
+            / CommanderEconomyService.RepairFactor(building.NetworkHQ);
     }
 
     private static Repairer? GetRepairer(Unit? unit)
@@ -663,7 +681,7 @@ internal sealed class CommanderRepairService : ICommanderTickActive, ICommanderT
     }
 
     /// <summary>
-    /// Removes the base game's <c>MobileArtilleryAI</c> from a human side's gun. It calls
+    /// Removes the base game's <c>MobileArtilleryAI</c> from a gun the player or the enemy commander drives. It calls
     /// <c>StopImmediately</c> every second while firing and <c>ReturnToRoad</c> otherwise, ignoring
     /// player commands. Destroying it cancels its UniTask loops (they use its destroy token). It also
     /// raised the gun when stopped, so <see cref="StowMovingArtillery"/> does that instead.
@@ -707,7 +725,9 @@ internal sealed class CommanderRepairService : ICommanderTickActive, ICommanderT
                 continue;
             }
 
-            if (human)
+            // The enemy commander posts its own guns: left on, the base game's AI parks any gun whose
+            // reach already covers a target at the depot door, and the depot jams behind it.
+            if (human || CommanderEnemyCommanderService.IsAiFaction(hq, CommanderGameAccess.GetLocalHq()))
             {
                 TameArtillery(vehicle);
             }
@@ -756,7 +776,6 @@ internal sealed class CommanderRepairService : ICommanderTickActive, ICommanderT
             stayAfterBuildUnits.Add(vehicle);
         }
 
-        // ponytail: "starter" = seen in the mission's first minute, as no depot turns one out that fast;
         // tag depot spawns in CommanderSpawnService if that ever stops holding.
         if (Time.timeSinceLevelLoad < StarterBuilderSeconds && !CommanderSettings.StarterBuildersFollowRoads)
         {

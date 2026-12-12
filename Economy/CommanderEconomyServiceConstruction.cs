@@ -38,10 +38,9 @@ internal sealed partial class CommanderEconomyService
     /// base, which read as wandering off with no order.</summary>
     private const float AutoBuildRangeMeters = 3000f;
 
-    /// <summary>An enemy blueprint still standing this long after it was paid for is refunded, however
-    /// far along it is. A build takes seconds once a builder is on it, so one this old has a builder
-    /// that cannot reach it, or none. The clock is never reset, or a stuck blueprint could hold its
-    /// slot all match.</summary>
+    /// <summary>An enemy blueprint still standing this long past its own build time after it was paid
+    /// for is refunded, however far along it is: one this old has a builder that cannot reach it, or
+    /// none. The clock is never reset, or a stuck blueprint could hold its slot all match.</summary>
     private const float EnemyBlueprintTimeoutSeconds = 600f;
 
     /// <summary>Furthest an AI builder drives off road to a blueprint; further, it takes the roads.
@@ -67,8 +66,16 @@ internal sealed partial class CommanderEconomyService
     /// one is not sent straight back into the same hole.</summary>
     private const float BuilderRestSeconds = 300f;
 
+    /// <summary>Width of the building <see cref="CommanderSettings.ConstructionSeconds"/> is timed for.</summary>
+    private const float ConstructionReferenceMeters = 20f;
+
+    /// <summary>A guest's vehicles on a move order of the guest's, which the host cannot see: left
+    /// alone until they reach their destination, as a host's own order leaves them.</summary>
+    private static readonly HashSet<Unit> GuestMoved = new();
+
     private readonly List<ConstructionSite> constructionSites = new();
     private readonly List<Unit> idleBuilderScratch = new();
+    private readonly Dictionary<Unit, ConstructionSite> pulledHelperScratch = new();
     private readonly List<GhostedBuilder> ghostedBuilders = new();
 
     /// <summary>Where each AI builder short of its blueprint last moved, and when.</summary>
@@ -90,17 +97,28 @@ internal sealed partial class CommanderEconomyService
     /// must still not count as blocking it.</summary>
     private ConstructionSite? finishingSite;
 
-    /// <summary>Seconds one builder takes to put up any building.</summary>
+    /// <summary>Seconds one builder takes to put up a 20 m building.</summary>
     internal static float ConstructionSeconds => Mathf.Max(0.5f, CommanderSettings.ConstructionSeconds);
 
     /// <summary>Blueprints still waiting to be finished. The site check reads these, because a
-    /// blueprint has no collider and a second building could otherwise be placed on top of one.</summary>
+    /// blueprint's blocker is no building and a second building could otherwise be placed on top of one.</summary>
     internal static IReadOnlyList<ConstructionSite>? Blueprints => Instance?.constructionSites;
 
     /// <summary>How far an AI builder is trusted to drive to any other blueprint, and past which it is
     /// flown. Its post is at a held base and every AI blueprint is inside the build radius of one,
     /// so twice that radius is its own base; further is another island or across a range.</summary>
     private static float AiBuilderDriveMeters => CommanderSettings.BuildRadiusKm * 2000f;
+
+    /// <summary>Progress a second on <paramref name="site"/> with its builders as they stand now.</summary>
+    internal static float GetBuildRate(ConstructionSite site)
+    {
+        // Engineering Corps adds phantom builders, but only to a site someone is working.
+        float builders = site.Working > 0 ? site.Working + GetTechLevel(site.Hq, CommanderTech.EngineeringCorps) : 0f;
+        return builders * GetResearchFactor(site.Hq, CommanderTech.CombatEngineers) * GetResearchFactor(site.Hq, CommanderTech.Prefabrication)
+            * GetResearchFactor(site.Hq, CommanderTech.SupplyChains)
+            * SeaBaseFactor(site.Hq, site.Site)
+            / Mathf.Max(0.5f, site.BuildSeconds);
+    }
 
     /// <summary>
     /// <paramref name="hq"/>'s blueprints of <paramref name="kind"/> (any kind when null). The enemy
@@ -195,6 +213,17 @@ internal sealed partial class CommanderEconomyService
     /// behind one that is going up has no builders either, but that one is waiting its turn, not
     /// stuck — which is why this asks about the faction, not about each site.
     /// </summary>
+    /// <summary>
+    /// Seconds one builder takes to put up <paramref name="definition"/>: the 20 m time scaled by the
+    /// footprint's side (the square root of its area), so a hangar takes a few times a radar station.
+    /// </summary>
+    internal float GetBuildSeconds(BuildingDefinition definition)
+    {
+        Vector3 half = preview.GetFootprint(definition);
+        float side = 2f * Mathf.Sqrt(half.x * half.z);
+        return ConstructionSeconds * Mathf.Clamp(side / ConstructionReferenceMeters, 0.5f, 5f);
+    }
+
     internal bool HasBlueprintWithoutBuilders(FactionHQ hq)
     {
         bool anyBlueprint = false;
@@ -333,8 +362,12 @@ internal sealed partial class CommanderEconomyService
                 if (!ReferenceEquals(constructionSites[s], site))
                 {
                     constructionSites[s].Builders.Remove(unit);
+                    constructionSites[s].Ordered.Remove(unit);
                 }
             }
+
+            site.Ordered.Add(unit);
+            GuestMoved.Remove(unit);
 
             // Always re-sent: a builder already on this site's list that stopped short (set down off
             // a hook, say) ignored the build order and only a plain move order shifted it.
@@ -375,6 +408,8 @@ internal sealed partial class CommanderEconomyService
             return;
         }
 
+        RemoveBlocker(site);
+
         CommanderRepairService? repair = CommanderRepairService.Instance;
         for (int i = 0; i < site.Builders.Count; i++)
         {
@@ -411,6 +446,7 @@ internal sealed partial class CommanderEconomyService
             }
 
             constructionSites.RemoveAt(i);
+            RemoveBlocker(site);
             for (int b = 0; b < site.Builders.Count; b++)
             {
                 repair?.SendHome(site.Builders[b]);
@@ -491,13 +527,58 @@ internal sealed partial class CommanderEconomyService
                 || repair.TryGetAssignedTarget(unit, out _)
                 || CommanderSamSiteService.IsReservedConstructionJacknife(unit)
                 || moves?.TryGetOrder(unit, out _, out _, out _) == true
-                || moves?.GetStance(unit) == CommanderStance.HoldPosition)
+                || moves?.GetStance(unit) == CommanderStance.HoldPosition
+                || IsGuestMoving(unit))
             {
                 continue;
             }
 
             into.Add(unit);
         }
+    }
+
+    private static bool IsGuestMoving(Unit unit)
+    {
+        if (!GuestMoved.Contains(unit))
+        {
+            return false;
+        }
+
+        UnitCommand? command = CommanderGameAccess.GetUnitCommand(unit);
+        if (command != null && FastMath.OutOfRange(unit.GlobalPosition(), command.GetCommandCached().position, BuilderReachMeters))
+        {
+            return true;
+        }
+
+        GuestMoved.Remove(unit);
+        return false;
+    }
+
+    /// <summary>Flat squared distance to <paramref name="site"/> from where <paramref name="builder"/>
+    /// stands or from its standby post, whichever is nearer: one that just finished away from home
+    /// is closest to the blueprint beside it, one parked at home to the base's blueprints.</summary>
+    private static float SquareReach(CommanderRepairService? repair, Unit builder, GlobalPosition site)
+    {
+        Vector3 here = builder.GlobalPosition() - site;
+        here.y = 0f;
+        if (repair?.TryGetStandbyPost(builder, out GlobalPosition post) != true)
+        {
+            return here.sqrMagnitude;
+        }
+
+        Vector3 home = post - site;
+        home.y = 0f;
+        return Mathf.Min(here.sqrMagnitude, home.sqrMagnitude);
+    }
+
+    /// <summary>A player's builder on <paramref name="site"/> whose current destination ends outside
+    /// its reach: something other than the player (a rally point) re-routed it.</summary>
+    private static bool IsSteeredOffSite(ConstructionSite site, Unit builder, float reach)
+    {
+        return !CommanderEnemyCommanderService.IsAiFaction(site.Hq, CommanderGameAccess.GetLocalHq())
+            && CommanderSlingLiftService.Instance?.IsLoadOfAnyLift(builder) != true
+            && CommanderGameAccess.TryGetCurrentCommandPosition(builder, out GlobalPosition going)
+            && FastMath.OutOfRange(going, site.Site, reach);
     }
 
     private static GlobalPosition GetRingSlot(ConstructionSite site, float angle)
@@ -511,8 +592,8 @@ internal sealed partial class CommanderEconomyService
     /// <summary>The ring slot <paramref name="builder"/> is sent to; a guest picks it too, for its MOVE marker.</summary>
     private static GlobalPosition PickBuilderSlot(ConstructionSite site, Unit builder)
     {
-        // The first slot faces the builder: a blueprint has no collider, so the pathfinder drives
-        // straight across it to a slot on the far side, and the building then rises round the truck.
+        // The first slot faces the builder, so it does not have to drive round the blueprint's
+        // blocker (AddBlocker) to a slot on the far side.
         Vector3 from = builder.GlobalPosition() - site.Site;
         float angle = Mathf.Atan2(from.z, from.x) + (site.BuildersSent++ * BuilderSpacingRadians);
 
@@ -608,6 +689,56 @@ internal sealed partial class CommanderEconomyService
         }
     }
 
+    /// <summary>
+    /// A blueprint is only a picture, so vehicles drove straight through it and the building then
+    /// rose round them. A box the size of the footprint stops them, and an obstacle in the battlefield
+    /// grid makes <c>GroundVehicle</c>'s steering go round it rather than into it. Default layer, not
+    /// Statics: the site checks and the terrain snap read Statics, and the building must still be
+    /// allowed to spawn on its own blueprint.
+    /// </summary>
+    private void AddBlocker(ConstructionSite site)
+    {
+        Vector3 half = preview.GetFootprint(site.Definition);
+        Vector3 origin = preview.GetBlueprintOrigin(site.Definition, site.Site, site.Rotation);
+        GameObject blocker = new("Commander blueprint blocker") { layer = PhysicsLayers.Default };
+        blocker.transform.SetParent(Datum.origin, false);
+        blocker.transform.SetPositionAndRotation(
+            origin + (site.Rotation * preview.GetFootprintCentre(site.Definition)),
+            site.Rotation);
+        blocker.AddComponent<BoxCollider>().size = half * 2f;
+        site.Blocker = blocker;
+
+        // A vehicle only steers round the obstacles in its own grid square, so every square a vehicle
+        // could see it from (UpdateObstacles looks 200 m out) gets it.
+        float reach = preview.GetReach(site.Definition);
+        site.BlockerSquares = new List<GridSquare>(BattlefieldGrid.GetGridSquaresInRange(site.Site, reach + 200f));
+        Obstacle obstacle = new(blocker.transform, reach, float.MaxValue);
+        for (int i = 0; i < site.BlockerSquares.Count; i++)
+        {
+            site.BlockerSquares[i].obstacles.Add(obstacle);
+        }
+    }
+
+    /// <summary>Takes the blocker away before the building spawns, or the site is gone.</summary>
+    private void RemoveBlocker(ConstructionSite site)
+    {
+        if (site.Blocker == null)
+        {
+            return;
+        }
+
+        // Out of the grid first: BattlefieldGrid.GetWrecksInRangeNonAlloc does not skip destroyed transforms.
+        Transform transform = site.Blocker.transform;
+        for (int i = 0; site.BlockerSquares != null && i < site.BlockerSquares.Count; i++)
+        {
+            site.BlockerSquares[i].obstacles.RemoveAll(obstacle => obstacle.Transform == transform);
+        }
+
+        Object.Destroy(site.Blocker);
+        site.Blocker = null;
+        site.BlockerSquares = null;
+    }
+
     /// <summary>The blueprint of <paramref name="hq"/>'s whose builder ring contains <paramref name="point"/>, nearest first.</summary>
     private ConstructionSite? FindSiteAt(GlobalPosition point, FactionHQ? hq)
     {
@@ -657,8 +788,18 @@ internal sealed partial class CommanderEconomyService
         {
             Rotation = rotation,
             QueuedAt = Time.time,
+            BuildSeconds = GetBuildSeconds(definition),
         };
+
+        // A test map skips the builders: the building stands the moment it is paid for.
+        if (CommanderMapSettings.Sandbox)
+        {
+            CompleteConstruction(site);
+            return;
+        }
+
         constructionSites.Add(site);
+        AddBlocker(site);
         ReviewBuilders();
 
         int builders = 0;
@@ -696,6 +837,7 @@ internal sealed partial class CommanderEconomyService
         Quaternion? facing = null)
     {
         Quaternion rotation = facing ?? Quaternion.Euler(0f, Random.Range(0f, 360f), 0f);
+        cost = BuildPriceFor(hq, cost);
         if (definition == null
             || !HasBlueprintRoomAt(hq, position)
             || !preview.IsSiteAllowed(definition, position, hq, out _, kind == CommanderBuildKind.NavalDock, rotation)
@@ -704,7 +846,7 @@ internal sealed partial class CommanderEconomyService
             return false;
         }
 
-        constructionSites.Add(new ConstructionSite(
+        ConstructionSite site = new(
             kind,
             definition,
             production,
@@ -716,7 +858,10 @@ internal sealed partial class CommanderEconomyService
         {
             Rotation = rotation,
             QueuedAt = Time.time,
-        });
+            BuildSeconds = GetBuildSeconds(definition),
+        };
+        constructionSites.Add(site);
+        AddBlocker(site);
         CommanderPlugin.Log.LogInfo(
             $"Enemy commander ({hq.faction.name}) placed a blueprint for a {label}; its builders put it up.");
         return true;
@@ -752,7 +897,7 @@ internal sealed partial class CommanderEconomyService
             {
                 ConstructionSite copy = constructionSites[i];
                 copy.Progress = Mathf.Min(1f, copy.Progress + (copy.RemoteRate * Time.deltaTime));
-                preview.DrawBlueprint(copy.Definition, copy.Site, copy.Progress, copy.Rotation);
+                preview.DrawBlueprint(GetPictureDefinition(copy.Kind, copy.Definition)!, copy.Site, copy.Progress, copy.Rotation);
             }
 
             return;
@@ -764,17 +909,17 @@ internal sealed partial class CommanderEconomyService
         }
 
         // Scaled time, so a pause stops the build and 2x/4x speeds it up like everything else.
-        float step = Time.deltaTime / ConstructionSeconds;
         for (int i = constructionSites.Count - 1; i >= 0; i--)
         {
             ConstructionSite site = constructionSites[i];
-            site.Progress += site.Working * step;
+            site.Progress += GetBuildRate(site) * Time.deltaTime;
             if (site.Progress < 1f)
             {
-                if (Time.time - site.QueuedAt > EnemyBlueprintTimeoutSeconds
+                if (Time.time - site.QueuedAt > EnemyBlueprintTimeoutSeconds + site.BuildSeconds
                     && CommanderEnemyCommanderService.IsAiFaction(site.Hq, CommanderGameAccess.GetLocalHq()))
                 {
                     constructionSites.RemoveAt(i);
+                    RemoveBlocker(site);
                     site.Hq.AddFunds(site.Cost);
                     CommanderPlugin.Log.LogInfo(
                         $"Enemy commander ({site.Hq.faction.name}) gave up on its {site.Label} blueprint after "
@@ -785,7 +930,7 @@ internal sealed partial class CommanderEconomyService
                 // Fog: the host holds every faction's blueprints; it only draws its own side's.
                 if (!CommanderFogOfWarService.HidesFaction(site.Hq))
                 {
-                    preview.DrawBlueprint(site.Definition, site.Site, site.Progress, site.Rotation);
+                    preview.DrawBlueprint(GetPictureDefinition(site.Kind, site.Definition)!, site.Site, site.Progress, site.Rotation);
                 }
 
                 continue;
@@ -793,7 +938,11 @@ internal sealed partial class CommanderEconomyService
 
             // Off the list first: a finished building's own blueprint must not block its site.
             constructionSites.RemoveAt(i);
+            RemoveBlocker(site);
             CompleteConstruction(site);
+
+            // Its crew is free now: hand them the next blueprint this frame, not after standing about.
+            nextConstructionReviewAt = 0f;
         }
     }
 
@@ -890,6 +1039,12 @@ internal sealed partial class CommanderEconomyService
                 {
                     site.Builders.RemoveAt(b);
                 }
+                else if (!builder.IsSlung() && IsSteeredOffSite(site, builder, reach))
+                {
+                    // A fresh builder is sent here, then its depot's rally order lands on top and it
+                    // parks at the depot for good. A player move order already let it go above.
+                    SendBuilder(site, builder);
+                }
             }
         }
 
@@ -926,6 +1081,32 @@ internal sealed partial class CommanderEconomyService
                 }
             }
 
+            // A new blueprint with nobody on it takes from the helpers: every site but the first
+            // builder goes back in the pool, so the nearest one is free to drive over.
+            bool unmanned = false;
+            for (int s = 0; s < constructionSites.Count && !unmanned; s++)
+            {
+                unmanned = ReferenceEquals(constructionSites[s].Hq, hq) && constructionSites[s].Builders.Count == 0;
+            }
+
+            // Builders the player sent to a site stay on it: pulling them read as the order being ignored.
+            for (int s = 0; unmanned && s < constructionSites.Count; s++)
+            {
+                ConstructionSite other = constructionSites[s];
+                List<Unit> crew = other.Builders;
+                for (int b = crew.Count - 1; b >= 1 && ReferenceEquals(other.Hq, hq); b--)
+                {
+                    if (other.Ordered.Contains(crew[b]))
+                    {
+                        continue;
+                    }
+
+                    idleBuilderScratch.Add(crew[b]);
+                    pulledHelperScratch[crew[b]] = other;
+                    crew.RemoveAt(b);
+                }
+            }
+
             for (int s = 0; s < constructionSites.Count && idleBuilderScratch.Count > 0; s++)
             {
                 ConstructionSite site = constructionSites[s];
@@ -943,15 +1124,10 @@ internal sealed partial class CommanderEconomyService
                 float best = local ? driveSquared : ai ? float.MaxValue : rangeSquared;
                 for (int i = 0; i < idleBuilderScratch.Count; i++)
                 {
-                    Unit builder = idleBuilderScratch[i];
-                    GlobalPosition home = repair?.TryGetStandbyPost(builder, out GlobalPosition post) == true
-                        ? post
-                        : builder.GlobalPosition();
-                    Vector3 offset = home - site.Site;
-                    offset.y = 0f;
-                    if (offset.sqrMagnitude <= best)
+                    float distance = SquareReach(repair, idleBuilderScratch[i], site.Site);
+                    if (distance <= best)
                     {
-                        best = offset.sqrMagnitude;
+                        best = distance;
                         nearest = i;
                     }
                 }
@@ -977,6 +1153,48 @@ internal sealed partial class CommanderEconomyService
                     idleBuilderScratch.RemoveAt(nearest);
                 }
             }
+
+            // Every builder left over helps at the blueprint nearest to it, so a build goes faster with
+            // more trucks on it and one that just finished joins the blueprint beside it.
+            for (int i = 0; i < idleBuilderScratch.Count; i++)
+            {
+                Unit builder = idleBuilderScratch[i];
+                ConstructionSite? target = null;
+                float best = float.MaxValue;
+                for (int s = 0; s < constructionSites.Count; s++)
+                {
+                    ConstructionSite site = constructionSites[s];
+                    if (!ReferenceEquals(site.Hq, hq))
+                    {
+                        continue;
+                    }
+
+                    float distance = SquareReach(repair, builder, site.Site);
+                    float limit = !ai ? rangeSquared
+                        : site.Kind == CommanderBuildKind.NavalDock ? float.MaxValue
+                        : AiBuilderDriveMeters * AiBuilderDriveMeters;
+                    if (distance <= limit && distance < best)
+                    {
+                        best = distance;
+                        target = site;
+                    }
+                }
+
+                // A helper pulled for a blueprint it did not get keeps its post at its old site, rather
+                // than being sent again (a new ring slot) every tick the blueprint stays unmanned.
+                pulledHelperScratch.TryGetValue(builder, out ConstructionSite? from);
+                target ??= from;
+                if (target != null && ReferenceEquals(target, from))
+                {
+                    target.Builders.Add(builder);
+                }
+                else if (target != null)
+                {
+                    SendBuilder(target, builder);
+                }
+            }
+
+            pulledHelperScratch.Clear();
         }
 
         idleBuilderScratch.Clear();
@@ -1147,7 +1365,12 @@ internal sealed partial class CommanderEconomyService
                 break;
             case CommanderBuildKind.NavalDock:
                 built = SpawnNavalDock(hq, site.Site, facing: site.Rotation);
-                StatusText = $"Naval dock built. Level 1 unlocks {CommanderNavalPurchaseService.GetLevelUnlockLabel(1)}.";
+                int dockLevel = built == null ? 1 : GetNavalDockLevel(built);
+                StatusText = $"Naval dock built at level {dockLevel}: {CommanderNavalPurchaseService.GetLevelUnlockLabel(dockLevel)}.";
+                break;
+            case CommanderBuildKind.ResearchLab:
+                built = SpawnResearchLab(hq, site.Site, site.Rotation);
+                StatusText = $"Research lab built. {CountResearchLabs(hq)} lab(s) now research at {CountResearchLabs(hq)}x speed.";
                 break;
             case CommanderBuildKind.Factory:
                 // Checked non-null at the click, which is also where the product was chosen.
@@ -1281,6 +1504,9 @@ internal sealed partial class CommanderEconomyService
         /// takes a moment to register and be seen as free.</summary>
         internal float NextBuilderSpawnAt { get; set; }
 
+        /// <summary>Seconds one builder takes to put it up (<see cref="GetBuildSeconds"/>).</summary>
+        internal float BuildSeconds { get; set; } = 1f;
+
         /// <summary>Progress per second at the host's last sync. A guest's copies only.</summary>
         internal float RemoteRate { get; set; }
 
@@ -1291,6 +1517,15 @@ internal sealed partial class CommanderEconomyService
         internal float QueuedAt { get; set; }
 
         internal List<Unit> Builders { get; } = new();
+
+        /// <summary>Builders the player sent here by hand: a new blueprint never pulls them away as helpers.</summary>
+        internal HashSet<Unit> Ordered { get; } = new();
+
+        /// <summary>The box that keeps vehicles off it (AddBlocker). Host only.</summary>
+        internal GameObject? Blocker { get; set; }
+
+        /// <summary>The grid squares its obstacle was added to.</summary>
+        internal List<GridSquare>? BlockerSquares { get; set; }
     }
 
     /// <summary>A builder let through the building it finished, until <see cref="Until"/>.</summary>

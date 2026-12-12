@@ -397,7 +397,7 @@ internal static class CommanderPriceEditorUi
         GUI.Label(new Rect(view.x + columns.TypeX, headerY, 90f, 18f), "TYPE", CommanderUiTheme.Caption);
         GUI.Label(new Rect(view.x + columns.DefaultX, headerY, columns.DefaultWidth, 18f), "DEFAULT", CommanderUiTheme.Caption);
         GUI.Label(new Rect(view.x + columns.PriceX, headerY, columns.PriceWidth + 20f, 18f), "YOUR PRICE (M)", CommanderUiTheme.Caption);
-        GUI.Label(new Rect(view.x + columns.TierX, headerY, 90f, 18f), new GUIContent("DEPOT TIER", "The depot level a ground vehicle needs before it can be bought."), CommanderUiTheme.Caption);
+        GUI.Label(new Rect(view.x + columns.TierX, headerY, 90f, 18f), new GUIContent("DEPOT TIER", "The depot level a ground vehicle, or the naval dock level a ship, needs before it can be bought."), CommanderUiTheme.Caption);
         CommanderUiTheme.DrawRule(new Rect(view.x, y + 63f, view.width, 1f));
 
         if (Rows.Count == 0)
@@ -538,6 +538,20 @@ internal static class CommanderPriceEditorUi
             float defaultPrice = CommanderEconomyService.ModPrices.TryGetValue(definition.unitName, out float mod) ? mod : definition.value;
             int defaultTier = CommanderEconomyService.ModTiers.TryGetValue(definition.unitName, out int tier) ? tier : 0;
             AddRow(new PriceRow(kind, definition.unitName, type, defaultPrice, defaultTier));
+        }
+
+        // The income buildings and their upgrades, before the catalogue so their names win.
+        IReadOnlyList<CommanderBuildKind> incomeKinds = CommanderEconomyService.IncomeKinds;
+        for (int i = 0; i < incomeKinds.Count; i++)
+        {
+            for (int level = 0; level < CommanderEconomyService.MaxLevel; level++)
+            {
+                string name = CommanderEconomyService.GetIncomePriceName(incomeKinds[i], level);
+                if (RowNames.Add("building:" + name))
+                {
+                    AddRow(new PriceRow(PriceKind.Building, name, "INCOME", CommanderEconomyService.GetModIncomeCost(incomeKinds[i], level), 0));
+                }
+            }
         }
 
         IReadOnlyList<BuildingDefinition>? buildings = CommanderEconomyService.Instance?.Catalog;

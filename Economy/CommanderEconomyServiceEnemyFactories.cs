@@ -93,7 +93,7 @@ internal sealed partial class CommanderEconomyService
         for (int i = 0; i < factories.Length; i++)
         {
             Unit? attached = factories[i] == null ? null : factories[i].attachedUnit;
-            if (attached != null && !attached.disabled && attached.NetworkHQ == hq)
+            if (attached != null && !attached.disabled && attached.NetworkHQ == hq && !IsResearchLab(attached))
             {
                 count++;
             }

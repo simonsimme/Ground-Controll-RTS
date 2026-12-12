@@ -975,10 +975,13 @@ internal sealed partial class CommanderAirCommandService
             failed = true;
         }
 
-        // An untouched slider must read back its own notch, or drawing it would change the altitude.
-        for (int notch = -1; notch <= MaxAltitudeNotch; notch++)
+        // An untouched slider must read back its own altitude, or drawing it would change it,
+        // and the slider's delta must step the current altitude to exactly the one picked.
+        for (float altitude = -1f; altitude <= MaxTargetAltitudeMeters; altitude++)
         {
-            if (AltitudeNotchAt(AltitudeSliderPosition(notch)) != notch)
+            if (AltitudeAt(AltitudeSliderPosition(altitude)) != altitude
+                || StepAltitude(-1f, AltitudeDelta(-1f, altitude)) != altitude
+                || StepAltitude(500f, AltitudeDelta(500f, altitude)) != altitude)
             {
                 failed = true;
             }

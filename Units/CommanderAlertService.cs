@@ -229,6 +229,12 @@ internal sealed class CommanderAlertService : ICommanderTickPersistent, ICommand
         Raise(LogKind.Supply, text, anchor);
     }
 
+    /// <summary>A hired base commander's news, such as a rank ready to claim.</summary>
+    internal void NotifyCommander(string text)
+    {
+        Raise(LogKind.Arrival, text, null);
+    }
+
     /// <summary>A teammate's ping. Ignores <see cref="CommanderSettings.CombatAlerts"/>: a ping is a
     /// person asking for your attention, and it is the only sign of one a pilot gets off the map.</summary>
     internal void NotifyPing(string text, Unit? anchor)

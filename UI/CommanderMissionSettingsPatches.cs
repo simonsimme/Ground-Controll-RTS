@@ -48,13 +48,6 @@ internal static class CommanderMissionSettingsPatches
         };
     }
 
-    internal static string EnemyModeLabel(int value)
-    {
-        return CommanderEnemyCommanderService.GetModeLabel(value == CommanderEnemyCommanderService.ModeMission
-            ? CommanderEnemyCommanderService.ModeMission
-            : CommanderEnemyCommanderService.ModeMatched);
-    }
-
     /// <summary>0 is off, then each cap mode one up.</summary>
     internal static string UnitCapLabel(int value)
     {
@@ -198,18 +191,6 @@ internal static class CommanderMissionSettingsPatches
             enemyBox,
             sliderTemplate,
             unitSelect,
-            "Enemy Commander",
-            "How the AI commanders are funded: MATCHED gives the AI your income, MISSION FUNDS the mission's.",
-            CommanderEnemyCommanderService.ModeMatched,
-            CommanderEnemyCommanderService.ModeMission,
-            () => Mathf.RoundToInt(Read(__instance, CommanderMapSettings.EnemyModePrefix, CommanderSettings.EnemyCommanderMode)),
-            value => Write(__instance, CommanderMapSettings.EnemyModePrefix, value),
-            EnemyModeLabel);
-        AddChoice(
-            refreshers,
-            enemyBox,
-            sliderTemplate,
-            unitSelect,
             "Enemy Difficulty",
             "NORMAL buys a mixed army and attacks in small squads. CHALLENGING buys what counters your army and attacks in one massed push.",
             CommanderEnemyCommanderService.DifficultyNormal,
@@ -247,6 +228,13 @@ internal static class CommanderMissionSettingsPatches
             "Capture off: bases never change hands",
             () => Read(__instance, CommanderMapSettings.CaptureOffPrefix, CommanderSettings.DisableCapture ? 1 : 0) != 0,
             value => Write(__instance, CommanderMapSettings.CaptureOffPrefix, value ? 1 : 0));
+        AddToggle(
+            refreshers,
+            forces,
+            toggleTemplate,
+            "Research: labs, techs, nukes cleared by research",
+            () => Read(__instance, CommanderMapSettings.ResearchPrefix, CommanderSettings.ResearchEnabled ? 1 : 0) != 0,
+            value => Write(__instance, CommanderMapSettings.ResearchPrefix, value ? 1 : 0));
         AddToggle(
             refreshers,
             forces,

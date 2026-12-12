@@ -491,7 +491,7 @@ internal sealed partial class CommanderEnemyCommanderService
             return false;
         }
 
-        List<(VehicleDepot, float)>? depots = CommanderCaptureSpoils.DepotsRef(depot.NetworkHQ);
+        List<(VehicleDepot, float)>? depots = CommanderBaseScope.DepotsOf(depot.NetworkHQ);
         for (int i = 0; depots != null && i < depots.Count; i++)
         {
             VehicleDepot other = depots[i].Item1;
@@ -583,7 +583,7 @@ internal sealed partial class CommanderEnemyCommanderService
             return;
         }
 
-        List<(VehicleDepot, float)> depots = CommanderCaptureSpoils.DepotsRef(hq);
+        List<(VehicleDepot, float)> depots = CommanderBaseScope.DepotsOf(hq);
         if (!state.WantsDefenceUnit || state.DefencePosts.Count == 0)
         {
             // DeployVehicles gives each type to the first depot off cooldown, and without objective positions
@@ -985,7 +985,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// <summary>Every live depot within <see cref="RecruitRadiusMeters"/> of a base, into <paramref name="into"/>.</summary>
     private static void CollectBaseDepots(FactionHQ hq, GlobalPosition centre, List<VehicleDepot> into)
     {
-        List<(VehicleDepot, float)> depots = CommanderCaptureSpoils.DepotsRef(hq);
+        List<(VehicleDepot, float)> depots = CommanderBaseScope.DepotsOf(hq);
         for (int d = 0; d < depots.Count; d++)
         {
             VehicleDepot depot = depots[d].Item1;
@@ -999,7 +999,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// <summary>The depot nearest a site, within <see cref="RecruitRadiusMeters"/>.</summary>
     private static VehicleDepot? FindSiteDepot(FactionHQ hq, GlobalPosition site)
     {
-        List<(VehicleDepot, float)> depots = CommanderCaptureSpoils.DepotsRef(hq);
+        List<(VehicleDepot, float)> depots = CommanderBaseScope.DepotsOf(hq);
         VehicleDepot? nearest = null;
         float distance = RecruitRadiusMeters;
         for (int d = 0; d < depots.Count; d++)
@@ -1248,13 +1248,13 @@ internal sealed partial class CommanderEnemyCommanderService
     private static bool TryFindRearmSource(FactionHQ hq, CommanderState state, Unit defender, bool buildingsOnly, out Unit? store)
     {
         store = null;
-        if (hq.factionUnits == null)
+        if (CommanderBaseScope.UnitsOf(hq) == null)
         {
             return false;
         }
 
         float best = float.MaxValue;
-        foreach (PersistentID id in hq.factionUnits)
+        foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
         {
             // A store that stands still: a building or the guard's own parked truck. A convoy's
             // truck drives off to the front, and a defender chasing it left its post with it.
@@ -1351,12 +1351,12 @@ internal sealed partial class CommanderEnemyCommanderService
     private static int CountCombatVehicles(FactionHQ hq)
     {
         int count = 0;
-        if (hq.factionUnits == null)
+        if (CommanderBaseScope.UnitsOf(hq) == null)
         {
             return count;
         }
 
-        foreach (PersistentID id in hq.factionUnits)
+        foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
         {
             if (id.TryGetUnit(out Unit unit)
                 && unit is GroundVehicle
@@ -1375,7 +1375,7 @@ internal sealed partial class CommanderEnemyCommanderService
     private static int CountArmy(FactionHQ hq)
     {
         int count = CountCombatVehicles(hq);
-        foreach (KeyValuePair<VehicleDefinition, FactionHQ.RuntimeSupply> entry in hq.VehicleSupply)
+        foreach (KeyValuePair<VehicleDefinition, FactionHQ.RuntimeSupply> entry in CommanderBaseScope.VehicleReserveOf(hq))
         {
             if (entry.Key != null && IsCombatVehicle(entry.Key))
             {
@@ -1783,9 +1783,9 @@ internal sealed partial class CommanderEnemyCommanderService
         int fireControlTarget = manned;
         int radarTarget = SamRadarTarget(state.DefenceBaseCount, manned, sites);
         int truckTarget = Mathf.Max(Mathf.Min(state.DefenceBaseCount, BaseSupplyTruckTarget), manned);
-        if (hq.factionUnits != null)
+        if (CommanderBaseScope.UnitsOf(hq) != null)
         {
-            foreach (PersistentID id in hq.factionUnits)
+            foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
             {
                 if (!id.TryGetUnit(out Unit unit)
                     || unit == null
@@ -1903,7 +1903,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// </remarks>
     private void ReviewConvoySupport(FactionHQ hq, FactionHQ localHq, CommanderState state)
     {
-        if (hq.factionUnits == null)
+        if (CommanderBaseScope.UnitsOf(hq) == null)
         {
             return;
         }
@@ -1917,7 +1917,7 @@ internal sealed partial class CommanderEnemyCommanderService
         bool hasConvoy = false;
         float closest = float.MaxValue;
         defenceCandidates.Clear();
-        foreach (PersistentID id in hq.factionUnits)
+        foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
         {
             if (!id.TryGetUnit(out Unit unit)
                 || unit == null
@@ -2186,12 +2186,12 @@ internal sealed partial class CommanderEnemyCommanderService
     private void RecruitDefenders(FactionHQ hq, CommanderState state, int perBase)
     {
         defenceCandidates.Clear();
-        if (hq.factionUnits == null)
+        if (CommanderBaseScope.UnitsOf(hq) == null)
         {
             return;
         }
 
-        foreach (PersistentID id in hq.factionUnits)
+        foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
         {
             if (id.TryGetUnit(out Unit unit)
                 && unit is GroundVehicle
@@ -2271,12 +2271,12 @@ internal sealed partial class CommanderEnemyCommanderService
             }
         }
 
-        if (hq.factionUnits == null)
+        if (CommanderBaseScope.UnitsOf(hq) == null)
         {
             return count;
         }
 
-        foreach (PersistentID id in hq.factionUnits)
+        foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
         {
             if (id.TryGetUnit(out Unit unit) && unit is GroundVehicle && !unit.disabled && IsSamSiteLauncher(unit))
             {
@@ -2304,12 +2304,12 @@ internal sealed partial class CommanderEnemyCommanderService
             }
         }
 
-        if (hq.factionUnits == null)
+        if (CommanderBaseScope.UnitsOf(hq) == null)
         {
             return count;
         }
 
-        foreach (PersistentID id in hq.factionUnits)
+        foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
         {
             if (id.TryGetUnit(out Unit unit) && unit is GroundVehicle && !unit.disabled && IsCounterBatteryDefence(unit))
             {
@@ -2324,7 +2324,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// onto that base's SAM sites, the rest onto its posts.</summary>
     private void RecruitAirDefence(FactionHQ hq, CommanderState state)
     {
-        if (hq.factionUnits == null)
+        if (CommanderBaseScope.UnitsOf(hq) == null)
         {
             return;
         }
@@ -2336,7 +2336,7 @@ internal sealed partial class CommanderEnemyCommanderService
         // Launchers do not count toward airTarget: they are extra, so the site keeps its other air
         // defence however many StratoLances stand on it. Each goes straight to a site with room.
         int sites = SamSiteCount(state);
-        foreach (PersistentID id in hq.factionUnits)
+        foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
         {
             if (id.TryGetUnit(out Unit unit)
                 && unit is GroundVehicle
@@ -2360,7 +2360,7 @@ internal sealed partial class CommanderEnemyCommanderService
         int convoys = CommanderCaptureService.Instance?.CountConvoys(hq) ?? 0;
         int spareEscorts = -convoys * ConvoyAirDefencePerDrive;
         int spareSpaags = -convoys * ConvoySpaagPerDrive;
-        foreach (PersistentID id in hq.factionUnits)
+        foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
         {
             if (id.TryGetUnit(out Unit unit)
                 && unit is GroundVehicle
@@ -2374,7 +2374,7 @@ internal sealed partial class CommanderEnemyCommanderService
 
         // Every other air-defence vehicle joins the ring of the base it stands at, past the quota if
         // it comes to that: out of the ring nothing pins it.
-        foreach (PersistentID id in hq.factionUnits)
+        foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
         {
             if (id.TryGetUnit(out Unit unit)
                 && unit is GroundVehicle

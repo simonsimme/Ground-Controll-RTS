@@ -25,6 +25,11 @@ public sealed class CommanderPlugin : BaseUnityPlugin
 
     internal bool IsCommanderModeActive => modeController != null && modeController.IsActive;
 
+    internal void EndCommanderModeForLocalAircraft(Aircraft aircraft)
+    {
+        modeController?.EndForLocalAircraftSpawn(aircraft);
+    }
+
     // Unity mixes at most numRealVoices sources (the game ships 64) and silences the rest; big battles
     // exceed that and all sound cuts out. Reset restarts the audio system and stops every source, so it
     // runs here, before any scene plays. The virtual cap (512) is raised too, since Unity logs a

@@ -111,6 +111,7 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
         this.factionVehicleService = factionVehicleService;
         this.tacticalMapService = tacticalMapService;
         Instance = this;
+        CommanderConvoyService.SelfCheck();
         CommanderNetwork.OnHost("depot", HostSpawn);
         CommanderNetwork.OnGuest("depot.ack", OnDepotAck);
         CommanderNetwork.OnHost("depot.slot", HostBookBuild);
@@ -161,6 +162,7 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
         Deactivate();
         CommanderQueuePayment.ResetSession();
         autoReserveDepot = null;
+        CommanderConvoyService.ResetSession();
         depotQueues.Clear();
         depotFreeAt.Clear();
         guestBookings.Clear();
@@ -192,6 +194,7 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
         {
             TickAutoReserve();
             UpdateSpawnQueues();
+            CommanderConvoyService.Tick(this);
         }
     }
 
@@ -295,9 +298,100 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
         return true;
     }
 
+    /// <summary>
+    /// A munitions truck carries the base game's <c>RearmVehicleAI</c>, whose opening
+    /// <c>LeaveDepot</c> loop calls <c>StopImmediately</c> the first 5 s check the truck is under
+    /// 1 m/s and then offers it to rearm missions back at base. So an AUTO ATTACK truck stopped on the
+    /// road at its first pause and never followed the convoy. Moving the AI to a state with no loop
+    /// (<c>ReloadingFromRearmer</c>, only a transient step in the base game) ends <c>LeaveDepot</c>
+    /// without calling <c>Wait</c> and leaves <c>AvailableForMission</c> false. The truck still rearms
+    /// units beside it; RESUME AI hands it back to the base game's logistics.
+    /// </summary>
+    internal static void ReleaseFromRearmAi(Unit unit)
+    {
+        if (RearmAiStateField == null || !unit.TryGetComponent(out RearmVehicleAI rearmAi))
+        {
+            return;
+        }
+
+        RearmAiStateField.SetValue(rearmAi, Enum.ToObject(RearmAiStateField.FieldType, RearmAiQuietState));
+    }
+
+    /// <summary>The hold point of the enemy-held airbase nearest the depot.</summary>
+    internal static bool TryGetAutoAttackPoint(VehicleDepot depot, out GlobalPosition point)
+    {
+        point = default;
+        FactionHQ? own = depot.NetworkHQ;
+        Airbase? best = null;
+        float bestDistance = float.MaxValue;
+        foreach (KeyValuePair<string, Airbase> entry in FactionRegistry.airbaseLookup)
+        {
+            Airbase airbase = entry.Value;
+            if (airbase == null
+                || airbase.disabled
+                || airbase.CurrentHQ == null
+                || ReferenceEquals(airbase.CurrentHQ, own)
+                || airbase.SavedAirbase?.Capturable != true
+                || !CommanderGameAccess.IsLandBase(airbase))
+            {
+                continue;
+            }
+
+            float distance = CommanderGameAccess.HorizontalDistance(depot.transform.position, airbase.center.position);
+            if (distance < bestDistance)
+            {
+                bestDistance = distance;
+                best = airbase;
+            }
+        }
+
+        if (best == null)
+        {
+            return false;
+        }
+
+        point = CommanderCaptureService.GetHoldPoint(best);
+        return true;
+    }
+
+    internal static bool IsLockedAt(VehicleDepot? depot, VehicleDefinition definition)
+    {
+        // Drafted units were paid for up front; the depot tiers pace an economy a draft does not have.
+        return depot != null
+            && !CommanderDraftService.IsDraftMission
+            && (CommanderEconomyService.GetDepotLevel(CommanderGameAccess.GetDepotOwner(depot))
+                    < CommanderEconomyService.GetRequiredDepotLevel(definition)
+                || CommanderEconomyService.IsResearchLocked(depot.NetworkHQ, definition));
+    }
+
     internal static string GetFactionFundsLabel()
     {
         return UnitConverter.ValueReading(CommanderFactionVehicleService.FactionFunds) ?? CommanderFactionVehicleService.FactionFunds.ToString("F1", CultureInfo.CurrentCulture);
+    }
+
+    internal static bool MatchesDefinition(Unit unit, VehicleDefinition expectedDefinition)
+    {
+        if (unit.definition == expectedDefinition)
+        {
+            return true;
+        }
+
+        return unit.definition != null
+            && string.Equals(unit.definition.code, expectedDefinition.code, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(unit.definition.unitName, expectedDefinition.unitName, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Where a depot parks new vehicles when no rally point is set: clear ground past its door.</summary>
+    internal static bool TryGetStagingPoint(VehicleDepot depot, out GlobalPosition staging)
+    {
+        staging = default;
+        if (!TryFindClearExit(depot, DefaultStagingDistanceMeters, out GlobalPosition door, out Vector3 direction, out float clear))
+        {
+            return false;
+        }
+
+        staging = CommanderGameAccess.SnapToTerrain(door + (direction * Mathf.Min(clear, DefaultStagingDistanceMeters)));
+        return true;
     }
 
     internal void CancelRallyPointSelection()
@@ -315,6 +409,11 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
     internal void ToggleMap()
     {
         tacticalMapService.Toggle();
+    }
+
+    internal DepotSpawnQueue? GetQueue(VehicleDepot depot)
+    {
+        return depotQueues.TryGetValue(depot, out DepotSpawnQueue queue) ? queue : null;
     }
 
     internal DepotSpawnQueue? GetSelectedQueue()
@@ -521,8 +620,8 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
         // Rolling out also draws fuel and ordnance off the depots nearby; say how much, because that
         // refusal is the one a new player meets first.
         bool advanced = CommanderFeatureGate.AdvancedFeaturesEnabled;
-        float fuelKg = advanced ? CommanderSupplyStoreService.GetSpawnFuelKg(definition) : 0f;
-        float ammoKg = advanced ? CommanderSupplyStoreService.GetSpawnAmmoKg(definition) : 0f;
+        float fuelKg = advanced ? CommanderSupplyStoreService.GetSpawnFuelKg(definition, CommanderGameAccess.GetLocalHq()) : 0f;
+        float ammoKg = advanced ? CommanderSupplyStoreService.GetSpawnAmmoKg(definition, CommanderGameAccess.GetLocalHq()) : 0f;
         string supply = fuelKg <= 0f && ammoKg <= 0f ? string.Empty
             : Mathf.Approximately(fuelKg, ammoKg) ? $"  |  {fuelKg:0} kg fuel + ammo"
             : $"  |  {fuelKg:0} kg fuel, {ammoKg:0} kg ammo";
@@ -536,12 +635,7 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
     /// </summary>
     internal bool IsLockedAtSelectedDepot(VehicleDefinition definition)
     {
-        // Drafted units were paid for up front; the depot tiers pace an economy a draft does not have.
-        VehicleDepot? depot = SelectedDepot;
-        return depot != null
-            && !CommanderDraftService.IsDraftMission
-            && CommanderEconomyService.GetDepotLevel(CommanderGameAccess.GetDepotOwner(depot))
-                < CommanderEconomyService.GetRequiredDepotLevel(definition);
+        return IsLockedAt(SelectedDepot, definition);
     }
 
     /// <summary>
@@ -561,24 +655,50 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
             return;
         }
 
-        if (IsLockedAtSelectedDepot(definition))
+        QueueVehicle(queue, definition);
+    }
+
+    /// <summary>A hired base commander's purchase at its own depot, under the player's rules.</summary>
+    internal bool QueueVehicleAt(VehicleDepot depot, VehicleDefinition definition)
+    {
+        return QueueVehicle(GetOrCreateQueue(depot), definition);
+    }
+
+    /// <summary>Whether <paramref name="depot"/> sends its new units at the nearest enemy base.</summary>
+    internal void SetAutoAttack(VehicleDepot depot, bool on)
+    {
+        GetOrCreateQueue(depot).AutoAttack = on;
+    }
+
+    internal bool QueueVehicle(DepotSpawnQueue queue, VehicleDefinition definition)
+    {
+        if (queue.Depot is VehicleDepot depot
+            && CommanderEconomyService.IsResearchLocked(depot.NetworkHQ, definition)
+            && CommanderEconomyService.GetRequiredTech(definition) is CommanderTech tech)
+        {
+            SetStatus($"Research {CommanderEconomyService.GetTechName(tech)} to buy that.");
+            CommanderNotice.Fail($"{CommanderGameAccess.GetVehicleLabel(definition)} NEEDS {CommanderEconomyService.GetTechName(tech).ToUpperInvariant()} RESEARCH");
+            return false;
+        }
+
+        if (IsLockedAt(queue.Depot, definition))
         {
             int tier = CommanderEconomyService.GetRequiredDepotLevel(definition);
             SetStatus($"Upgrade this depot to level {tier} to buy that.");
             CommanderNotice.Fail($"{CommanderGameAccess.GetVehicleLabel(definition)} NEEDS A LEVEL {tier} DEPOT");
-            return;
+            return false;
         }
 
         if (CommanderUnitCap.IsFull(CommanderGameAccess.GetLocalHq()))
         {
             SetStatus($"Unit cap reached ({CommanderUnitCap.Cap} units).");
-            return;
+            return false;
         }
 
         if (CommanderUnitCap.IsKindFull(CommanderGameAccess.GetLocalHq(), definition))
         {
             SetStatus($"Artillery cap reached ({CommanderUnitCap.ArtilleryCap}).");
-            return;
+            return false;
         }
 
         if (CommanderUnitBanService.Holds(definition))
@@ -586,7 +706,7 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
             SetStatus(CommanderUnitBanService.IsVoting
                 ? "Nothing spawns until the unit ban vote locks."
                 : $"{CommanderGameAccess.GetVehicleLabel(definition)} is banned this match.");
-            return;
+            return false;
         }
 
         // The nuclear gate, checked here rather than only at the door. The queue drains strictly in order,
@@ -596,7 +716,7 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
         {
             SetStatus($"{CommanderGameAccess.GetVehicleLabel(definition)} cannot roll out of this depot: {nuclearReason}.");
             CommanderNotice.Fail($"{CommanderGameAccess.GetVehicleLabel(definition)} CANNOT SPAWN: {nuclearReason}");
-            return;
+            return false;
         }
 
         // A queue longer than the reserve stalls at the door: the head waits for a unit that is gone.
@@ -604,7 +724,7 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
             && CountQueued(definition) >= CommanderFactionVehicleService.GetReserveCount(definition))
         {
             SetStatus($"Every drafted {CommanderGameAccess.GetVehicleLabel(definition)} is already queued.");
-            return;
+            return false;
         }
 
         float paid = 0f;
@@ -616,13 +736,13 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
             if (!CommanderFactionVehicleService.CanPurchase(definition, queue.Depot.NetworkHQ))
             {
                 SetStatus($"{CommanderGameAccess.GetVehicleLabel(definition)} is not available to this faction.");
-                return;
+                return false;
             }
 
             if (CommanderNetwork.IsGuest)
             {
                 BuyThroughHost(queue.Depot, definition);
-                return;
+                return true;
             }
 
             paid = CommanderFactionVehicleService.GetPurchaseCost(definition);
@@ -630,11 +750,12 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
             {
                 SetStatus($"Insufficient faction funds for {CommanderGameAccess.GetVehicleLabel(definition)}.");
                 CommanderNotice.Fail($"NOT ENOUGH FUNDS FOR {CommanderGameAccess.GetVehicleLabel(definition)}");
-                return;
+                return false;
             }
         }
 
         AddToQueue(queue, definition, paid);
+        return true;
     }
 
     /// <summary>
@@ -1087,12 +1208,12 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
 
     private static void ApplyDefaultRallyPoint(DepotSpawnQueue queue)
     {
-        if (!TryFindClearExit(queue.Depot, DefaultStagingDistanceMeters, out GlobalPosition door, out Vector3 direction, out float clear))
+        if (!TryGetStagingPoint(queue.Depot, out GlobalPosition staging))
         {
             return;
         }
 
-        queue.RallyPoint = CommanderGameAccess.SnapToTerrain(door + (direction * Mathf.Min(clear, DefaultStagingDistanceMeters)));
+        queue.RallyPoint = staging;
         queue.HasRallyPoint = true;
         queue.IsDefaultRallyPoint = true;
         queue.NextRallySlot = 0;
@@ -1161,18 +1282,6 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
         toSlot.y = 0f;
         float meters = toSlot.magnitude;
         return meters > 1f && GetClearDriveMeters(unit.GlobalPosition(), toSlot / meters, meters, null) < meters;
-    }
-
-    private static bool MatchesDefinition(Unit unit, VehicleDefinition expectedDefinition)
-    {
-        if (unit.definition == expectedDefinition)
-        {
-            return true;
-        }
-
-        return unit.definition != null
-            && string.Equals(unit.definition.code, expectedDefinition.code, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(unit.definition.unitName, expectedDefinition.unitName, StringComparison.OrdinalIgnoreCase);
     }
 
     private static void UpdatePendingRallyOrders(DepotSpawnQueue queue)
@@ -1290,65 +1399,9 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
             CommanderGameAccess.GetDepotSpawnPosition(depot)) > DepotClearedMeters;
     }
 
-    /// <summary>
-    /// A munitions truck carries the base game's <c>RearmVehicleAI</c>, whose opening
-    /// <c>LeaveDepot</c> loop calls <c>StopImmediately</c> the first 5 s check the truck is under
-    /// 1 m/s and then offers it to rearm missions back at base. So an AUTO ATTACK truck stopped on the
-    /// road at its first pause and never followed the convoy. Moving the AI to a state with no loop
-    /// (<c>ReloadingFromRearmer</c>, only a transient step in the base game) ends <c>LeaveDepot</c>
-    /// without calling <c>Wait</c> and leaves <c>AvailableForMission</c> false. The truck still rearms
-    /// units beside it; RESUME AI hands it back to the base game's logistics.
-    /// </summary>
-    private static void ReleaseFromRearmAi(Unit unit)
+    private static float BuildSecondsFor(VehicleDefinition definition, FactionHQ? hq)
     {
-        if (RearmAiStateField == null || !unit.TryGetComponent(out RearmVehicleAI rearmAi))
-        {
-            return;
-        }
-
-        RearmAiStateField.SetValue(rearmAi, Enum.ToObject(RearmAiStateField.FieldType, RearmAiQuietState));
-    }
-
-    /// <summary>The hold point of the enemy-held airbase nearest the depot.</summary>
-    private static bool TryGetAutoAttackPoint(VehicleDepot depot, out GlobalPosition point)
-    {
-        point = default;
-        FactionHQ? own = depot.NetworkHQ;
-        Airbase? best = null;
-        float bestDistance = float.MaxValue;
-        foreach (KeyValuePair<string, Airbase> entry in FactionRegistry.airbaseLookup)
-        {
-            Airbase airbase = entry.Value;
-            if (airbase == null
-                || airbase.disabled
-                || airbase.CurrentHQ == null
-                || ReferenceEquals(airbase.CurrentHQ, own)
-                || airbase.SavedAirbase?.Capturable != true
-                || !CommanderGameAccess.IsLandBase(airbase))
-            {
-                continue;
-            }
-
-            float distance = CommanderGameAccess.HorizontalDistance(depot.transform.position, airbase.center.position);
-            if (distance < bestDistance)
-            {
-                bestDistance = distance;
-                best = airbase;
-            }
-        }
-
-        if (best == null)
-        {
-            return false;
-        }
-
-        point = CommanderCaptureService.GetHoldPoint(best);
-        return true;
-    }
-
-    private static float BuildSecondsFor(VehicleDefinition definition)
-    {
-        return CommanderFactionVehicleService.GetReserveCount(definition) > 0 ? 0f : CommanderBuildTimes.For(definition);
+        return CommanderFactionVehicleService.GetReserveCount(definition) > 0 ? 0f : CommanderBuildTimes.For(definition, hq);
     }
 
     private static void Refund(float amount)
@@ -1767,7 +1820,7 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
                     continue;
                 }
 
-                queue.BuildSeconds = BuildSecondsFor(definition);
+                queue.BuildSeconds = BuildSecondsFor(definition, queue.Depot.NetworkHQ);
                 queue.BuildDoneAt = Time.time + BookBuild(queue.Depot, queue.BuildSeconds);
             }
 
@@ -1856,9 +1909,19 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
                 CommanderRadarService.Instance?.SetUnitRadar(unit, false);
             }
 
+            if (queue.HoldFire)
+            {
+                CommanderMoveService.Instance?.SetUnitStance(unit, CommanderStance.HoldFire);
+            }
+
             if (queue.ReinforceGroup > 0)
             {
                 CommanderGroupService.Instance?.AddUnitToGroup(unit, queue.ReinforceGroup);
+            }
+
+            if (CommanderConvoyService.Claim(queue.Depot, unit))
+            {
+                break;
             }
 
             if (queue.HasRallyPoint || queue.AutoAttack)
@@ -1955,7 +2018,7 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
             }
             else
             {
-                seconds = BuildSecondsFor(definition);
+                seconds = BuildSecondsFor(definition, hq);
                 left = BookBuild(depot, seconds);
                 guestBookings[key] = (definition.jsonKey, Time.time + left, seconds);
             }
@@ -2086,6 +2149,9 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
 
         /// <summary>Vehicles from this depot roll out with their radar switched off.</summary>
         internal bool RadarOff { get; set; }
+
+        /// <summary>Vehicles from this depot roll out on HOLD FIRE.</summary>
+        internal bool HoldFire { get; set; }
 
         /// <summary>New units drive at the nearest enemy base instead of gathering at the rally point.</summary>
         internal bool AutoAttack { get; set; }

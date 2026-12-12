@@ -99,6 +99,7 @@ internal sealed partial class CommanderAirCommandService
             return RefuseAiLaunch(hq, airbase, definition, supplyReason);
         }
 
+        loadout = WithDeckHook(airbase, definition, loadout);
         bool allowed = hangar != null
             ? hangar.TrySpawnAircraft(null!, definition, livery, loadout, fuel).Allowed
             : airbase.TrySpawnAircraft(null!, definition, livery, loadout, fuel).Allowed;
@@ -115,6 +116,85 @@ internal sealed partial class CommanderAirCommandService
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Whether an AI aeroplane of this type has somewhere among <paramref name="hq"/>'s fields to
+    /// land: a vertical lander, one with a tail hook to fit, or a landing runway it fits without one.
+    /// Without it the game's landing state finds no runway and the pilot ejects at altitude: a
+    /// carrier commander's Ifrits, launched off the ski-jump, were all lost minutes after takeoff.
+    /// </summary>
+    internal static bool CanLandAnywhere(FactionHQ hq, AircraftDefinition definition)
+    {
+        AircraftParameters? parameters = definition.aircraftParameters;
+        if (parameters == null || parameters.verticalLanding || FindHookSet(definition, out _) >= 0)
+        {
+            return true;
+        }
+
+        RunwayQuery query = new()
+        {
+            RunwayType = RunwayQueryType.Landing,
+            MinSize = parameters.takeoffDistance,
+            LandingSpeed = parameters.landingSpeed,
+            TailHook = false,
+        };
+        foreach (Airbase airbase in hq.GetAirbases())
+        {
+            for (int i = 0; airbase != null && !airbase.disabled && airbase.runways != null && i < airbase.runways.Length; i++)
+            {
+                if (airbase.runways[i] != null && airbase.runways[i].IsSuitable(query))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// A fixed-wing launch off a deck carries its tail hook when the airframe has one, in place of
+    /// whatever its loadout had on that hardpoint: without it the deck is too short to land on.
+    /// The loadout is copied, never edited, since it may be a shared standard loadout.
+    /// </summary>
+    internal static Loadout WithDeckHook(Airbase airbase, AircraftDefinition definition, Loadout loadout)
+    {
+        int set = FindHookSet(definition, out WeaponMount? hook);
+        if (loadout == null
+            || set < 0
+            || definition.aircraftParameters?.verticalLanding != false
+            || !airbase.TryGetAttachedUnit(out _)
+            || (set < loadout.weapons.Count && ReferenceEquals(loadout.weapons[set], hook)))
+        {
+            return loadout!;
+        }
+
+        Loadout hooked = new() { weapons = new List<WeaponMount>(loadout.weapons) };
+        while (hooked.weapons.Count <= set)
+        {
+            hooked.weapons.Add(null!);
+        }
+
+        hooked.weapons[set] = hook!;
+        return hooked;
+    }
+
+    /// <summary>The hardpoint set offering a tail hook, and the hook; -1 with none.</summary>
+    internal static int FindHookSet(AircraftDefinition definition, out WeaponMount? hook)
+    {
+        hook = null;
+        HardpointSet[]? sets = definition.unitPrefab?.GetComponent<Aircraft>()?.weaponManager?.hardpointSets;
+        for (int i = 0; sets != null && i < sets.Length; i++)
+        {
+            hook = sets[i].weaponOptions?.Find(static mount => mount != null && mount.tailHook);
+            if (hook != null)
+            {
+                return i;
+            }
+        }
+
+        return -1;
     }
 
     /// <summary>
@@ -463,9 +543,17 @@ internal sealed partial class CommanderAirCommandService
         }
 
         airbases.Sort(static (left, right) => left.Distance.CompareTo(right.Distance));
-        int preservedIndex = previouslySelected == null
+
+        // The field of the unit selected when the window opened wins over the camera-nearest one,
+        // and keeps winning when the aircraft changes, until the player picks another field.
+        int preservedIndex = preferredAirbase == null
             ? -1
-            : airbases.FindIndex(option => ReferenceEquals(option.Airbase, previouslySelected));
+            : airbases.FindIndex(option => ReferenceEquals(option.Airbase, preferredAirbase));
+        if (preservedIndex < 0 && previouslySelected != null)
+        {
+            preservedIndex = airbases.FindIndex(option => ReferenceEquals(option.Airbase, previouslySelected));
+        }
+
         SelectedAirbaseIndex = Mathf.Max(preservedIndex, 0);
     }
 
@@ -681,6 +769,13 @@ internal sealed partial class CommanderAirCommandService
             return;
         }
 
+        if (CommanderEconomyService.IsResearchLocked(hq, option.Definition)
+            && CommanderEconomyService.GetRequiredTech(option.Definition) is CommanderTech tech)
+        {
+            RefuseLaunch($"Research {CommanderEconomyService.GetTechName(tech)} to fly the {GetAircraftLabel(option.Definition)}.");
+            return;
+        }
+
         if (CommanderDraftService.IsDraftMission && hq.GetUnitSupply(option.Definition) <= 0)
         {
             RefuseLaunch($"DRAFT: no {GetAircraftLabel(option.Definition)} left in your air wing.");
@@ -688,19 +783,20 @@ internal sealed partial class CommanderAirCommandService
         }
 
         // The stores are paid for on every launch, stocked airframe or not: munitions cost money.
-        float munitions = GetMunitionsCost(option.Definition, loadout);
+        float munitions = GetMunitionsCost(option.Definition, loadout, hq);
+        float airframe = CommanderEconomyService.AirframePriceOf(option.Definition, hq);
         bool purchased = false;
         if (hq.GetUnitSupply(option.Definition) <= 0)
         {
-            if (hq.factionFunds < CommanderEconomyService.PriceOf(option.Definition) + munitions)
+            if (hq.factionFunds < airframe + munitions)
             {
                 RefuseLaunch(munitions > 0f
-                    ? $"The faction cannot afford this aircraft and its munitions ({CommanderEconomyService.FundsLabel(CommanderEconomyService.PriceOf(option.Definition) + munitions)})."
+                    ? $"The faction cannot afford this aircraft and its munitions ({CommanderEconomyService.FundsLabel(airframe + munitions)})."
                     : "The faction cannot afford this aircraft.");
                 return;
             }
 
-            hq.AddFunds(-CommanderEconomyService.PriceOf(option.Definition));
+            hq.AddFunds(-airframe);
             hq.ModifyUnitSupply(option.Definition, 1);
             purchased = true;
         }
@@ -726,7 +822,7 @@ internal sealed partial class CommanderAirCommandService
             targetOrdnance,
             saturationAttack,
             purchased,
-            purchased ? CommanderEconomyService.PriceOf(option.Definition) : 0f,
+            purchased ? airframe : 0f,
             Time.unscaledTime + PendingSpawnTimeoutSeconds,
             loadout)
         {
@@ -744,7 +840,7 @@ internal sealed partial class CommanderAirCommandService
             if (purchased)
             {
                 hq.ModifyUnitSupply(option.Definition, -1);
-                hq.AddFunds(CommanderEconomyService.PriceOf(option.Definition));
+                hq.AddFunds(airframe);
             }
 
             RefuseLaunch(string.IsNullOrEmpty(LastLaunchRefusal)
@@ -758,7 +854,7 @@ internal sealed partial class CommanderAirCommandService
         hq.ModifyUnitSupply(option.Definition, -1);
 
         SetStatus($"{GetModeLabel(option.Mode)}: {GetAircraftLabel(option.Definition)} / {option.LoadoutName}"
-            + (purchased ? $" for {CommanderEconomyService.FundsLabel(CommanderEconomyService.PriceOf(option.Definition) + munitions)}." : " from stock.")
+            + (purchased ? $" for {CommanderEconomyService.FundsLabel(airframe + munitions)}." : " from stock.")
             + (!purchased && munitions > 0f ? $" Munitions {CommanderEconomyService.FundsLabel(munitions)}." : string.Empty));
     }
 

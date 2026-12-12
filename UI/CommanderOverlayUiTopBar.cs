@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using HarmonyLib;
 using TMPro;
 using UnityEngine;
@@ -14,7 +14,7 @@ namespace GroundControlRts;
 internal sealed partial class CommanderOverlayUi
 {
     private const float TopBarHeight = 40f;
-    private const float TopBarTabWidth = 92f;
+    private const float TopBarTabWidth = 106f;
     private const float TopBarFundsWidth = 244f;
     private const float TopBarSpeedWidth = 40f;
 
@@ -51,6 +51,8 @@ internal sealed partial class CommanderOverlayUi
             ? "Click where the depot's new units should gather, in the world or on the map. Right-click cancels."
         : CommanderAreaFire.AwaitingTarget
             ? "Click the ground or the map to place the fire area. Right-click cancels."
+        : CommanderGroupControl.AwaitingTarget
+            ? "Click an enemy, or near one on the map, to make it the group's target. Right-click cancels."
             : string.Empty;
 
     private static string KeyName(KeyCode key)
@@ -103,7 +105,8 @@ internal sealed partial class CommanderOverlayUi
 
     private void LayoutTopBar()
     {
-        float width = TopBarFundsWidth + 12f + (TopBarTabWidth * 7f) + 12f + 96f + 32f + 20f;
+        float tabs = CommanderEconomyService.ResearchEnabled ? 8f : 7f;
+        float width = TopBarFundsWidth + 12f + (TopBarTabWidth * tabs) + 12f + 96f + 32f + 20f + (DiplomacyShown ? 144f : 0f);
         width = Mathf.Min(width, CommanderUiScale.Width - 24f);
         topBarRect = new Rect(Mathf.Round((CommanderUiScale.Width - width) * 0.5f), 0f, width, TopBarHeight);
     }
@@ -153,6 +156,13 @@ internal sealed partial class CommanderOverlayUi
             else if (DrawTopBarTab(ref x, y, height, "BUILD", CommanderSettings.OpenBuild.MainKey, "Income buildings, factories, defences and every other structure, plus repairs.", economyUi.Visible))
             {
                 ToggleBuild();
+            }
+
+            if (!draft
+                && CommanderEconomyService.ResearchEnabled
+                && DrawTopBarTab(ref x, y, height, "RESEARCH", CommanderSettings.OpenResearch.MainKey, "The tech tree: what your research labs work on next. Labs are built from BUILD > DEFENCE.", researchUi.Visible))
+            {
+                ToggleResearch();
             }
 
             if (!draft && DrawTopBarTab(ref x, y, height, "GROUND", CommanderSettings.OpenGroundUnits.MainKey, "Selects your nearest vehicle depot and opens its purchase list.", depotUi.Visible))
@@ -218,6 +228,8 @@ internal sealed partial class CommanderOverlayUi
         {
             panelVisible = !panelVisible;
         }
+
+        DrawDiplomacyButton(x + 32f, y, height);
 
         string hint = PlacementHint;
         topBarHintRect = Rect.zero;

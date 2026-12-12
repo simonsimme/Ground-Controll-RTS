@@ -109,7 +109,7 @@ internal sealed partial class CommanderEnemyCommanderService
     internal static void CollectFactoryShips(FactionHQ hq, List<UnitDefinition> into)
     {
         CommanderEnemyCommanderService? service = Instance;
-        int dockLevel = CommanderEconomyService.GetNavalDockLevel(hq);
+        int dockLevel = CommanderEconomyService.GetShipDockLevel(hq);
         if (service == null || dockLevel <= 0 || Encyclopedia.Lookup == null)
         {
             return;
@@ -284,12 +284,12 @@ internal sealed partial class CommanderEnemyCommanderService
     private void ReviewRecon(FactionHQ hq, FactionHQ localHq, CommanderState state)
     {
         reconUnits.Clear();
-        if (hq.factionUnits != null)
+        if (CommanderBaseScope.UnitsOf(hq) != null)
         {
             // A radar the home guard has pinned to a base ring belongs to that base. Two
             // reviews issuing opposite destinations to one truck is a truck that shuttles
             // between them and stands watch nowhere.
-            foreach (PersistentID id in hq.factionUnits)
+            foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
             {
                 if (id.TryGetUnit(out Unit unit)
                     && unit != null
@@ -356,7 +356,7 @@ internal sealed partial class CommanderEnemyCommanderService
             state.BatteryTargets.Remove(staleDefenders[i]);
         }
 
-        if (hq.factionUnits == null)
+        if (CommanderBaseScope.UnitsOf(hq) == null)
         {
             return;
         }
@@ -369,7 +369,7 @@ internal sealed partial class CommanderEnemyCommanderService
         CommanderCaptureService.Instance?.CollectAttackedBases(hq, localHq, attackedBases);
         state.ArtilleryDepot = null;
         state.ArtilleryDistance = 0f;
-        List<(VehicleDepot, float)> depots = CommanderCaptureSpoils.DepotsRef(hq);
+        List<(VehicleDepot, float)> depots = CommanderBaseScope.DepotsOf(hq);
         for (int i = 0; i < depots.Count; i++)
         {
             VehicleDepot depot = depots[i].Item1;
@@ -397,7 +397,7 @@ internal sealed partial class CommanderEnemyCommanderService
         }
 
         int launchers = 0;
-        foreach (PersistentID id in hq.factionUnits)
+        foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
         {
             if (!id.TryGetUnit(out Unit unit)
                 || unit == null
@@ -496,13 +496,13 @@ internal sealed partial class CommanderEnemyCommanderService
     private int CountFleet(FactionHQ hq)
     {
         System.Array.Clear(hullsByType, 0, hullsByType.Length);
-        if (hq.factionUnits == null)
+        if (CommanderBaseScope.UnitsOf(hq) == null)
         {
             return 0;
         }
 
         int count = 0;
-        foreach (PersistentID id in hq.factionUnits)
+        foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
         {
             if (id.TryGetUnit(out Unit unit) && unit is Ship && !unit.disabled
                 && unit.definition is ShipDefinition definition)
@@ -554,8 +554,10 @@ internal sealed partial class CommanderEnemyCommanderService
     private float ReviewNaval(FactionHQ hq, CommanderState state, float share)
     {
         CommanderNavalPurchaseService? naval = CommanderNavalPurchaseService.Instance;
-        int dockLevel = CommanderEconomyService.GetNavalDockLevel(hq);
-        if (naval == null || dockLevel <= 0)
+        int dockLevel = CommanderEconomyService.GetShipDockLevel(hq);
+
+        // A hired base commander fights from its base by land and air; a fleet would be the faction's.
+        if (naval == null || dockLevel <= 0 || CommanderBaseScope.Active)
         {
             return 0f;
         }

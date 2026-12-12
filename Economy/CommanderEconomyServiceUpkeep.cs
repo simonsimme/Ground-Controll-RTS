@@ -43,7 +43,7 @@ internal sealed partial class CommanderEconomyService
     private float ledgerGross;
     private float ledgerUpkeep;
 
-    /// <summary>What the local faction actually gains a minute: income less defence upkeep.</summary>
+    /// <summary>What the local faction actually gains a minute: income less defence upkeep and commander wages.</summary>
     internal float FriendlyNetIncomePerMinute
     {
         get
@@ -76,6 +76,9 @@ internal sealed partial class CommanderEconomyService
 
     internal float LedgerDearestUpkeep { get; private set; }
 
+    /// <summary>Base commanders on the local payroll, each drawing <see cref="HiredWagePerMinute"/>.</summary>
+    internal int LedgerHiredCount { get; private set; }
+
     /// <summary>A rate with its sign, "+12" or "-3": the net figure goes negative once defence outgrows income.</summary>
     internal static string SignedFundsLabel(float amount)
     {
@@ -87,7 +90,8 @@ internal sealed partial class CommanderEconomyService
     {
         return Instance == null
             ? 0f
-            : Instance.GetIncomePerMinute(hq) - (Instance.upkeepPerMinute.TryGetValue(hq, out float upkeep) ? upkeep : 0f);
+            : Instance.GetIncomePerMinute(hq) - (Instance.upkeepPerMinute.TryGetValue(hq, out float upkeep) ? upkeep : 0f)
+                - (Instance.HiredCount(hq) * HiredWagePerMinute);
     }
 
     internal static bool IsBelowEnemyNetIncomeTarget(FactionHQ hq)
@@ -135,6 +139,7 @@ internal sealed partial class CommanderEconomyService
     {
         return CommanderFeatureGate.AdvancedFeaturesEnabled && IsHeldDefence(unit)
             ? GetDefencePrice(unit) * Mathf.Max(0f, CommanderSettings.DefenceUpkeepPercentPerMinute) / 100f
+                * UpkeepFactor(unit.NetworkHQ)
             : 0f;
     }
 
@@ -187,12 +192,13 @@ internal sealed partial class CommanderEconomyService
         LedgerDearestUpkeep = 0f;
         LedgerDearestLabel = string.Empty;
 
+        float refinery = IncomeFactor(CommanderGameAccess.GetLocalHq());
         for (int i = 0; i < friendlyMines.Count; i++)
         {
             Unit building = friendlyMines[i];
             CommanderBuildKind kind = GetIncomeKind(building);
             int level = GetIncomeLevel(building);
-            float pay = GetIncomePerMinute(kind, level);
+            float pay = GetIncomePerMinute(kind, level) * refinery;
             ledgerGross += pay;
             for (int k = 0; k < IncomeKinds.Count; k++)
             {
@@ -207,6 +213,8 @@ internal sealed partial class CommanderEconomyService
         }
 
         FactionHQ? hq = CommanderGameAccess.GetLocalHq();
+        LedgerHiredCount = HiredCount(hq);
+        ledgerUpkeep += LedgerHiredCount * HiredWagePerMinute;
         if (hq?.factionUnits == null)
         {
             return;
@@ -272,6 +280,7 @@ internal sealed partial class CommanderEconomyService
                 }
             }
 
+            upkeep *= UpkeepFactor(hq);
             upkeepPerMinute[hq] = rate > 0f ? upkeep / (IncomeIntervalSeconds / 60f) : 0f;
 
             // A faction that cannot pay pays what it has: going negative would lock every purchase.

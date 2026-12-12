@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using HarmonyLib;
 using UnityEngine;
@@ -23,8 +23,11 @@ internal sealed partial class CommanderEconomyService
     /// <summary>The mod's own price per unit name, before the player's profile: the PRICES tab's DEFAULT column.</summary>
     internal static readonly Dictionary<string, float> ModPrices = new(StringComparer.Ordinal);
 
-    /// <summary>The depot tier each ground vehicle has without the player's profile.</summary>
+    /// <summary>The depot tier each ground vehicle, and the dock level each ship, has without the player's profile.</summary>
     internal static readonly Dictionary<string, int> ModTiers = new(StringComparer.Ordinal);
+
+    /// <summary>The profile's dock level per ship, read by <see cref="CommanderNavalPurchaseService.GetRequiredDockLevel(ShipDefinition)"/>.</summary>
+    internal static readonly Dictionary<ShipDefinition, int> ShipTierOverrides = new();
 
     /// <summary>Every definition the last price pass saw, for the PRICES tab's list.</summary>
     internal static readonly List<UnitDefinition> PricedUnits = new();
@@ -83,6 +86,19 @@ internal sealed partial class CommanderEconomyService
     internal static float PriceOf(UnitDefinition definition)
     {
         return CommanderAircraftPrices.TryGetValue(definition, out float price) ? price : definition.value;
+    }
+
+    /// <summary>What <paramref name="hq"/> pays for an airframe at launch, after Airframe Contracts.</summary>
+    internal static float AirframePriceOf(UnitDefinition definition, FactionHQ? hq)
+    {
+        return PriceOf(definition) * AirframePriceFactor(hq);
+    }
+
+    /// <summary>What <paramref name="hq"/> pays for <paramref name="definition"/>: ships after Naval Procurement, anything else its value.</summary>
+    internal static float ShipPriceOf(UnitDefinition definition, FactionHQ? hq)
+    {
+        float value = Mathf.Max(0f, definition.value);
+        return definition is ShipDefinition ? value * GetResearchFactor(hq, CommanderTech.NavalProcurement) : value;
     }
 
     /// <summary>What taking a depot from <paramref name="level"/> to the next one costs.</summary>
@@ -154,6 +170,7 @@ internal sealed partial class CommanderEconomyService
         AircraftDefinition[] aircraft = Resources.FindObjectsOfTypeAll<AircraftDefinition>();
         ShipDefinition[] ships = Resources.FindObjectsOfTypeAll<ShipDefinition>();
         TierOverrides.Clear();
+        ShipTierOverrides.Clear();
         foreach (VehicleDefinition definition in definitions)
         {
             if (definition == null)
@@ -324,6 +341,14 @@ internal sealed partial class CommanderEconomyService
                 if (CommanderPriceProfile.TryGetTier(name, out int tier))
                 {
                     TierOverrides[vehicle] = tier;
+                }
+            }
+            else if (definition is ShipDefinition ship)
+            {
+                ModTiers[name] = CommanderNavalPurchaseService.GetRequiredDockLevel(ship);
+                if (CommanderPriceProfile.TryGetTier(name, out int tier))
+                {
+                    ShipTierOverrides[ship] = tier;
                 }
             }
 

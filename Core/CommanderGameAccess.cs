@@ -109,6 +109,8 @@ internal static class CommanderGameAccess
     /// </summary>
     internal static bool TrySpend(FactionHQ hq, float cost)
     {
+        // what was paid. Store the paid price on the site if that ever matters.
+        cost *= CommanderEconomyService.HiredPriceFactor(hq, HiredTrait.Procurement);
         if (cost <= 0f)
         {
             return true;

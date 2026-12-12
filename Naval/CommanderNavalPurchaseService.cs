@@ -41,6 +41,9 @@ internal sealed class CommanderNavalPurchaseService : ICommanderActivate, IComma
     // Rings of slots tried around a rally point before the last resort of the point itself.
     private const int RallyRings = 8;
 
+    /// <summary>Why the last entry search turned each spot down, for the log line when it found none.</summary>
+    private static readonly int[] EntryRejects = new int[6];
+
     // Rally slots handed out to hulls still sailing there. A hull on its way is not yet at its slot,
     // so its live position alone would let the next hull be sent to the same water.
     private static readonly List<RallyClaim> RallyClaims = new();
@@ -81,7 +84,7 @@ internal sealed class CommanderNavalPurchaseService : ICommanderActivate, IComma
 
     /// <summary>The level of the dock a purchase launches from (the selected one, else the best). Zero
     /// means no naval purchases at all.</summary>
-    internal static int DockLevel => CommanderEconomyService.GetNavalDockLevel(CommanderGameAccess.GetLocalHq(), Instance?.DockPoint(null));
+    internal static int DockLevel => CommanderEconomyService.GetShipDockLevel(CommanderGameAccess.GetLocalHq(), Instance?.DockPoint(null));
 
     internal IReadOnlyList<ShipDefinition> ShipDefinitions
     {
@@ -217,7 +220,12 @@ internal sealed class CommanderNavalPurchaseService : ICommanderActivate, IComma
     /// </summary>
     internal static int GetRequiredDockLevel(ShipDefinition? definition)
     {
-        return definition == null ? CommanderEconomyService.MaxLevel : GetRequiredDockLevel(definition.shipType);
+        if (definition == null)
+        {
+            return CommanderEconomyService.MaxLevel;
+        }
+
+        return CommanderEconomyService.ShipTierOverrides.TryGetValue(definition, out int tier) ? tier : GetRequiredDockLevel(definition.shipType);
     }
 
     internal static bool IsUnlocked(ShipDefinition? definition, int dockLevel)
@@ -292,10 +300,10 @@ internal sealed class CommanderNavalPurchaseService : ICommanderActivate, IComma
                     return;
                 }
 
-                paid = Mathf.Max(0f, definition!.value);
+                paid = CommanderEconomyService.ShipPriceOf(definition!, hq);
                 if (!CommanderGameAccess.TrySpend(hq!, paid))
                 {
-                    SetStatus($"Insufficient faction funds for {definition.unitName}.");
+                    SetStatus($"Insufficient faction funds for {definition!.unitName}.");
                     CommanderNotice.Fail(statusText);
                     return;
                 }
@@ -434,8 +442,8 @@ internal sealed class CommanderNavalPurchaseService : ICommanderActivate, IComma
         bool fromReserve = GetReserve(hq, definition) > 0;
         if (!hq.IsServer
             || spawner == null
-            || (!fromReserve && hq.factionFunds < definition.value)
-            || !IsUnlocked(definition, CommanderEconomyService.GetNavalDockLevel(hq, dockNear))
+            || (!fromReserve && hq.factionFunds < CommanderEconomyService.ShipPriceOf(definition, hq))
+            || !IsUnlocked(definition, CommanderEconomyService.GetShipDockLevel(hq, dockNear))
             || CommanderUnitCap.IsFull(hq)
             || CommanderUnitCap.IsKindFull(hq, definition)
             || CommanderUnitCap.IsAiTypeFull(hq, definition)
@@ -475,7 +483,7 @@ internal sealed class CommanderNavalPurchaseService : ICommanderActivate, IComma
             return 0f;
         }
 
-        float cost = Mathf.Max(0f, definition.value);
+        float cost = CommanderEconomyService.ShipPriceOf(definition, hq);
         hq.AddFunds(-cost);
         return cost;
     }
@@ -643,10 +651,14 @@ internal sealed class CommanderNavalPurchaseService : ICommanderActivate, IComma
                 }
 
                 rotation = Quaternion.LookRotation(outward, Vector3.up);
-                if (TryValidateEntry(definition, probe, rotation, out spawnPosition)
-                    && HasOpenWaterToLane(spawnPosition))
+                if (TryValidateEntry(definition, probe, rotation, out spawnPosition))
                 {
-                    return true;
+                    if (HasOpenWaterToLane(spawnPosition))
+                    {
+                        return true;
+                    }
+
+                    EntryRejects[5]++;
                 }
             }
         }
@@ -727,6 +739,7 @@ internal sealed class CommanderNavalPurchaseService : ICommanderActivate, IComma
             QueryTriggerInteraction.Ignore)
             && Datum.LocalSeaY - seabedHit.point.y < requiredDepth)
         {
+            EntryRejects[0]++;
             return false;
         }
 
@@ -752,6 +765,7 @@ internal sealed class CommanderNavalPurchaseService : ICommanderActivate, IComma
                 probe.y = -10000f;
                 if (CommanderGameAccess.SnapToTerrain(probe).y > -requiredDepth)
                 {
+                    EntryRejects[1]++;
                     return false;
                 }
             }
@@ -760,6 +774,7 @@ internal sealed class CommanderNavalPurchaseService : ICommanderActivate, IComma
         // Here rather than in the search, so a sea-lane launch cannot skip it.
         if (!IsClearOfShore(definition, spawnPosition))
         {
+            EntryRejects[2]++;
             return false;
         }
 
@@ -780,6 +795,7 @@ internal sealed class CommanderNavalPurchaseService : ICommanderActivate, IComma
                 float dz = at.z - spawnPosition.z;
                 if ((dx * dx) + (dz * dz) < clearance * clearance)
                 {
+                    EntryRejects[3]++;
                     return false;
                 }
             }
@@ -791,12 +807,13 @@ internal sealed class CommanderNavalPurchaseService : ICommanderActivate, IComma
             Mathf.Max(30f, definition.length * 0.65f));
         Vector3 overlapCenter = localPosition + (Vector3.up * halfExtents.y);
         int obstructionMask = PhysicsLayers.StaticsMask | PhysicsLayers.ShipsMask;
-        return !Physics.CheckBox(
-            overlapCenter,
-            halfExtents,
-            rotation,
-            obstructionMask,
-            QueryTriggerInteraction.Ignore);
+        if (Physics.CheckBox(overlapCenter, halfExtents, rotation, obstructionMask, QueryTriggerInteraction.Ignore))
+        {
+            EntryRejects[4]++;
+            return false;
+        }
+
+        return true;
     }
 
     /// <summary>
@@ -894,7 +911,7 @@ internal sealed class CommanderNavalPurchaseService : ICommanderActivate, IComma
             return false;
         }
 
-        int dockLevel = CommanderEconomyService.GetNavalDockLevel(hq, DockPoint(dock));
+        int dockLevel = CommanderEconomyService.GetShipDockLevel(hq, DockPoint(dock));
         if (dockLevel <= 0)
         {
             SetStatus("No naval dock. Build one on the shore from the BUILD window before buying ships.");
@@ -907,7 +924,7 @@ internal sealed class CommanderNavalPurchaseService : ICommanderActivate, IComma
             return false;
         }
 
-        if (!prepaid && GetReserve(hq, definition) <= 0 && hq.factionFunds < definition.value)
+        if (!prepaid && GetReserve(hq, definition) <= 0 && hq.factionFunds < CommanderEconomyService.ShipPriceOf(definition, hq))
         {
             SetStatus($"Insufficient faction funds for {definition.unitName}.");
             return false;
@@ -1034,7 +1051,7 @@ internal sealed class CommanderNavalPurchaseService : ICommanderActivate, IComma
         }
         else if (!prepaid)
         {
-            hq.AddFunds(-definition.value);
+            hq.AddFunds(-CommanderEconomyService.ShipPriceOf(definition, hq));
         }
 
         if (hasRally)
@@ -1111,6 +1128,7 @@ internal sealed class CommanderNavalPurchaseService : ICommanderActivate, IComma
     {
         spawnPosition = default;
         rotation = Quaternion.identity;
+        System.Array.Clear(EntryRejects, 0, EntryRejects.Length);
         LevelInfo? levelInfo = NetworkSceneSingleton<LevelInfo>.i;
         RoadNetwork? seaLanes = levelInfo?.seaLanes;
         MapSettings? mapSettings = levelInfo?.LoadedMapSettings;
@@ -1182,6 +1200,10 @@ internal sealed class CommanderNavalPurchaseService : ICommanderActivate, IComma
             return true;
         }
 
+        CommanderPlugin.Log.LogInfo(
+            $"Naval: no entry for {definition.unitName} (dock {hasDock}, lane points {entryCandidates.Count}). Rejects: "
+            + $"shallow centre {EntryRejects[0]}, hull on land {EntryRejects[1]}, shore within {ShoreClearMeters:0} m {EntryRejects[2]}, "
+            + $"ship in the way {EntryRejects[3]}, collider in the box {EntryRejects[4]}, no sight line to a lane {EntryRejects[5]}.");
         return false;
     }
 
@@ -1324,7 +1346,8 @@ internal sealed class CommanderNavalPurchaseService : ICommanderActivate, IComma
                 return;
             }
 
-            queue.Seconds = GetReserve(hq, definition) > 0 ? 0f : CommanderBuildTimes.For(definition);
+            // Only a hull that takes a reserve hull skips the build; one paid for at queue time builds.
+            queue.Seconds = queue.Paid[0] <= 0f && GetReserve(hq, definition) > 0 ? 0f : CommanderBuildTimes.For(definition, hq);
             queue.DoneAt = Time.time + queue.Seconds;
         }
 

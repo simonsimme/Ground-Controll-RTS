@@ -49,6 +49,7 @@ internal sealed partial class CommanderOverlayUi : ICommanderActivate, ICommande
     private readonly CommanderNavalPurchaseUi navalPurchaseUi;
     private readonly CommanderSamSiteAnalyzerUi samSiteAnalyzerUi;
     private readonly CommanderEconomyUi economyUi;
+    private readonly CommanderResearchUi researchUi;
     private readonly CommanderDepotUi depotUi;
     private readonly CommanderDraftUi draftUi = new();
     private readonly CommanderUnitBanUi unitBanUi = new();
@@ -190,6 +191,7 @@ internal sealed partial class CommanderOverlayUi : ICommanderActivate, ICommande
             samSiteService,
             supplyHeliService);
         economyUi = new CommanderEconomyUi(economyService, repairService);
+        researchUi = new CommanderResearchUi(economyService);
         depotUi = new CommanderDepotUi(spawnService);
         unitListUi = new CommanderUnitListUi(selectionService, groupService);
         worldMarkerRenderer = new CommanderWorldMarkerRenderer(
@@ -224,6 +226,7 @@ internal sealed partial class CommanderOverlayUi : ICommanderActivate, ICommande
         navalPurchaseUi.Hide();
         samSiteAnalyzerUi.Hide();
         economyUi.Hide();
+        researchUi.Hide();
         depotUi.Reset();
         unitListUi.Hide();
         ResetScreenshotUi();
@@ -256,6 +259,7 @@ internal sealed partial class CommanderOverlayUi : ICommanderActivate, ICommande
         navalPurchaseUi.Hide();
         samSiteAnalyzerUi.Hide();
         economyUi.Hide();
+        researchUi.Hide();
         depotUi.Reset();
         unitListUi.Hide();
     }
@@ -417,6 +421,7 @@ internal sealed partial class CommanderOverlayUi : ICommanderActivate, ICommande
         {
             return (advanced && showAirCommandUi && airCommandUi.ContainsScreenPoint(screenPoint))
                 || topBarRect.Contains(guiPoint)
+                || (advanced && baseSupplyWindowVisible && CommanderWindowScale.Visual(BaseSupplyWindowId, baseSupplyWindowRect).Contains(guiPoint))
                 || (showSelectionBar && selectionService.SelectedUnits.Count > 0 && (selectionBarRect.Contains(selectionPoint) || selectionPortraitRect.Contains(selectionPoint)))
                 || (showSelectionBar && selectionMoreVisible && selectionService.SelectedUnits.Count > 0 && selectionMoreRect.Contains(selectionPoint))
                 || (settingsVisible && CommanderWindowScale.Visual(SettingsWindowId, settingsWindowRect).Contains(guiPoint));
@@ -425,6 +430,7 @@ internal sealed partial class CommanderOverlayUi : ICommanderActivate, ICommande
         return CommanderAlertUi.Instance?.ContainsScreenPoint(screenPoint) == true
             || CommanderTutorialUi.Instance?.ContainsScreenPoint(screenPoint) == true
             || topBarRect.Contains(guiPoint)
+            || DiplomacyContains(guiPoint)
             || (panelVisible && CommanderWindowScale.Visual(WindowId, panelRect).Contains(guiPoint))
             || (advanced && baseSupplyWindowVisible && CommanderWindowScale.Visual(BaseSupplyWindowId, baseSupplyWindowRect).Contains(guiPoint))
             || (showSelectionBar && selectionService.SelectedUnits.Count > 0 && (selectionBarRect.Contains(selectionPoint) || selectionPortraitRect.Contains(selectionPoint)))
@@ -432,6 +438,7 @@ internal sealed partial class CommanderOverlayUi : ICommanderActivate, ICommande
             || (showSelectionBar && selectionMoreVisible && selectionService.SelectedUnits.Count > 0 && selectionMoreRect.Contains(selectionPoint))
             || (PinnedListEnabled && showPinnedUnits && HasPinEntries && (pinnedLauncherRect.Contains(guiPoint) || (pinnedWindowVisible && CommanderWindowScale.Visual(PinnedWindowId, pinnedWindowRect).Contains(guiPoint))))
             || (advanced && showUnitSystems && TryGetUnitSystemsTarget(out _) && CommanderWindowScale.Visual(RadarWindowId, radarWindowRect).Contains(guiPoint))
+            || (GroupWindowShown && CommanderWindowScale.Visual(GroupWindowId, groupWindowRect).Contains(guiPoint))
             || (showUnitListUi && unitListUi.ContainsScreenPoint(screenPoint))
             || (advanced && showDepotUi && depotUi.ContainsScreenPoint(screenPoint))
             || (advanced && showSupplyUi && supplyHeliUi.ContainsScreenPoint(screenPoint))
@@ -439,6 +446,7 @@ internal sealed partial class CommanderOverlayUi : ICommanderActivate, ICommande
             || (advanced && showNavalUi && navalPurchaseUi.ContainsScreenPoint(screenPoint))
             || (advanced && showSamAnalyzerUi && samSiteAnalyzerUi.ContainsScreenPoint(screenPoint))
             || (advanced && showBuildUi && economyUi.ContainsScreenPoint(screenPoint))
+            || (advanced && researchUi.ContainsScreenPoint(screenPoint))
             || (settingsVisible && CommanderWindowScale.Visual(SettingsWindowId, settingsWindowRect).Contains(guiPoint));
     }
 
@@ -516,6 +524,11 @@ internal sealed partial class CommanderOverlayUi : ICommanderActivate, ICommande
                 airCommandUi.Draw();
             }
 
+            if (baseSupplyWindowVisible)
+            {
+                baseSupplyWindowRect = CommanderWindowScale.Window(BaseSupplyWindowId, baseSupplyWindowRect, DrawBaseSupplyWindow, "BASE SUPPLY");
+            }
+
             if (showSelectionBar)
             {
                 DrawSelectionBar();
@@ -529,6 +542,8 @@ internal sealed partial class CommanderOverlayUi : ICommanderActivate, ICommande
         {
             panelRect = CommanderWindowScale.Window(WindowId, panelRect, DrawPanelWindow, "COMMAND GUIDE");
         }
+
+        DrawDiplomacyWindowIfVisible();
 
         if (advanced && baseSupplyWindowVisible)
         {
@@ -591,11 +606,17 @@ internal sealed partial class CommanderOverlayUi : ICommanderActivate, ICommande
             economyUi.Draw();
         }
 
+        if (advanced)
+        {
+            researchUi.Draw();
+        }
+
         if (showSelectionBar)
         {
             DrawSelectionBar();
         }
 
+        DrawGroupWindowIfVisible();
         DrawSettingsWindowIfVisible();
     }
 

@@ -109,6 +109,11 @@ internal static class CommanderCaptureSpoils
                 $"Capture: {CommanderCaptureService.GetAirbaseLabel(airbase)} handed {Taken.Count} building(s) to {winner.faction.name}.");
         }
 
+        foreach (FactionHQ loser in Losers)
+        {
+            CommanderEconomyService.Instance?.StealResearch(winner, loser);
+        }
+
         Taken.Clear();
         Losers.Clear();
     }

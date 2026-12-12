@@ -84,7 +84,7 @@ internal sealed partial class CommanderEnemyCommanderService
 
         // The ones in a ring are not coming: a ring never releases a vehicle.
         int owned = hq.GetUnitSupply(spaag);
-        foreach (PersistentID id in hq.factionUnits)
+        foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
         {
             if (id.TryGetUnit(out Unit unit)
                 && unit is GroundVehicle

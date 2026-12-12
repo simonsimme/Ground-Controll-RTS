@@ -6,10 +6,10 @@
     <ImplicitUsings>disable</ImplicitUsings>
     <AssemblyName>GroundControlRts</AssemblyName>
     <RootNamespace>GroundControlRts</RootNamespace>
-    <Version>1.0.0.4</Version>
-    <AssemblyVersion>1.0.0.4</AssemblyVersion>
-    <FileVersion>1.0.0.4</FileVersion>
-    <InformationalVersion>1.0.0.4</InformationalVersion>
+    <Version>1.0.0.5</Version>
+    <AssemblyVersion>1.0.0.5</AssemblyVersion>
+    <FileVersion>1.0.0.5</FileVersion>
+    <InformationalVersion>1.0.0.5</InformationalVersion>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <!-- The SDK would otherwise stamp the git remote into the .pdb as a source link. -->
     <EnableSourceLink>false</EnableSourceLink>
@@ -50,7 +50,7 @@
   <ItemGroup>
     <!-- Missions that ship with the mod. CommanderMissionInstaller reads them from the plugin
          folder at load, so they must land next to the DLL rather than in a subfolder. -->
-    <None Include="Mission\*.json" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="Mission\*.json" Exclude="Mission\Ground Control Draft.json;Mission\Ground Control Team Duel PvE.json" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <!-- A Release build installs itself into the game, so the build command is also the install

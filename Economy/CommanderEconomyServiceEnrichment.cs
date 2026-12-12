@@ -43,6 +43,13 @@ internal sealed partial class CommanderEconomyService
     /// <summary>Seconds a nuclear enrichment plant takes to turn out one warhead.</summary>
     internal static float WarheadProductionSeconds => Mathf.Max(60f, CommanderSettings.WarheadProductionSeconds);
 
+    /// <summary>True for the nuclear enrichment plant, the one building Tactical Clearance unlocks.</summary>
+    internal static bool IsEnrichmentPlant(BuildingDefinition? definition)
+    {
+        Factory? factory = definition?.unitPrefab == null ? null : definition.unitPrefab.GetComponentInChildren<Factory>(true);
+        return factory != null && factory.factoryType == Factory.FactoryType.Nukes;
+    }
+
     /// <summary>Warheads the local faction has in store, which is what a nuclear store is paid from.</summary>
     internal static int GetFriendlyWarheads()
     {
@@ -95,6 +102,10 @@ internal sealed partial class CommanderEconomyService
     {
         plant = null;
         anchor = default;
+        if (!EnrichmentUnlocked(hq))
+        {
+            return NoteEnrichmentGate(hq, "Tactical Clearance not researched");
+        }
 
         // Or a balance that covers the plant several times over: a rich start need not wait for income.
         float income = GetIncomePerMinute(hq);

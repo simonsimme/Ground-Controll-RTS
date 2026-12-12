@@ -56,7 +56,8 @@ internal static class CommanderRepairRatePatches
                     + $"{CommanderRepairService.RepairSeconds / 60f:0.#} min instead.");
         }
 
-        strength = GetRepairStrength(repairTime);
+        strength = GetRepairStrength(repairTime)
+            * CommanderEconomyService.RepairFactor(__instance.NetworkHQ);
         CommanderRepairService.Instance?.NoteRepairTick(__instance);
     }
 

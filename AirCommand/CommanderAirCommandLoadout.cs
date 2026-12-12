@@ -58,8 +58,9 @@ internal sealed partial class CommanderAirCommandService
     /// player's loadout (<c>WeaponChecker.GetLoadoutFullValue</c>): every hardpoint in a set carries
     /// the mount's empty cost plus <c>costPerRound</c> times its rounds. Munitions cost money in the
     /// base game, so a launch pays for what it carries, whether the airframe was bought or stocked.
+    /// <paramref name="hq"/>'s Munitions Contracts research takes its share off.
     /// </summary>
-    internal static float GetMunitionsCost(AircraftDefinition definition, Loadout? loadout)
+    internal static float GetMunitionsCost(AircraftDefinition definition, Loadout? loadout, FactionHQ? hq)
     {
         // A draft has no money: a drafted airframe's first load was part of its price, and every
         // reload after that comes off the ammunition shelf.
@@ -89,7 +90,7 @@ internal sealed partial class CommanderAirCommandService
             cost += sets[i].hardpoints.Count * perHardpoint;
         }
 
-        return Mathf.Max(0f, cost);
+        return Mathf.Max(0f, cost) * CommanderEconomyService.MunitionsFactor(hq);
     }
 
     /// <summary>

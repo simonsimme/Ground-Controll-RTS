@@ -19,6 +19,23 @@ internal static class CommanderCameraPatches
     }
 
     /// <summary>
+    /// Spawning from the map while RTS mode is open: the game follows the new aircraft and then
+    /// switches to its cockpit, and the patch above swallowed the follow. The cockpit view then had
+    /// no aircraft and the player could not fly. RTS mode closes first, so both calls go through.
+    /// </summary>
+    [HarmonyPatch(typeof(Aircraft), "SetupLocalPlayerAndUI")]
+    internal static class CommanderLocalAircraftSpawnPatch
+    {
+        internal static void Prefix(Aircraft __instance)
+        {
+            if (CommanderPlugin.Instance?.IsCommanderModeActive == true)
+            {
+                CommanderPlugin.Instance.EndCommanderModeForLocalAircraft(__instance);
+            }
+        }
+    }
+
+    /// <summary>
     /// <c>NightVision.BlockToggle</c> refuses whenever the cursor is free, which in RTS mode is always,
     /// and <c>NightVision.Update</c> returns on it before it switches the effect on or off. So in RTS mode
     /// only a text field blocks it: the toggle key, the game's own binding and the auto-NVG at night all

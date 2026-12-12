@@ -1,6 +1,7 @@
 ﻿using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
+using UnityEngine;
 
 namespace GroundControlRts;
 
@@ -9,6 +10,18 @@ internal static class CommanderEconomyPatches
 {
     private static readonly AccessTools.FieldRef<FactionHQ, float> BonusIncome =
         AccessTools.FieldRefAccess<FactionHQ, float>("bonusIncome");
+
+    private static readonly AccessTools.FieldRef<Building, List<GameObject>?> WreckageSpawn =
+        AccessTools.FieldRefAccess<Building, List<GameObject>?>("wreckageSpawn");
+
+    private static readonly AccessTools.FieldRef<Building, GameObject?> WreckagePrefab =
+        AccessTools.FieldRefAccess<Building, GameObject?>("wreckage");
+
+    /// <summary>When each building on this peer was destroyed, so its wreck lives its full time.</summary>
+    private static readonly Dictionary<Building, float> DisabledAt = new();
+
+    /// <summary>Wrecks whose building the game removed early, cleared once their time is up.</summary>
+    private static readonly List<(List<GameObject> Wreck, float ClearAt)> ParkedWrecks = new();
 
     /// <summary>Set while a per-base count is wanted: the faction's own sums and splits.</summary>
     private static int rawWarheadCount;
@@ -260,7 +273,7 @@ internal static class CommanderEconomyPatches
     [HarmonyPostfix]
     internal static void NeedsRepairPostfix(Building __instance, ref bool __result)
     {
-        if (__result && CommanderEconomyService.IsCommanderBuilt(__instance))
+        if (__result && IsUnrepairable(__instance))
         {
             __result = false;
         }
@@ -270,10 +283,142 @@ internal static class CommanderEconomyPatches
     [HarmonyPostfix]
     internal static void GetRepairPriorityPostfix(Building __instance, ref float __result)
     {
-        if (__result > 0f && CommanderEconomyService.IsCommanderBuilt(__instance))
+        if (__result > 0f && IsUnrepairable(__instance))
         {
             __result = 0f;
         }
+    }
+
+    /// <summary>
+    /// A destroyed building drops its wreck (and fragments) under <c>Datum.origin</c>, not under
+    /// itself, so a despawned building left the wreck behind forever. Every peer spawned its own,
+    /// so every peer clears its own: on unspawn (scene objects are only reset) and on destroy.
+    /// </summary>
+    [HarmonyPatch(typeof(Building), "OnStopClient")]
+    [HarmonyPrefix]
+    internal static void OnStopClientPrefix(Building __instance)
+    {
+        ClearWreckage(__instance);
+    }
+
+    [HarmonyPatch(typeof(Unit), "OnDestroy")]
+    [HarmonyPrefix]
+    internal static void OnDestroyPrefix(Unit __instance)
+    {
+        if (__instance is Building building)
+        {
+            ClearWreckage(building);
+        }
+    }
+
+    [HarmonyPatch(typeof(Building), nameof(Building.UnitDisabled))]
+    [HarmonyPostfix]
+    internal static void UnitDisabledPostfix(Building __instance, bool newState)
+    {
+        if (newState)
+        {
+            DisabledAt[__instance] = Time.time;
+            SpawnSkippedWreck(__instance);
+        }
+        else
+        {
+            DisabledAt.Remove(__instance);
+        }
+    }
+
+    /// <summary>Every peer, on the income tick.</summary>
+    internal static void ClearParkedWrecks()
+    {
+        for (int i = ParkedWrecks.Count - 1; i >= 0; i--)
+        {
+            if (Time.time >= ParkedWrecks[i].ClearAt)
+            {
+                DestroyAll(ParkedWrecks[i].Wreck);
+                ParkedWrecks.RemoveAt(i);
+            }
+        }
+    }
+
+    /// <summary>Commander-built ones never; a mission wreck neither, except the starting depot.</summary>
+    private static bool IsUnrepairable(Building building)
+    {
+        return CommanderEconomyService.IsCommanderBuilt(building)
+            || (building.disabled && CommanderEconomyService.DespawnsWhenWrecked(building));
+    }
+
+    /// <summary>
+    /// The game drops no wreck in the first 10 s after a scene load (joining counts), so a building
+    /// destroyed then sank whole and vanished. A commander-built one gets its wreck anyway, the same
+    /// way <c>Building.UnitDisabled</c> makes it.
+    /// </summary>
+    private static void SpawnSkippedWreck(Building building)
+    {
+        GameObject? prefab = WreckagePrefab(building);
+        List<GameObject>? spawned = WreckageSpawn(building);
+        if (prefab == null
+            || (spawned != null && spawned.Count > 0)
+            || GameManager.gameState == GameState.Editor
+            || !CommanderEconomyService.IsCommanderBuilt(building))
+        {
+            return;
+        }
+
+        spawned ??= WreckageSpawn(building) = new List<GameObject>();
+        Transform transform = building.transform;
+        GameObject wreck = Object.Instantiate(prefab, transform.position, transform.rotation, Datum.origin);
+        spawned.Add(wreck);
+        foreach (MeshRenderer renderer in building.GetComponentsInChildren<MeshRenderer>())
+        {
+            renderer.enabled = false;
+        }
+
+        foreach (Collider collider in building.GetComponentsInChildren<Collider>())
+        {
+            collider.enabled = false;
+        }
+
+        FragmentManager? fragments = wreck.GetComponent<FragmentManager>();
+        if (fragments != null)
+        {
+            spawned.AddRange(fragments.GetWreckageObjects());
+        }
+    }
+
+    private static void ClearWreckage(Building building)
+    {
+        List<GameObject>? wreckage = WreckageSpawn(building);
+        if (DisabledAt.TryGetValue(building, out float since))
+        {
+            DisabledAt.Remove(building);
+
+            // The game deletes some destroyed buildings right after they collapse; their wreck
+            // still stands for the full time, as a commander-built one swept by the economy does.
+            float clearAt = since + CommanderEconomyService.BuiltWreckSeconds;
+            if (wreckage != null && wreckage.Count > 0 && Time.time < clearAt)
+            {
+                ParkedWrecks.Add((new List<GameObject>(wreckage), clearAt));
+                wreckage.Clear();
+                return;
+            }
+        }
+
+        if (wreckage != null)
+        {
+            DestroyAll(wreckage);
+        }
+    }
+
+    private static void DestroyAll(List<GameObject> wreckage)
+    {
+        for (int i = 0; i < wreckage.Count; i++)
+        {
+            if (wreckage[i] != null)
+            {
+                Object.Destroy(wreckage[i]);
+            }
+        }
+
+        wreckage.Clear();
     }
 
     private static int TakeWarheads(Airbase airbase, int wanted)

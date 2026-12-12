@@ -185,7 +185,8 @@ internal sealed partial class CommanderSamSiteService
 
         return buildType switch
         {
-            SiteBuildType.SamBattery => !site.SamBatteryQueued,
+            SiteBuildType.SamBattery => !site.SamBatteryQueued
+                && !CommanderEconomyService.IsTechLocked(unit.NetworkHQ, CommanderTech.StratolanceProgramme),
             SiteBuildType.Irm => FindNextAvailableMarker(site, CommanderSamSiteAnalyzerService.SiteUnitRole.Irm) != null,
             SiteBuildType.Gun23mm => FindNextAvailableMarker(site, CommanderSamSiteAnalyzerService.SiteUnitRole.Gun23mm) != null,
             _ => false,
@@ -204,6 +205,12 @@ internal sealed partial class CommanderSamSiteService
         {
             if (site.SamBatteryQueued)
             {
+                return;
+            }
+
+            if (CommanderEconomyService.IsTechLocked(unit.NetworkHQ, CommanderTech.StratolanceProgramme))
+            {
+                site.Status = $"Research {CommanderEconomyService.GetTechName(CommanderTech.StratolanceProgramme)} (AIR DEFENCE) to add a SAM battery.";
                 return;
             }
 

@@ -97,21 +97,22 @@ internal static class CommanderFireNow
     /// <summary>
     /// Asks the selected unit to fire every weapon of one type, host or guest. A repeat from holding
     /// the button down is <paramref name="quiet"/>: its refusals (reloading, still firing, none
-    /// left) are the expected gaps between rounds, not news.
+    /// left) are the expected gaps between rounds, not news. <paramref name="target"/> is GROUP
+    /// CONTROL's target, fired at in place of the unit's own attack orders.
     /// </summary>
-    internal static void Request(Unit? unit, string weaponKey, bool quiet = false)
+    internal static void Request(Unit? unit, string weaponKey, bool quiet = false, Unit? target = null)
     {
         if (unit == null || string.IsNullOrEmpty(weaponKey))
         {
             return;
         }
 
-        if (CommanderNetwork.Forward("fire", CommanderNetwork.Id(unit), weaponKey, quiet ? "hold" : string.Empty))
+        if (CommanderNetwork.Forward("fire", CommanderNetwork.Id(unit), weaponKey, quiet ? "hold" : string.Empty, target != null ? CommanderNetwork.Id(target) : string.Empty))
         {
             return;
         }
 
-        if (!TryFire(unit, weaponKey, out string failure) && !quiet)
+        if (!TryFire(unit, weaponKey, target, out string failure) && !quiet)
         {
             CommanderNotice.Fail(failure);
         }
@@ -120,9 +121,10 @@ internal static class CommanderFireNow
     /// <summary>A guest's FIRE click, ownership-checked.</summary>
     internal static void HostFire(FactionHQ hq, string[] args)
     {
+        Unit? target = CommanderNetwork.TryUnit(args, 4, out Unit picked) ? picked : null;
         if (CommanderNetwork.TryUnit(args, 1, out Unit unit)
             && ReferenceEquals(unit.NetworkHQ, hq)
-            && !TryFire(unit, CommanderNetwork.Arg(args, 2), out string failure)
+            && !TryFire(unit, CommanderNetwork.Arg(args, 2), target, out string failure)
             && CommanderNetwork.Arg(args, 3) != "hold")
         {
             CommanderNotice.Fail(failure);
@@ -232,7 +234,19 @@ internal static class CommanderFireNow
         return false;
     }
 
-    private static bool TryFire(Unit unit, string weaponKey, out string failure)
+    /// <summary>In the weapon's reach and a kind of target it is made for.</summary>
+    internal static bool CanReach(Unit unit, WeaponStation station, Unit target)
+    {
+        WeaponInfo info = station.WeaponInfo;
+        TargetRequirements requirements = info.targetRequirements;
+        float range = requirements.maxRange > 0f ? requirements.maxRange : unit.GetMaxRange();
+        return target.definition != null
+            && Vector3.Distance(unit.transform.position, target.transform.position) <= range
+            && target.radarAlt <= requirements.maxAltitude
+            && CanHurt(station, target);
+    }
+
+    private static bool TryFire(Unit unit, string weaponKey, Unit? forcedTarget, out string failure)
     {
         failure = string.Empty;
         if (unit.disabled)
@@ -279,7 +293,15 @@ internal static class CommanderFireNow
         // for. More rounds than the rack holds would only be launches the station refuses.
         FireTargets.Clear();
         OrderedTargets.Clear();
-        CommanderMoveService.Instance?.CollectAttackTargets(unit, OrderedTargets);
+        if (forcedTarget != null && !forcedTarget.disabled)
+        {
+            OrderedTargets.Add(forcedTarget);
+        }
+        else
+        {
+            CommanderMoveService.Instance?.CollectAttackTargets(unit, OrderedTargets);
+        }
+
         for (int i = 0; i < OrderedTargets.Count && FireTargets.Count < station.Ammo; i++)
         {
             Unit ordered = OrderedTargets[i];
@@ -552,7 +574,6 @@ internal static class CommanderFireNow
         return best;
     }
 
-    /// <summary>In the weapon's reach and a kind of target it is made for (the game's own test).</summary>
     /// <summary>The first <see cref="CanReach"/> test the target fails, for the refusal toast.</summary>
     private static string DescribeUnreachable(Unit unit, WeaponStation station, Unit target)
     {
@@ -570,17 +591,6 @@ internal static class CommanderFireNow
         }
 
         return target.radarAlt > requirements.maxAltitude ? "TARGET TOO HIGH" : "TARGET OUT OF REACH";
-    }
-
-    private static bool CanReach(Unit unit, WeaponStation station, Unit target)
-    {
-        WeaponInfo info = station.WeaponInfo;
-        TargetRequirements requirements = info.targetRequirements;
-        float range = requirements.maxRange > 0f ? requirements.maxRange : unit.GetMaxRange();
-        return target.definition != null
-            && Vector3.Distance(unit.transform.position, target.transform.position) <= range
-            && target.radarAlt <= requirements.maxAltitude
-            && CanHurt(station, target);
     }
 
     /// <summary>

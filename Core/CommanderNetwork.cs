@@ -269,6 +269,11 @@ internal sealed class CommanderNetwork : ICommanderTickPersistent
 
         MessagePacker.RegisterMessage<CommanderNetMessage>();
         OnGuest("notice", args => CommanderNotice.Fail(Arg(args, 1)));
+        OnGuest("info", args =>
+        {
+            CommanderNotice.Info(Arg(args, 1));
+            CommanderAlertService.Instance?.NotifyCommander(Arg(args, 1));
+        });
         OnGuest("speed", args => HostTimeScale = Mathf.Max(0f, Float(args, 1)));
         OnGuest("cap", args => CommanderUnitCap.HostMode = Int(args, 1));
         OnGuest("aic", args => CommanderEnemyCommanderService.HostAiCommanders = Int(args, 1));
@@ -717,7 +722,7 @@ internal sealed class CommanderNetwork : ICommanderTickPersistent
         // A refused depot request is asked again every few seconds; one line per change is enough.
         // Move orders arrive many times a second in a battle and say nothing a log reader needs, and
         // a queue report is a clock that changes every time.
-        string request = args[0] is "dest" or "team.report" ? string.Empty : string.Join(" ", args);
+        string request = args[0] is "dest" or "team.report" or "hired.focus" ? string.Empty : string.Join(" ", args);
         if (request.Length > 0
             && (request != lastLoggedRequest || Time.realtimeSinceStartup - lastLoggedRequestAt > 60f))
         {

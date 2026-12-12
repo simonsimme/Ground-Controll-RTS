@@ -174,7 +174,7 @@ internal sealed partial class CommanderEnemyCommanderService
     private static bool HasBuilderNear(FactionHQ hq, GlobalPosition centre, float radius)
     {
         CommanderRepairService? repair = CommanderRepairService.Instance;
-        foreach (PersistentID id in hq.factionUnits)
+        foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
         {
             if (id.TryGetUnit(out Unit unit)
                 && unit is GroundVehicle
@@ -203,7 +203,7 @@ internal sealed partial class CommanderEnemyCommanderService
     {
         Unit? best = null;
         float bestDistance = float.MaxValue;
-        foreach (PersistentID id in hq.factionUnits)
+        foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
         {
             if (!id.TryGetUnit(out Unit unit)
                 || unit is not GroundVehicle
@@ -311,7 +311,7 @@ internal sealed partial class CommanderEnemyCommanderService
     private void ReviewAirlift(FactionHQ hq, CommanderState state)
     {
         CommanderSlingLiftService? sling = CommanderSlingLiftService.Instance;
-        if (sling == null || hq.factionUnits == null)
+        if (sling == null || CommanderBaseScope.UnitsOf(hq) == null)
         {
             return;
         }

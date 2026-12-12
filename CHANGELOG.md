@@ -1,14 +1,41 @@
 ﻿# Changelog
 
-## Unreleased
+## 1.0.0.5
+
+### Added
+
+- Convoy builder: press CONVOYS in the vehicle depot window. 
+
+- Group Control: press GROUP on the selection bar to open a window 
+
+- Base commanders: hire one for any base you hold from its own BASE COMMANDERS window (BUILD > MANAGE > OPEN). 
+- Carrier commanders: your carriers (CV and LHA) are listed in BASE COMMANDERS too. 
+- Base commanders can be killed: while their base is under attack (enemy ground in its capture ring, or a building there hit in the last 30 s) 
+- Research: build a Research lab from the DEFENCE tab of the BUILD window, then open the RESEARCH tech tree 
+  - DOCTRINES (star icon): deep in every branch you choose one of two
+  - The AI commander picks a build with two doctrines and their synergy, and fires its abilities.
+- Research window: double-click a tech to research or queue it. Shift-click a tech (or its RESEARCH/QUEUE button) to queue every level of it.
 
 ### Changed
 
+- AREA FIRE now takes ships' main guns too, so a destroyer can shell a patch of ground. Close-in defence guns are left out so they keep defending the ship.
 - Aircraft you give an order to now fly it even through a nuclear exclusion zone, instead of turning away.
+- AI commanders are always funded by the mission. The MATCHED funding option is gone.
+- AI and hired commanders no longer jam their own base with idle vehicles: past six free fighting vehicles round one base (not in a drive, the guard or a battery), the rest are sent at the nearest enemy base.
+- Nuclear weapons are cleared only by STRATEGIC research on the duel, Team Duel and Champions maps, no longer by score. The enrichment plant needs the Tactical Clearance tech.
+- Research is a GC RTS Settings toggle, on by default. Off, there are no labs or techs, the enrichment plant needs nothing, and nuclear weapons are cleared by the game's own escalation score as before.
+- Destroyed buildings now disappear for good 2 minutes after they fall, wreck included (before, the wreck stayed behind after the building was cleared). This covers every building, map ones too, and none of them can be repaired once destroyed. The exception is a map-placed vehicle depot (the starting depot): it stays and can still be repaired.
+- Buildings take time to build, by size: a 20 m building takes one builder 45 s, smaller ones down to half that, bigger ones up to five times. Each extra builder on site adds the same again. The setting is now Economy > ConstructionSeconds20m.
+
+- The convoy builder is now GROUP PRESETS, a button beside REINFORCE in the vehicle depot window. It keeps only where each vehicle stands; the MARCH and ENGAGE layouts and the convoy driving are gone.
+- A selected group bought from a preset shows PRESET on the formation button: it ends on its saved spots. Cycle to RING, LINE, COLUMN or WEDGE and back to PRESET as you like.
 
 ### Fixed
 
+- GROUP CONTROL: shift-click while PICK TARGET is armed adds more targets and keeps picking, each marked with its own GROUP TARGET bracket; a volley is shared out over them and ATTACK queues them all. A right-click attack on an enemy while the GROUP window is open sets the group's target the same way (shift-right-click adds). A shift-click used to fall through to selection, which added the enemy to the selection and dropped the target, so FIRE went at whatever each ship was nearest. The first FIRE press now also says why a unit refused (reloading, not set up) instead of failing silently.
 - Deleting an incoming nuke now clears its exclusion zone, so AI aircraft stop circling the area and can land at or capture the base again.
+- building rotation to be incremental
+- hangar buidling placements
 
 ## 1.0.0.4
 

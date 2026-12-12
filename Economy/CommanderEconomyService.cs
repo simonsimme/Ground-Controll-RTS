@@ -23,6 +23,9 @@ internal enum CommanderBuildKind
 
     /// <summary>The middle income building, on the in-ground storage tank prefab.</summary>
     GasTerminal,
+
+    /// <summary>Runs its faction's research, on the vertical factory prefab with a radar dome on top.</summary>
+    ResearchLab,
 }
 
 /// <summary>
@@ -45,6 +48,9 @@ internal sealed partial class CommanderEconomyService
     : ICommanderTickActive, ICommanderTickPersistent, ICommanderDeactivate, ICommanderResetSession
 {
     internal const int MaxLevel = 3;
+
+    /// <summary>How long a destroyed building stands before it is cleared.</summary>
+    internal const float BuiltWreckSeconds = 120f;
 
     /// <summary>
     /// In code, not config, like the income table, so old config values cannot override it.
@@ -70,9 +76,6 @@ internal sealed partial class CommanderEconomyService
     /// </summary>
     private const float ChampionsEnemyReviewIntervalSeconds = 10f;
     private const float FactoryRefreshIntervalSeconds = 5f;
-
-    /// <summary>How long a destroyed commander-built building stands before it is cleared.</summary>
-    private const float BuiltWreckSeconds = 60f;
 
     /// <summary>Mines an enemy commander builds before it starts upgrading what it has.</summary>
     private const int EnemyMineTarget = 2;
@@ -231,7 +234,10 @@ internal sealed partial class CommanderEconomyService
     internal IReadOnlyList<Unit> Mines => friendlyMines;
 
     /// <summary>What the armed placement will charge, catalogue prices included.</summary>
-    internal float PendingBuildCost => PendingBuild switch
+    internal float PendingBuildCost => BuildPriceFor(CommanderGameAccess.GetLocalHq(), PendingListCost);
+
+    /// <summary>The armed placement's price before War Bonds.</summary>
+    internal float PendingListCost => PendingBuild switch
     {
         CommanderBuildKind.Structure => GetStructureCost(PendingStructure),
         CommanderBuildKind.Factory => GetFactoryBuildCost(SelectedProduction),
@@ -287,7 +293,7 @@ internal sealed partial class CommanderEconomyService
             else
             {
                 preview.Tick(
-                    pending, CommanderGameAccess.GetLocalHq(), cursor, PendingBuild == CommanderBuildKind.NavalDock);
+                    GetPictureDefinition(PendingBuild, pending)!, CommanderGameAccess.GetLocalHq(), cursor, PendingBuild == CommanderBuildKind.NavalDock);
             }
         }
 
@@ -313,6 +319,7 @@ internal sealed partial class CommanderEconomyService
 
     public void ResetSession()
     {
+        hiredCommanders.Clear();
         incomeLevels.Clear();
         incomeKinds.Clear();
         incomeDefinitions.Clear();
@@ -329,6 +336,7 @@ internal sealed partial class CommanderEconomyService
         factoryLevels.Clear();
         enemyFactoryOptions.Clear();
         dockLevels.Clear();
+        ResetResearch();
         friendlyFactories.Clear();
         friendlyMines.Clear();
         friendlyDocks.Clear();
@@ -336,6 +344,7 @@ internal sealed partial class CommanderEconomyService
         productionOptions.Clear();
         builtUnits.Clear();
         wreckedSince.Clear();
+        constructionSites.ForEach(RemoveBlocker);
         constructionSites.Clear();
         ghostedBuilders.Clear();
         builderProgress.Clear();
@@ -374,6 +383,15 @@ internal sealed partial class CommanderEconomyService
     internal static bool IsCommanderBuilt(Unit? unit)
     {
         return unit != null && Instance != null && Instance.builtUnits.Contains(unit);
+    }
+
+    /// <summary>
+    /// Every destroyed building is cleared except a map-placed vehicle depot, which stays to be
+    /// repaired: the starting depot. Commander-built depots are cleared like everything else.
+    /// </summary>
+    internal static bool DespawnsWhenWrecked(Unit unit)
+    {
+        return unit is Building && !(unit is VehicleDepot && !IsCommanderBuilt(unit));
     }
 
     /// <summary>
@@ -564,6 +582,12 @@ internal sealed partial class CommanderEconomyService
         return TryGetNavalDock(hq, near, out _, out int level) ? level : 0;
     }
 
+    /// <summary>The dock level that decides which ships may be bought.</summary>
+    internal static int GetShipDockLevel(FactionHQ? hq, GlobalPosition? near = null)
+    {
+        return GetNavalDockLevel(hq, near);
+    }
+
     internal static bool TryGetNavalDock(FactionHQ? hq, GlobalPosition? near, out GlobalPosition position, out int best)
     {
         position = default;
@@ -670,6 +694,7 @@ internal sealed partial class CommanderEconomyService
         {
             CommanderBuildKind.Factory => FactoryBuildCost,
             CommanderBuildKind.NavalDock => NavalDockBuildCost,
+            CommanderBuildKind.ResearchLab => ResearchLabBuildCost,
             CommanderBuildKind.FuelExchange or CommanderBuildKind.GasTerminal => GetIncomeCost(kind, 0),
             _ => GetIncomeCost(CommanderBuildKind.Mine, 0),
         };
@@ -733,6 +758,7 @@ internal sealed partial class CommanderEconomyService
         }
 
         CheckIncomeLadder();
+        CheckTechTree();
         CheckEnemyIncomeChoice();
 
         if (GetFactoryOutput(null) != 1)
@@ -844,7 +870,7 @@ internal sealed partial class CommanderEconomyService
     /// <summary>The building a BUILD card pictures: what that kind would land as right now.</summary>
     internal BuildingDefinition? GetPreviewDefinition(CommanderBuildKind kind)
     {
-        return ResolveBuildDefinition(kind, SelectedProduction);
+        return GetPictureDefinition(kind, ResolveBuildDefinition(kind, SelectedProduction));
     }
 
     internal bool IsBuiltNavalDock(Unit? unit)
@@ -893,7 +919,7 @@ internal sealed partial class CommanderEconomyService
             return;
         }
 
-        if (hq.factionFunds < (kind == CommanderBuildKind.Factory ? GetFactoryBuildCost(SelectedProduction) : GetBuildCost(kind)))
+        if (hq.factionFunds < BuildPriceFor(hq, kind == CommanderBuildKind.Factory ? GetFactoryBuildCost(SelectedProduction) : GetBuildCost(kind)))
         {
             StatusText = $"Insufficient faction funds for a {label}.";
             return;
@@ -1115,6 +1141,7 @@ internal sealed partial class CommanderEconomyService
         {
             CommanderBuildKind.Factory => "factory",
             CommanderBuildKind.NavalDock => "naval dock",
+            CommanderBuildKind.ResearchLab => "research lab",
             CommanderBuildKind.Structure => "structure",
             _ => GetIncomeName(kind),
         };
@@ -1316,6 +1343,31 @@ internal sealed partial class CommanderEconomyService
         return Mathf.Max(0f, flat) + (perOpponent * opponents);
     }
 
+    /// <summary>A test map's money never runs out: every side is topped back up, and a joining player gets $1t.</summary>
+    private static void TopUpSandboxFunds()
+    {
+        const float sandboxFunds = 1_000_000_000f;
+        const float sandboxJoinAllowance = 1_000_000f; // funds are in millions: $1t
+        if (!CommanderMapSettings.Sandbox)
+        {
+            return;
+        }
+
+        foreach (FactionHQ hq in FactionRegistry.GetAllHQs())
+        {
+            if (hq == null || !hq.IsServer)
+            {
+                continue;
+            }
+
+            hq.playerJoinAllowance = sandboxJoinAllowance;
+            if (hq.factionFunds < sandboxFunds / 2f)
+            {
+                hq.AddFunds(sandboxFunds - hq.factionFunds);
+            }
+        }
+    }
+
     /// <summary>The map's base income: every side is paid it like an income building it does not have.</summary>
     private static void PayBaseIncome()
     {
@@ -1359,6 +1411,7 @@ internal sealed partial class CommanderEconomyService
             CommanderBuildKind.Factory => GetFactoryBuildCost(production),
             _ => GetBuildCost(kind),
         };
+        cost = BuildPriceFor(hq, cost);
         string label = kind == CommanderBuildKind.Structure
             ? structure != null ? GetStructureLabel(structure) : "Structure"
             : BuildLabel(kind);
@@ -1377,6 +1430,18 @@ internal sealed partial class CommanderEconomyService
             && !CommanderFactionVehicleService.CanPurchase(vehicle, hq))
         {
             StatusText = $"{CommanderGameAccess.GetVehicleLabel(vehicle)} is not available to this faction.";
+            return false;
+        }
+
+        if (kind == CommanderBuildKind.ResearchLab && !ResearchEnabled)
+        {
+            StatusText = "Research is off for this match.";
+            return false;
+        }
+
+        if (IsEnrichmentPlant(placed) && !EnrichmentUnlocked(hq))
+        {
+            StatusText = $"Research {GetTechName(CommanderTech.EnrichmentProgramme)} (STRATEGIC) before building an enrichment plant.";
             return false;
         }
 
@@ -1434,6 +1499,7 @@ internal sealed partial class CommanderEconomyService
         factoryLevels.Remove(unit);
         dockLevels.Remove(unit);
         depotLevels.Remove(unit);
+        researchLabs.Remove(unit);
 
         NetworkManagerNuclearOption? manager = NetworkManagerNuclearOption.i;
         if (unit.Identity == null || manager?.ServerObjectManager == null)
@@ -1441,14 +1507,22 @@ internal sealed partial class CommanderEconomyService
             return false;
         }
 
-        manager.ServerObjectManager.Destroy(unit.Identity, !unit.Identity.IsSceneObject);
+        bool sceneObject = unit.Identity.IsSceneObject;
+        manager.ServerObjectManager.Destroy(unit.Identity, !sceneObject);
+
+        // Mirage only resets a scene object on the server, so the host would keep it standing.
+        if (sceneObject && unit != null)
+        {
+            unit.gameObject.SetActive(false);
+        }
+
         RefreshFriendlyLists();
         return true;
     }
 
     /// <summary>
-    /// A commander-built building cannot be repaired (<c>CommanderEconomyPatches</c>), so once
-    /// destroyed it is gone: the wreck stands for <see cref="BuiltWreckSeconds"/> and is then
+    /// A destroyed building cannot be repaired (<c>CommanderEconomyPatches</c>) unless it is the
+    /// starting depot, so the wreck stands for <see cref="BuiltWreckSeconds"/> and is then
     /// despawned, which also frees the site. Host only, runs on the income tick.
     /// </summary>
     private void RemoveBuiltWrecks()
@@ -1459,10 +1533,15 @@ internal sealed partial class CommanderEconomyService
             return;
         }
 
+        // Not UnitRegistry.allUnits: the game drops a unit from it the moment it is disabled, so a
+        // wreck was never found there. Mission-placed buildings are left standing as they are.
         staleUnits.Clear();
+        builtUnits.RemoveWhere(unit => unit == null);
         foreach (Unit unit in builtUnits)
         {
-            if (unit == null)
+            if (!unit.gameObject.activeInHierarchy
+                || !DespawnsWhenWrecked(unit)
+                || GetMissionKind(unit.UniqueName) != CommanderBuildKind.None)
             {
                 continue;
             }
@@ -1528,7 +1607,8 @@ internal sealed partial class CommanderEconomyService
                 // An AI commander's mine pays more: it has no pilot's kill reward and no second
                 // job, so parity mines leave it behind over a long match. A human guest's do not.
                 float rate = CommanderEnemyCommanderService.IsAiFaction(hq, localHq) ? enemyMultiplier : 1f;
-                hq.AddFunds(GetIncomePerMinute(GetIncomeKind(mine), entry.Value) * share * rate);
+                hq.AddFunds(GetIncomePerMinute(GetIncomeKind(mine), entry.Value) * share * rate
+                    * IncomeFactor(hq));
             }
         }
 
@@ -1577,7 +1657,7 @@ internal sealed partial class CommanderEconomyService
             return null;
         }
 
-        dockLevels[dock] = 1;
+        dockLevels[dock] = HasTech(hq, CommanderTech.ModularDocks) ? 2 : 1;
         ForgetDockDepot(hq, dock);
         return dock;
     }
@@ -1798,6 +1878,12 @@ internal sealed partial class CommanderEconomyService
             return ResolveDefinition(CommanderBuildKind.Factory);
         }
 
+        return ResolveLightFactoryDefinition();
+    }
+
+    /// <summary>The tall vertical plant, else the wide one: light factories and research labs.</summary>
+    private BuildingDefinition? ResolveLightFactoryDefinition()
+    {
         if (lightFactoryDefinitionResolved)
         {
             return lightFactoryDefinition ?? ResolveDefinition(CommanderBuildKind.Factory);
@@ -1819,6 +1905,11 @@ internal sealed partial class CommanderEconomyService
 
     private BuildingDefinition? ResolveDefinition(CommanderBuildKind kind)
     {
+        if (kind == CommanderBuildKind.ResearchLab)
+        {
+            return ResolveLightFactoryDefinition();
+        }
+
         if (kind == CommanderBuildKind.NavalDock)
         {
             if (dockDefinitionResolved)
@@ -1874,6 +1965,7 @@ internal sealed partial class CommanderEconomyService
         // enemy's first review already sees the dealt map.
         TickChampionsStart();
         TickStartingBuilders();
+        TopUpSandboxFunds();
 
         // A draft has no economy: no income, and no enemy build ladder spending money it cannot have.
         bool draft = CommanderDraftService.IsDraftMission;
@@ -1881,13 +1973,17 @@ internal sealed partial class CommanderEconomyService
         {
             AdoptMissionBuildings();
             RemoveBuiltWrecks();
+            CommanderEconomyPatches.ClearParkedWrecks();
             if (!draft)
             {
                 PayIncome();
+                PayHiredCommanders();
             }
 
             PayDefenceUpkeep();
         }
+
+        TickResearch();
 
         // Same ordering rule as the enemy commander: do not burn a review while no mission is
         // loaded, or the enemy's first mine lands a review after the match already started.
@@ -1908,6 +2004,7 @@ internal sealed partial class CommanderEconomyService
             ReviewNextEnemy();
         }
 
+        TickHiredCommanders();
         TickConstruction();
     }
 }

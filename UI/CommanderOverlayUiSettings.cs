@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using System.Globalization;
 using BepInEx.Configuration;
 using UnityEngine;
@@ -47,6 +47,7 @@ internal sealed partial class CommanderOverlayUi
             "open_air" => CommanderSettings.OpenAirCommand,
             "open_naval" => CommanderSettings.OpenNaval,
             "open_oob" => CommanderSettings.OpenOrderOfBattle,
+            "open_research" => CommanderSettings.OpenResearch,
             "toggle_map" => CommanderSettings.ToggleTacticalMap,
             "speed_1" => CommanderSettings.GameSpeed1,
             "speed_2" => CommanderSettings.GameSpeed2,
@@ -91,6 +92,7 @@ internal sealed partial class CommanderOverlayUi
             case "open_air": CommanderSettings.OpenAirCommand = shortcut; break;
             case "open_naval": CommanderSettings.OpenNaval = shortcut; break;
             case "open_oob": CommanderSettings.OpenOrderOfBattle = shortcut; break;
+            case "open_research": CommanderSettings.OpenResearch = shortcut; break;
             case "toggle_map": CommanderSettings.ToggleTacticalMap = shortcut; break;
             case "speed_1": CommanderSettings.GameSpeed1 = shortcut; break;
             case "speed_2": CommanderSettings.GameSpeed2 = shortcut; break;
@@ -130,6 +132,7 @@ internal sealed partial class CommanderOverlayUi
         CommanderSettings.OpenAirCommand = new KeyboardShortcut(KeyCode.F);
         CommanderSettings.OpenNaval = new KeyboardShortcut(KeyCode.V);
         CommanderSettings.OpenOrderOfBattle = new KeyboardShortcut(KeyCode.O);
+        CommanderSettings.OpenResearch = new KeyboardShortcut(KeyCode.R);
         CommanderSettings.ToggleTacticalMap = new KeyboardShortcut(KeyCode.J);
     }
 
@@ -379,7 +382,7 @@ internal sealed partial class CommanderOverlayUi
         GUI.Box(new Rect(12f, rulesY, settingsWindowRect.width - 24f, 118f), string.Empty, CommanderUiTheme.Panel);
         GUI.Label(new Rect(24f, rulesY + 10f, settingsWindowRect.width - 48f, 22f), "MATCH RULES", CommanderUiTheme.Header);
 
-        // Cycles MATCHED -> MISSION FUNDS -> OFF (this match only). Whether there is an AI at all
+        // Toggles MISSION FUNDS and OFF (this match only). Whether there is an AI at all
         // is AI Commanders' call, so an off one says why.
         int enemyMode = CommanderEnemyCommanderService.EffectiveMode;
         bool enemyLocked = CommanderEnemyCommanderService.IsChampionsMission;
@@ -818,6 +821,11 @@ internal sealed partial class CommanderOverlayUi
             "Next base",
             "cycle_base",
             "Moves the camera to the next airbase you own. Keep pressing to go round them all.");
+        DrawBinding(
+            new Rect(right, rowY + 576f, columnWidth, 30f),
+            "Research",
+            "open_research",
+            "Opens or closes the RESEARCH tech tree. While placing a building the rotate key wins.");
 
         if (GUI.Button(new Rect(left, y + 684f, columnWidth, 32f), "RESET CAMERA + WINDOWS", CommanderUiTheme.Button))
         {
@@ -915,6 +923,7 @@ internal sealed partial class CommanderOverlayUi
         navalPurchaseUi.ResetPosition();
         samSiteAnalyzerUi.ResetPosition();
         economyUi.ResetPosition();
+        researchUi.ResetPosition();
         depotUi.ResetPosition();
         unitListUi.ResetPosition();
         CommanderAlertUi.Instance?.ResetPosition();

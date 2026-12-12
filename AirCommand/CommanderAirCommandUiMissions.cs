@@ -22,15 +22,14 @@ internal sealed partial class CommanderAirCommandUi
     };
 
     /// <summary>
-    /// The altitude slider, in the stepper's own notches (LOW LEVEL, STANDARD, then 250 m each).
-    /// Returns the change as a step delta, because that is what the networked order carries.
+    /// The altitude slider: LOW LEVEL, AUTO, then free whole metres. Returns the change as a step
+    /// delta, because that is what the networked order carries.
     /// </summary>
     internal static float AltitudeSlider(Rect rect, float altitude)
     {
-        int notch = CommanderAirCommandService.AltitudeNotch(altitude);
-        int picked = CommanderAirCommandService.AltitudeNotchAt(
-            GUI.HorizontalSlider(rect, CommanderAirCommandService.AltitudeSliderPosition(notch), 0f, 1f));
-        return (picked - notch) * CommanderAirCommandService.TargetAltitudeStepMeters;
+        float picked = CommanderAirCommandService.AltitudeAt(
+            GUI.HorizontalSlider(rect, CommanderAirCommandService.AltitudeSliderPosition(altitude), 0f, 1f));
+        return picked == altitude ? 0f : CommanderAirCommandService.AltitudeDelta(altitude, picked);
     }
 
     /// <summary>The mission radius slider, whole kilometres; returns the change in km.</summary>

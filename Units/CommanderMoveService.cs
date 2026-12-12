@@ -34,7 +34,7 @@ internal enum CommanderWaypointAction
 /// attack and guard orders, stances and the stop/resume states. Aircraft orders are forwarded
 /// to <see cref="CommanderAirCommandService"/>, which drives the AI pilot instead.
 /// </summary>
-internal sealed class CommanderMoveService : ICommanderTickPersistent, ICommanderResetSession
+internal sealed partial class CommanderMoveService : ICommanderTickPersistent, ICommanderResetSession
 {
     /// <summary>A ground unit parked this close to a store at the end of its route rearms from it.
     /// The store's selection ring draws it.</summary>
@@ -211,6 +211,7 @@ internal sealed class CommanderMoveService : ICommanderTickPersistent, ICommande
         }
 
         AdvanceRoutes(force: false);
+        SettleBumpingVehicles();
         CommanderAreaFire.Tick(this);
         CommanderAreaFire.TickVisuals();
 
@@ -251,6 +252,7 @@ internal sealed class CommanderMoveService : ICommanderTickPersistent, ICommande
         hostiles.Clear();
         CommanderOrderPing.Clear();
         CommanderAreaFire.Reset();
+        CommanderGroupControl.Reset();
         PendingWaypointAction = CommanderWaypointAction.None;
         HasAttackOrders = false;
         HasHoldFireUnits = false;
@@ -341,6 +343,23 @@ internal sealed class CommanderMoveService : ICommanderTickPersistent, ICommande
 
     internal static void CycleFormation()
     {
+        // With a convoy selected PRESET is one more step of the cycle: PRESET, RING, ..., WEDGE, PRESET.
+        if (Instance?.SelectionIsConvoy() == true)
+        {
+            if (ConvoyPreset)
+            {
+                ConvoyPreset = false;
+                Formation = CommanderFormationShape.Ring;
+                return;
+            }
+
+            if (Formation == CommanderFormationShape.Wedge)
+            {
+                ConvoyPreset = true;
+                return;
+            }
+        }
+
         Formation = Formation switch
         {
             CommanderFormationShape.Ring => CommanderFormationShape.Line,
@@ -383,7 +402,9 @@ internal sealed class CommanderMoveService : ICommanderTickPersistent, ICommande
             hovered = clickedUnit;
         }
 
-        Unit? attackTarget = hovered != null && !CommanderGameAccess.IsFriendlyUnit(hovered, localHq)
+        Unit? attackTarget = hovered != null
+            && !CommanderGameAccess.IsFriendlyUnit(hovered, localHq)
+            && !CommanderFactionsBridge.AreFriends(localHq, hovered.NetworkHQ)
             ? hovered
             : null;
         Unit? friendly = attackTarget == null
@@ -689,6 +710,14 @@ internal sealed class CommanderMoveService : ICommanderTickPersistent, ICommande
         {
             CommanderNetwork.Forward("stance", request.ToArray());
         }
+    }
+
+    /// <summary>One unit's stance, outside the selection: a depot's HOLD FIRE on a unit it just built.</summary>
+    internal void SetUnitStance(Unit unit, CommanderStance stance)
+    {
+        ApplyStance(unit, stance);
+        RefreshOrderFlags();
+        CommanderNetwork.Forward("stance", CommanderNetwork.Num((int)stance), CommanderNetwork.Id(unit));
     }
 
     internal void ToggleMissileOnly(Unit unit)
@@ -1682,6 +1711,23 @@ internal sealed class CommanderMoveService : ICommanderTickPersistent, ICommande
             {
                 CommanderOrderPing.Show(point, attackTarget != null);
             }
+
+            if (attackTarget != null && attackTarget is not PilotDismounted)
+            {
+                CommanderGroupControl.OnAttackOrder(attackTarget, append);
+            }
+        }
+
+        // The host lets a builder go on a move order it can see; a guest's lives here, so say so.
+        if (CommanderNetwork.IsGuest)
+        {
+            string[] ids = new string[selectionService.SelectedUnits.Count];
+            for (int i = 0; i < ids.Length; i++)
+            {
+                ids[i] = CommanderNetwork.Id(selectionService.SelectedUnits[i]);
+            }
+
+            CommanderNetwork.Forward("build.release", ids);
         }
 
         CommanderWaypointAction action = PendingWaypointAction;
@@ -1719,7 +1765,13 @@ internal sealed class CommanderMoveService : ICommanderTickPersistent, ICommande
             }
 
             bool ship = unit is Ship;
-            int slot = ship ? shipSlot++ : groundSlot++;
+
+            // With PRESET, two or more of one convoy's vehicles keep the convoy's own spots instead of a slot.
+            CommanderConvoyService.LiveMember? convoy = !ship
+                && ConvoyPreset
+                && CommanderConvoyService.TryGetMember(unit, out CommanderConvoyService.LiveMember member)
+                && CountSelected(member.Convoy) >= 2 ? member : null;
+            int slot = ship ? shipSlot++ : convoy != null ? 0 : groundSlot++;
             float spacing = ship ? ShipFormationSpacingMeters : GroundFormationSpacingMeters;
 
             if (!append || !orders.TryGetValue(unit, out UnitOrder order))
@@ -1733,6 +1785,7 @@ internal sealed class CommanderMoveService : ICommanderTickPersistent, ICommande
             order.Shape = shape;
             order.Heading = heading;
             order.Group = group;
+            order.Convoy = convoy;
 
             // A second target with the queue key held goes behind the one already ordered instead
             // of replacing it, and is a target rather than a travel point: it gets no waypoint, so
@@ -1779,6 +1832,7 @@ internal sealed class CommanderMoveService : ICommanderTickPersistent, ICommande
             ballisticScratch.Clear();
         }
 
+        PickConvoySpots(group);
         RefreshOrderFlags();
         AdvanceRoutes(force: true);
     }
@@ -1909,7 +1963,7 @@ internal sealed class CommanderMoveService : ICommanderTickPersistent, ICommande
 
             // An attack order's last travel point is the target itself. Air defence and artillery
             // that can already hit it from here stay put and shoot instead of driving at it; out of
-            // reach they close as before. Convoys are left alone: they move and fight.
+            // reach they close as before.
             if (order.AttackTarget != null
                 && order.Index >= order.Waypoints.Count - 1
                 && CanFireFromHere(unit, order.AttackTarget))
@@ -1926,8 +1980,7 @@ internal sealed class CommanderMoveService : ICommanderTickPersistent, ICommande
                     continue;
                 }
 
-                GlobalPosition waypoint = CommanderDestinationFormation.ApplyOffset(
-                    order.Waypoints[order.Index], order.FormationSlot, order.Spacing, order.Shape, order.Heading);
+                GlobalPosition waypoint = Station(order, order.Index);
                 float distance = CommanderGameAccess.HorizontalDistance(
                     unit.transform.position, waypoint.ToLocalPosition());
                 bool waiting = distance > ArrivalRadius(unit) && !order.Loop && order.Group.ShouldWait(order.Remaining);
@@ -2052,8 +2105,7 @@ internal sealed class CommanderMoveService : ICommanderTickPersistent, ICommande
                 continue;
             }
 
-            GlobalPosition waypoint = CommanderDestinationFormation.ApplyOffset(
-                order.Waypoints[order.Index], order.FormationSlot, order.Spacing, order.Shape, order.Heading);
+            GlobalPosition waypoint = Station(order, order.Index);
             float remaining = CommanderGameAccess.HorizontalDistance(
                 unit.transform.position, waypoint.ToLocalPosition());
 
@@ -2456,6 +2508,12 @@ internal sealed class CommanderMoveService : ICommanderTickPersistent, ICommande
         internal float Remaining { get; set; }
 
         internal OrderGroup Group { get; set; } = new();
+
+        /// <summary>Set when the order went to two or more vehicles of one convoy.</summary>
+        internal CommanderConvoyService.LiveMember? Convoy { get; set; }
+
+        /// <summary>Metres the convoy spot is moved off its preset place because that was taken.</summary>
+        internal Vector2 ConvoyShift { get; set; }
 
         internal GlobalPosition IssuedDestination { get; set; }
 

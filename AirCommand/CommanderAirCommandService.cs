@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using NuclearOption.SavedMission;
 using UnityEngine;
 
@@ -10,14 +11,13 @@ internal sealed partial class CommanderAirCommandService : ICommanderActivate, I
     /// <summary>Altitude slider granularity for the mission tab and the AIR MISSIONS window.</summary>
     internal const float TargetAltitudeStepMeters = 250f;
 
-    /// <summary>The altitude slider's top notch (12 km); LOW LEVEL is notch -1 and STANDARD notch 0.</summary>
-    internal const int MaxAltitudeNotch = 48;
+    /// <summary>The altitude slider's top (12 km).</summary>
+    internal const float MaxTargetAltitudeMeters = 12000f;
 
     private const float PendingSpawnTimeoutSeconds = 45f;
     private const float StatusDurationSeconds = 6f;
     private const float MissionPruneIntervalSeconds = 2f;
     private const float AircraftWaypointRadiusMeters = 1500f;
-    private const float MaxTargetAltitudeMeters = MaxAltitudeNotch * TargetAltitudeStepMeters;
 
     /// <summary>The TARGET ALTITUDE sentinel for "hug the ground", below STANDARD (0).</summary>
     private const float LowLevelAltitude = -1f;
@@ -60,6 +60,7 @@ internal sealed partial class CommanderAirCommandService : ICommanderActivate, I
     private Rect areaSelectionBlockingRect;
     private Rect areaSelectionSecondaryBlockingRect;
     private Aircraft? selectedMissionAircraft;
+    private Airbase? preferredAirbase;
 
     internal CommanderAirCommandService(CommanderTacticalMapService tacticalMapService)
     {
@@ -189,10 +190,10 @@ internal sealed partial class CommanderAirCommandService : ICommanderActivate, I
             if (Time.unscaledTime >= nextMunitionsCostAt)
             {
                 nextMunitionsCostAt = Time.unscaledTime + 0.25f;
-                selectedMunitionsCost = GetMunitionsCost(option.Definition, option.BuildLoadout());
+                selectedMunitionsCost = GetMunitionsCost(option.Definition, option.BuildLoadout(), hq);
             }
 
-            float airframe = hq.GetUnitSupply(option.Definition) > 0 ? 0f : CommanderEconomyService.PriceOf(option.Definition);
+            float airframe = hq.GetUnitSupply(option.Definition) > 0 ? 0f : CommanderEconomyService.AirframePriceOf(option.Definition, hq);
             return airframe + selectedMunitionsCost;
         }
     }
@@ -375,7 +376,7 @@ internal sealed partial class CommanderAirCommandService : ICommanderActivate, I
     {
         return altitude < 0f ? LowLevelAltitude
             : altitude == 0f ? 0f
-            : Mathf.Clamp(altitude, TargetAltitudeStepMeters, MaxTargetAltitudeMeters);
+            : Mathf.Clamp(Mathf.Round(altitude), 1f, MaxTargetAltitudeMeters);
     }
 
     /// <summary>One click of an altitude stepper: LOW LEVEL, STANDARD, then 250 m steps.</summary>
@@ -391,25 +392,34 @@ internal sealed partial class CommanderAirCommandService : ICommanderActivate, I
         return ClampTargetAltitude(current + deltaMeters);
     }
 
-    /// <summary>Where an altitude sits on the slider, in <see cref="StepAltitude"/> steps.</summary>
-    internal static int AltitudeNotch(float altitude)
+    /// <summary>The delta that <see cref="StepAltitude"/> turns <paramref name="current"/> into <paramref name="target"/> with.</summary>
+    internal static float AltitudeDelta(float current, float target)
     {
-        return altitude < 0f ? -1 : Mathf.RoundToInt(altitude / TargetAltitudeStepMeters);
+        if (current < 0f)
+        {
+            return target < 0f ? 0f : target + TargetAltitudeStepMeters;
+        }
+
+        return target < 0f ? LowLevelAltitude - current : target - current;
     }
 
     /// <summary>
-    /// Where a notch sits along the slider, 0 to 1. The travel is a square curve because 50 evenly
-    /// spaced notches left about 2 px each on a 100 px slider, and the low heights were unpickable.
+    /// Where an altitude sits along the slider, 0 to 1. Free whole metres, no notches. The travel is
+    /// a square curve so the low heights get most of it; LOW LEVEL and AUTO each own a band below 1 m.
     /// </summary>
-    internal static float AltitudeSliderPosition(int notch)
+    internal static float AltitudeSliderPosition(float altitude)
     {
-        return Mathf.Sqrt((notch + 1f) / (MaxAltitudeNotch + 1f));
+        float band = TargetAltitudeStepMeters;
+        float raw = altitude < 0f ? -1.5f * band : altitude == 0f ? -0.5f * band : altitude;
+        return Mathf.Sqrt((raw + (2f * band)) / (MaxTargetAltitudeMeters + (2f * band)));
     }
 
-    /// <summary>The notch at a slider position, the inverse of <see cref="AltitudeSliderPosition"/>.</summary>
-    internal static int AltitudeNotchAt(float position)
+    /// <summary>The altitude at a slider position, the inverse of <see cref="AltitudeSliderPosition"/>.</summary>
+    internal static float AltitudeAt(float position)
     {
-        return Mathf.RoundToInt(position * position * (MaxAltitudeNotch + 1f)) - 1;
+        float band = TargetAltitudeStepMeters;
+        float raw = (position * position * (MaxTargetAltitudeMeters + (2f * band))) - (2f * band);
+        return raw < -band ? LowLevelAltitude : raw < 0.5f ? 0f : ClampTargetAltitude(raw);
     }
 
     internal static string FormatTargetAltitude(float altitude)
@@ -544,6 +554,10 @@ internal sealed partial class CommanderAirCommandService : ICommanderActivate, I
             presetChosenByPlayer = false;
             RefreshOptions();
         }
+        else
+        {
+            preferredAirbase = null;
+        }
     }
 
     /// <summary>
@@ -613,32 +627,35 @@ internal sealed partial class CommanderAirCommandService : ICommanderActivate, I
     /// <summary>Re-flies a package that is already up at a different height.</summary>
     internal void StepMissionAltitude(Aircraft aircraft, float deltaMeters)
     {
-        // Stepped on a guest too: autopilot heights are not synced, and its slider reads this copy.
-        missions.TryGetValue(aircraft, out AirMission? mission);
-        if (mission == null)
+        SetMissionAltitude(aircraft, StepAltitude(GetMissionAltitude(aircraft), deltaMeters));
+    }
+
+    /// <summary>
+    /// Sets the height outright. The wire carries the absolute height, not a step: a guest's slider
+    /// fires every GUI event against a copy the host has not echoed back yet, and relative steps
+    /// stacked up on the host, so the height jumped and the knob lost track of it.
+    /// </summary>
+    internal void SetMissionAltitude(Aircraft aircraft, float altitude)
+    {
+        // Set on a guest too: its slider reads this copy, and autopilot heights are not synced.
+        if (missions.TryGetValue(aircraft, out AirMission? mission))
         {
-            float stepped = StepAltitude(GetMissionAltitude(aircraft), deltaMeters);
-            if (stepped == 0f)
-            {
-                autopilotAltitudes.Remove(aircraft);
-            }
-            else
-            {
-                autopilotAltitudes[aircraft] = stepped;
-            }
+            mission.TargetAltitude = altitude;
+        }
+        else if (altitude == 0f)
+        {
+            autopilotAltitudes.Remove(aircraft);
+        }
+        else
+        {
+            autopilotAltitudes[aircraft] = altitude;
         }
 
-        if (ForwardAir("air.alt", aircraft, CommanderNetwork.Num(deltaMeters)))
+        if (ForwardAir("air.alt", aircraft, CommanderNetwork.Num(altitude)))
         {
             return;
         }
 
-        if (mission != null)
-        {
-            mission.TargetAltitude = StepAltitude(mission.TargetAltitude, deltaMeters);
-        }
-
-        float altitude = GetMissionAltitude(aircraft);
         SetStatus(altitude == 0f
             ? $"{CommanderGameAccess.GetUnitLabel(aircraft)} altitude back to AUTO."
             : $"{CommanderGameAccess.GetUnitLabel(aircraft)} altitude set to {FormatTargetAltitude(altitude)}.");
@@ -688,11 +705,49 @@ internal sealed partial class CommanderAirCommandService : ICommanderActivate, I
         return $"{CommanderGameAccess.GetUnitLabel(hangar.attachedUnit)} @ {field}";
     }
 
+    /// <summary>
+    /// Makes the field a selected carrier or hangar belongs to the departure the window opens on,
+    /// instead of the one nearest the camera. Call before the window opens; no match clears it.
+    /// </summary>
+    internal void PreferAirbaseOf(IReadOnlyList<Unit> units)
+    {
+        preferredAirbase = null;
+        FactionHQ? hq = CommanderGameAccess.GetLocalHq();
+        if (hq == null || units.Count == 0)
+        {
+            return;
+        }
+
+        foreach (Airbase airbase in hq.GetAirbases())
+        {
+            if (airbase == null || airbase.hangars == null)
+            {
+                continue;
+            }
+
+            foreach (Hangar hangar in airbase.hangars)
+            {
+                if (hangar != null && hangar.attachedUnit != null && units.Contains(hangar.attachedUnit))
+                {
+                    preferredAirbase = airbase;
+                    return;
+                }
+            }
+        }
+
+        // A pad the commander built that is not filed under an airbase yet.
+        for (int i = 0; i < units.Count && preferredAirbase == null; i++)
+        {
+            preferredAirbase = ResolveHangarField(CommanderGameAccess.GetHangar(units[i]));
+        }
+    }
+
     internal void SelectAirbase(int index)
     {
         if (index >= 0 && index < airbases.Count)
         {
             SelectedAirbaseIndex = index;
+            preferredAirbase = null;
         }
     }
 
@@ -708,6 +763,7 @@ internal sealed partial class CommanderAirCommandService : ICommanderActivate, I
             if (ReferenceEquals(airbases[i].Airbase, airbase))
             {
                 SelectedAirbaseIndex = i;
+                preferredAirbase = null;
                 SetStatus($"Departure airbase selected: {airbases[i].Label}.");
                 return true;
             }

@@ -4,13 +4,15 @@ namespace GroundControlRts;
 
 /// <summary>
 /// The BUILD window, one tab per question the player is asking: INCOME (how do I earn more),
-/// PRODUCTION (how do I get more units), DEFENCE (how do I hold what I have) and MANAGE (what do I
-/// own, and what needs a repair crew). The catalogue is split between PRODUCTION and DEFENCE by the
+/// PRODUCTION (how do I get more units), DEFENCE (how do I hold what I have, and the research
+/// labs) and MANAGE (what do I own, and what needs a repair crew). The techs themselves are in
+/// <see cref="CommanderResearchUi"/>. The catalogue is split between PRODUCTION and DEFENCE by the
 /// game's own building category, so a building a patch adds still files itself.
 /// </summary>
 internal sealed class CommanderEconomyUi
 {
     private const int WindowId = 0x434F4D42;
+    private const int CommandersWindowId = 0x434F4D43;
     private const float RowHeight = 50f;
     private const float FooterHeight = 62f;
     private const float CardGap = CommanderUiTheme.CardGap;
@@ -22,6 +24,7 @@ internal sealed class CommanderEconomyUi
     private static readonly string[] ProductCategories = { "GROUND VEHICLES", "AIRCRAFT", "NAVAL" };
 
     private static readonly Vector2 MinSize = new(420f, 480f);
+    private static readonly Vector2 CommandersMinSize = new(420f, 360f);
 
     /// <summary>
     /// The economy sheet's height: its section header, the income and upkeep lines with a caption
@@ -37,6 +40,9 @@ internal sealed class CommanderEconomyUi
     private readonly CommanderEconomyService service;
     private readonly CommanderRepairService repairService;
 
+    /// <summary>The bases the BASE COMMANDERS window offers a hired commander for, refilled each draw.</summary>
+    private readonly System.Collections.Generic.List<Airbase> hireableBases = new();
+
     /// <summary>The catalogue rows the current tab shows, refilled each draw.</summary>
     private readonly System.Collections.Generic.List<BuildingDefinition> shownCatalog = new();
     private bool helpVisible;
@@ -44,6 +50,15 @@ internal sealed class CommanderEconomyUi
     private Tab tab;
     private Rect windowRect;
     private Vector2 scroll;
+
+    /// <summary>The BASE COMMANDERS window, opened from MANAGE: hiring, the candidates and each commander's orders.</summary>
+    private bool commandersVisible;
+    private Rect commandersRect;
+    private Vector2 commandersScroll;
+    private CommanderEconomyService.HiredCandidate? selectedCandidate;
+
+    /// <summary>The base whose commander's RANK UP picker is open.</summary>
+    private Airbase? rankUpBase;
 
     /// <summary>The PRODUCES list is open in place of the catalogue on the PRODUCTION tab.</summary>
     private bool productionListOpen;
@@ -70,6 +85,8 @@ internal sealed class CommanderEconomyUi
 
     internal bool Visible { get; private set; }
 
+    private static Vector2 CommandersDefaultSize => new(Mathf.Min(540f, CommanderUiScale.Width - 24f), Mathf.Min(640f, CommanderUiScale.Height - 64f));
+
     private static Vector2 DefaultSize => new(Mathf.Min(560f, CommanderUiScale.Width - 24f), Mathf.Min(760f, CommanderUiScale.Height - 64f));
 
     internal void Toggle()
@@ -81,6 +98,13 @@ internal sealed class CommanderEconomyUi
 
     internal void Hide()
     {
+        Close();
+        commandersVisible = false;
+    }
+
+    /// <summary>Closes BUILD only: BASE COMMANDERS stays open until its own X.</summary>
+    internal void Close()
+    {
         Visible = false;
         helpVisible = false;
         service.CancelBuild();
@@ -88,20 +112,27 @@ internal sealed class CommanderEconomyUi
 
     internal void Draw()
     {
-        if (!Visible)
+        if (Visible)
         {
-            return;
+            EnsurePosition();
+            windowRect.size = CommanderWindowScale.Size(WindowId, DefaultSize, MinSize);
+            windowRect = CommanderWindowScale.Clamp(WindowId, windowRect);
+            windowRect = CommanderWindowScale.Window(WindowId, windowRect, DrawWindow, "BUILD");
         }
 
-        EnsurePosition();
-        windowRect.size = CommanderWindowScale.Size(WindowId, DefaultSize, MinSize);
-        windowRect = CommanderWindowScale.Clamp(WindowId, windowRect);
-        windowRect = CommanderWindowScale.Window(WindowId, windowRect, DrawWindow, "BUILD");
+        if (commandersVisible)
+        {
+            commandersRect.size = CommanderWindowScale.Size(CommandersWindowId, CommandersDefaultSize, CommandersMinSize);
+            commandersRect = CommanderWindowScale.Clamp(CommandersWindowId, commandersRect);
+            commandersRect = CommanderWindowScale.Window(CommandersWindowId, commandersRect, DrawCommandersWindow, "BASE COMMANDERS");
+        }
     }
 
     internal bool ContainsScreenPoint(Vector2 screenPoint)
     {
-        return Visible && CommanderWindowScale.Visual(WindowId, windowRect).Contains(CommanderUiScale.ScreenToGui(screenPoint));
+        Vector2 point = CommanderUiScale.ScreenToGui(screenPoint);
+        return (Visible && CommanderWindowScale.Visual(WindowId, windowRect).Contains(point))
+            || (commandersVisible && CommanderWindowScale.Visual(CommandersWindowId, commandersRect).Contains(point));
     }
 
     internal void ResetPosition()
@@ -183,6 +214,28 @@ internal sealed class CommanderEconomyUi
         return false;
     }
 
+    private static bool Contains(
+        System.Collections.Generic.IReadOnlyList<CommanderEconomyService.HiredCandidate> candidates,
+        CommanderEconomyService.HiredCandidate candidate)
+    {
+        for (int i = 0; i < candidates.Count; i++)
+        {
+            if (ReferenceEquals(candidates[i], candidate))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string DescribeBlueprint(CommanderEconomyService.ConstructionSite site)
+    {
+        float rate = CommanderEconomyService.GetBuildRate(site);
+        string left = rate > 0f ? $"{CommanderBuildTimes.Format((1f - site.Progress) / rate)} LEFT" : "NO BUILDER";
+        return $"{site.Label.ToUpperInvariant()}   {site.Progress * 100f:0}% BUILT   {left}";
+    }
+
     private void DrawWindow(int windowId)
     {
         float y = 38f;
@@ -193,7 +246,18 @@ internal sealed class CommanderEconomyUi
                 + "blueprint waits. INCOME builds the fuel exchange, gas export terminal and gold mine. PRODUCTION builds factories "
                 + "(a ground vehicle, any aircraft, modded ones too, or a ship, which waits in reserve and launches free from the NAVAL window), "
                 + "naval docks, depots, hangars and the enrichment plant. DEFENCE sells radars, air defence, supply stores and the rest. "
+                + (CommanderEconomyService.ResearchEnabled
+                    ? $"DEFENCE also has the research lab: more labs research faster, and the techs are picked in RESEARCH ({CommanderSettings.OpenResearch.MainKey}). "
+                    : string.Empty)
+                + "Bigger buildings take longer to build. "
                 + "MANAGE lists what you own with its UPGRADE, and hires a repair crew for a damaged building. "
+                + "Its BASE COMMANDERS button opens a window to hire a commander for any base you hold, picked from a list of candidates "
+                + "who each bring one trait that grows with rank. A commander runs its base on the share of your net income you set "
+                + "(- and +), needs a repair vehicle there to build, and rises in rank as it serves, wanting more and buying better. "
+                + "Its FOCUS slider runs from DEFENCE (air defence, radar and a big home guard) through BALANCED (income first) "
+                + "to ATTACK (the base depot sends what it buys at the nearest enemy base). "
+                + "On a carrier it sets how close enemy ships may come before the carrier backs off (45 km at DEFENCE, 20 km at ATTACK), "
+                + "and past a quarter of the way to ATTACK its escorts push out, up to 15 km, to get their missiles onto the enemy's dearest ship. "
                 + "The enemy commander builds under the same rules, so all of it "
                 + "is worth bombing. While siting, the preview is green where the ground is clear and "
                 + "red on a road or on top of something; hold the repeat key to place several, "
@@ -206,7 +270,7 @@ internal sealed class CommanderEconomyUi
 
         if (GUI.Button(new Rect(windowRect.width - 34f, 3f, 26f, 22f), "X", CommanderUiTheme.ChromeButton))
         {
-            Hide();
+            Close();
             return;
         }
 
@@ -281,11 +345,12 @@ internal sealed class CommanderEconomyUi
         DrawTab(new Rect(12f + width, y, width - 4f, 26f), Tab.Production, "PRODUCTION");
         DrawTab(new Rect(12f + (width * 2f), y, width - 4f, 26f), Tab.Defence, "DEFENCE");
 
-        // The count is the damaged buildings, the one thing on MANAGE that asks for the player.
+        // The count is what on MANAGE asks for the player: damaged buildings and ranks to claim.
+        int waiting = repairService.DamagedBuildings.Count + service.PendingRankUps();
         DrawTab(
             new Rect(12f + (width * 3f), y, width - 4f, 26f),
             Tab.Manage,
-            repairService.DamagedBuildings.Count > 0 ? $"MANAGE ({repairService.DamagedBuildings.Count})" : "MANAGE");
+            waiting > 0 ? $"MANAGE ({waiting})" : "MANAGE");
         return y + 34f;
     }
 
@@ -316,7 +381,6 @@ internal sealed class CommanderEconomyUi
                 new Rect(12f + (i * (incomeWidth + CardGap)), y, incomeWidth, incomeHeight),
                 kind,
                 CommanderEconomyService.GetIncomeName(kind),
-                CommanderEconomyService.FundsLabel(cost),
                 $"+{CommanderEconomyService.FundsLabel(CommanderEconomyService.GetIncomePerMinute(kind, 1))}/MIN",
                 funds,
                 cost);
@@ -339,7 +403,6 @@ internal sealed class CommanderEconomyUi
             new Rect(12f, y, half, cardHeight),
             CommanderBuildKind.Factory,
             production != null ? $"{CommanderGameAccess.GetVehicleLabel(production)} factory" : "Factory",
-            CommanderEconomyService.FundsLabel(factoryCost),
             $"1 EVERY {CommanderEconomyService.FactoryProductionSeconds / 60f:0.#} MIN",
             funds,
             factoryCost);
@@ -347,7 +410,6 @@ internal sealed class CommanderEconomyUi
             new Rect(12f + half + CardGap, y, half, cardHeight),
             CommanderBuildKind.NavalDock,
             "Naval dock",
-            CommanderEconomyService.FundsLabel(CommanderEconomyService.NavalDockBuildCost),
             "ON THE SHORE",
             funds,
             CommanderEconomyService.NavalDockBuildCost);
@@ -390,7 +452,8 @@ internal sealed class CommanderEconomyUi
         System.Collections.Generic.IReadOnlyList<Unit> damaged = repairService.DamagedBuildings;
         FactionHQ? hq = CommanderGameAccess.GetLocalHq();
         int blueprints = hq != null ? CommanderEconomyService.CountBlueprints(hq) : 0;
-        int rows = blueprints + (blueprints > 0 ? 1 : 0) + damaged.Count + service.Mines.Count + service.Factories.Count + service.NavalDocks.Count + 4;
+        CommanderEconomyService.CollectHireableBases(hireableBases);
+        int rows = blueprints + (blueprints > 0 ? 1 : 0) + 2 + damaged.Count + service.Mines.Count + service.Factories.Count + service.NavalDocks.Count + 4;
         Rect viewRect = BeginList(y, (rows * RowHeight) + EconomySheetHeight + 8f);
         float rowY = 4f;
 
@@ -408,6 +471,10 @@ internal sealed class CommanderEconomyUi
                 }
             }
         }
+
+        rowY = DrawSection(viewRect, rowY, "BASE COMMANDERS", 1, string.Empty);
+        DrawCommandersButton(new Rect(4f, rowY, viewRect.width - 8f, RowHeight - 6f));
+        rowY += RowHeight;
 
         rowY = DrawSection(
             viewRect,
@@ -526,6 +593,17 @@ internal sealed class CommanderEconomyUi
                 CommanderUiTheme.Label);
             rowY += LedgerLineHeight;
         }
+
+        int hiredCount = service.LedgerHiredCount;
+        DrawLedgerRow(
+            viewRect,
+            rowY,
+            "Base commanders",
+            hiredCount > 0 ? $"{hiredCount} hired   {CommanderEconomyService.FundsLabel(CommanderEconomyService.HiredWagePerMinute)}/min each" : "none",
+            hiredCount > 0 ? $"-{CommanderEconomyService.FundsLabel(hiredCount * CommanderEconomyService.HiredWagePerMinute)}/min" : "-",
+            CommanderUiTheme.Label,
+            CommanderUiTheme.Label);
+        rowY += LedgerLineHeight;
 
         DrawLedgerRow(viewRect, rowY, "Total upkeep", string.Empty, $"-{CommanderEconomyService.FundsLabel(upkeep)}/min", CommanderUiTheme.Header, CommanderUiTheme.Header);
         rowY += LedgerLineHeight + 6f;
@@ -699,7 +777,7 @@ internal sealed class CommanderEconomyUi
             CommanderUiTheme.Label);
         GUI.Label(
             new Rect(rect.xMax - priceWidth - 6f, rect.y, priceWidth, rect.height),
-            $"PLANT {CommanderEconomyService.FundsLabel(CommanderEconomyService.GetFactoryBuildCost(option))}",
+            $"PLANT {CommanderEconomyService.FundsLabel(CommanderEconomyService.BuildPriceFor(CommanderGameAccess.GetLocalHq(), CommanderEconomyService.GetFactoryBuildCost(option)))}",
             CommanderUiTheme.MutedLabel);
         return clicked;
     }
@@ -739,7 +817,10 @@ internal sealed class CommanderEconomyUi
         const float headerHeight = 30f;
         float cardWidth = CommanderUiTheme.CardWidth(windowRect.width - 54f, out int columns);
         float cardHeight = CommanderUiTheme.CardHeight(cardWidth);
-        float contentHeight = 4f;
+
+        // DEFENCE opens with the research lab: research holds what you have by making it better.
+        bool lab = !production && CommanderEconomyService.ResearchEnabled;
+        float contentHeight = 4f + (lab ? headerHeight + cardHeight + CardGap : 0f);
         int column = 0;
         for (int i = 0; i < shownCatalog.Count; i++)
         {
@@ -760,6 +841,20 @@ internal sealed class CommanderEconomyUi
 
         Rect viewRect = BeginList(y, contentHeight);
         float rowY = 4f;
+        if (lab)
+        {
+            CommanderUiTheme.DrawSection(new Rect(8f, rowY + 6f, viewRect.width - 16f, 20f), "RESEARCH");
+            rowY += headerHeight;
+            DrawBuildCard(
+                new Rect(4f, rowY, cardWidth, cardHeight),
+                CommanderBuildKind.ResearchLab,
+                "Research lab",
+                string.Empty,
+                funds,
+                CommanderEconomyService.ResearchLabBuildCost);
+            rowY += cardHeight + CardGap;
+        }
+
         column = 0;
         for (int i = 0; i < shownCatalog.Count; i++)
         {
@@ -788,17 +883,21 @@ internal sealed class CommanderEconomyUi
     /// <summary>A catalogue building as a card, the same as the factory and dock cards above it.</summary>
     private void DrawStructureCard(Rect rect, BuildingDefinition definition, float funds)
     {
-        float cost = CommanderEconomyService.GetStructureCost(definition);
+        float cost = CommanderEconomyService.BuildPriceFor(CommanderGameAccess.GetLocalHq(), CommanderEconomyService.GetStructureCost(definition));
         bool pending = service.PendingBuild == CommanderBuildKind.Structure
             && ReferenceEquals(service.PendingStructure, definition);
+
+        // The enrichment plant waits on its STRATEGIC research.
+        bool locked = CommanderEconomyService.IsEnrichmentPlant(definition)
+            && !CommanderEconomyService.EnrichmentUnlocked(CommanderGameAccess.GetLocalHq());
         bool oldEnabled = GUI.enabled;
-        GUI.enabled = oldEnabled && (pending || funds >= cost);
+        GUI.enabled = oldEnabled && (pending || (funds >= cost && !locked));
         if (CommanderUiTheme.DrawCard(
             rect,
             definition,
             pending ? "Placing: click again to cancel" : CommanderEconomyService.GetStructureLabel(definition),
             CommanderEconomyService.FundsLabel(cost),
-            string.Empty,
+            locked ? "RESEARCH FIRST" : string.Empty,
             pending))
         {
             if (pending)
@@ -820,7 +919,7 @@ internal sealed class CommanderEconomyUi
         bool armed = ReferenceEquals(cancelArmedSite, site);
         GUI.Label(
             new Rect(rect.x + 6f, rect.y + 8f, rect.width - buttonWidth - 16f, 22f),
-            armed ? "CLICK AGAIN: THE PROGRESS IS LOST." : $"{site.Label.ToUpperInvariant()}   {site.Progress * 100f:0}% BUILT",
+            armed ? "CLICK AGAIN: THE PROGRESS IS LOST." : DescribeBlueprint(site),
             armed ? CommanderUiTheme.Header : CommanderUiTheme.Label);
         if (GUI.Button(
             new Rect(rect.xMax - buttonWidth, rect.y + 3f, buttonWidth - 4f, rect.height - 6f),
@@ -835,6 +934,317 @@ internal sealed class CommanderEconomyUi
             else
             {
                 cancelArmedSite = site;
+            }
+        }
+    }
+
+    /// <summary>The MANAGE row that opens the BASE COMMANDERS window.</summary>
+    private void DrawCommandersButton(Rect rect)
+    {
+        int hired = 0;
+        for (int i = 0; i < hireableBases.Count; i++)
+        {
+            if (service.GetHiredCommander(hireableBases[i]) != null)
+            {
+                hired++;
+            }
+        }
+
+        GUI.Label(
+            new Rect(rect.x + 6f, rect.y + 8f, rect.width - 150f, 22f),
+            $"{hired} OF {hireableBases.Count} BASES HAVE A COMMANDER",
+            CommanderUiTheme.Label);
+        if (GUI.Button(
+            new Rect(rect.xMax - 128f, rect.y + 3f, 124f, rect.height - 6f),
+            commandersVisible ? "CLOSE" : service.PendingRankUps() > 0 ? $"RANK UP ({service.PendingRankUps()})" : "OPEN",
+            commandersVisible ? CommanderUiTheme.SelectedButton : service.PendingRankUps() > 0 ? CommanderUiTheme.PrimaryButton : CommanderUiTheme.Button))
+        {
+            commandersVisible = !commandersVisible;
+            if (commandersVisible)
+            {
+                commandersRect.position = new Vector2(windowRect.x + CommanderWindowScale.Visual(WindowId, windowRect).width + 8f, windowRect.y);
+            }
+        }
+    }
+
+    private void DrawCommandersWindow(int windowId)
+    {
+        if (GUI.Button(new Rect(commandersRect.width - 34f, 3f, 26f, 22f), "X", CommanderUiTheme.ChromeButton))
+        {
+            commandersVisible = false;
+            return;
+        }
+
+        FactionHQ? hq = CommanderGameAccess.GetLocalHq();
+        float funds = hq != null ? hq.factionFunds : 0f;
+        float width = commandersRect.width - 24f;
+        GUI.Label(
+            new Rect(12f, 34f, width, 22f),
+            $"FUNDS {CommanderEconomyService.FundsLabel(funds)}   |   HIRE {CommanderEconomyService.FundsLabel(CommanderEconomyService.HireCost)}   |   WAGE {CommanderEconomyService.FundsLabel(CommanderEconomyService.HiredWagePerMinute)}/MIN",
+            CommanderUiTheme.Caption);
+
+        CommanderEconomyService.CollectHireableBases(hireableBases);
+        System.Collections.Generic.IReadOnlyList<CommanderEconomyService.HiredCandidate> candidates = service.GetCandidates();
+        if (selectedCandidate != null && !Contains(candidates, selectedCandidate))
+        {
+            selectedCandidate = null;
+        }
+
+        const float candidateHeight = 48f;
+        float content = 60f + (candidates.Count * candidateHeight);
+        for (int i = 0; i < hireableBases.Count; i++)
+        {
+            CommanderEconomyService.HiredCommander? hired = service.GetHiredCommander(hireableBases[i]);
+            content += hired != null ? HiredHeight(hireableBases[i], hired) : RowHeight;
+        }
+
+        Rect listRect = new(12f, 60f, width, commandersRect.height - 72f);
+        GUI.Box(listRect, string.Empty, CommanderUiTheme.Inset);
+        Rect viewRect = new(0f, 0f, listRect.width - 22f, Mathf.Max(listRect.height - 8f, content + 8f));
+        commandersScroll = GUI.BeginScrollView(listRect, commandersScroll, viewRect);
+
+        float rowY = DrawSection(viewRect, 4f, "CANDIDATES   PICK ONE, THEN HIRE AT A BASE", candidates.Count, string.Empty);
+        for (int i = 0; i < candidates.Count; i++)
+        {
+            DrawCandidateRow(new Rect(4f, rowY, viewRect.width - 8f, candidateHeight - 6f), candidates[i]);
+            rowY += candidateHeight;
+        }
+
+        rowY = DrawSection(viewRect, rowY, "YOUR BASES AND CARRIERS", hireableBases.Count, "You hold no land base or carrier.");
+        for (int i = 0; i < hireableBases.Count; i++)
+        {
+            Airbase airbase = hireableBases[i];
+            CommanderEconomyService.HiredCommander? hired = service.GetHiredCommander(airbase);
+            if (hired == null)
+            {
+                DrawHireRow(new Rect(4f, rowY, viewRect.width - 8f, RowHeight - 6f), airbase, funds);
+                rowY += RowHeight;
+            }
+            else
+            {
+                float hiredHeight = HiredHeight(airbase, hired);
+                DrawHiredBlock(new Rect(4f, rowY, viewRect.width - 8f, hiredHeight - 6f), airbase, hired);
+                rowY += hiredHeight;
+            }
+        }
+
+        GUI.EndScrollView();
+        GUI.DragWindow(new Rect(0f, 0f, commandersRect.width - 40f, 28f));
+    }
+
+    /// <summary>A hired block's height: one row more while its RANK UP picker is open.</summary>
+    private float HiredHeight(Airbase airbase, CommanderEconomyService.HiredCommander hired)
+    {
+        float fleetRow = CommanderEconomyService.IsCarrierDeck(airbase, out _) ? 30f : 0f;
+        return (ReferenceEquals(rankUpBase, airbase) && hired.PendingRanks > 0 ? 172f : 138f) + fleetRow;
+    }
+
+    /// <summary>One candidate: name, trait and how big it is at rank 1 and at the top rank. Click to pick.</summary>
+    private void DrawCandidateRow(Rect rect, CommanderEconomyService.HiredCandidate candidate)
+    {
+        bool picked = ReferenceEquals(selectedCandidate, candidate);
+        if (GUI.Button(rect, GUIContent.none, picked ? CommanderUiTheme.SelectedButton : CommanderUiTheme.Button))
+        {
+            selectedCandidate = picked ? null : candidate;
+        }
+
+        GUI.Label(
+            new Rect(rect.x + 8f, rect.y + 3f, rect.width - 16f, 20f),
+            $"{candidate.Name.ToUpperInvariant()}   {CommanderEconomyService.GetTraitName(candidate.Trait)}",
+            CommanderUiTheme.Label);
+        string growth = $"RANK 1: {CommanderEconomyService.DescribeTrait(candidate.Trait, 1)}   >   "
+            + $"RANK {CommanderEconomyService.HiredMaxRank}: {CommanderEconomyService.DescribeTrait(candidate.Trait, CommanderEconomyService.HiredMaxRank)}";
+        GUI.Label(new Rect(rect.x + 8f, rect.y + 21f, rect.width - 16f, 20f), growth, CommanderUiTheme.MutedLabel);
+    }
+
+    private void DrawHireRow(Rect rect, Airbase airbase, float funds)
+    {
+        const float buttonWidth = 200f;
+        GUI.Label(
+            new Rect(rect.x + 6f, rect.y + 8f, rect.width - buttonWidth - 16f, 22f),
+            CommanderCaptureService.GetAirbaseLabel(airbase).ToUpperInvariant(),
+            CommanderUiTheme.Label);
+        string hireLabel = selectedCandidate != null
+            ? $"HIRE {selectedCandidate.Name.ToUpperInvariant()}"
+            : "PICK A CANDIDATE";
+        string hireTip = CommanderEconomyService.IsCarrierDeck(airbase, out _)
+            ? "A carrier commander buys and flies this carrier's aircraft and helicopters on the share of your income you give it, "
+                + "and sails the ships you assign to it: an escort screen ahead, the carrier held back out of reach, "
+                + "and synced missile volleys at the enemy's most valuable ship. It uses Fleet Tender, Shadow Fleet and Saturation Salvo. "
+                + "It goes down with the carrier. The fee is its starting budget, and it draws a wage every minute after."
+            : "A commander runs this base exactly as the AI commander runs a side, on the share of your income you give it: "
+                + "it builds the base up, buys its guard, air defence and aircraft, takes neutral bases, attacks and fields nuclear launchers. "
+                + "The fee is its starting budget, and it draws a wage every minute after.";
+        bool oldEnabled = GUI.enabled;
+        GUI.enabled = oldEnabled && selectedCandidate != null && funds >= CommanderEconomyService.HireCost;
+        if (GUI.Button(new Rect(rect.xMax - buttonWidth, rect.y + 3f, buttonWidth - 4f, rect.height - 6f), new GUIContent(hireLabel, hireTip), CommanderUiTheme.Button))
+        {
+            service.HireCommander(airbase, selectedCandidate!);
+            selectedCandidate = null;
+        }
+
+        GUI.enabled = oldEnabled;
+    }
+
+    /// <summary>A hired commander: who and what it is, what it is doing, its pay, its focus and DISMISS.</summary>
+    private void DrawHiredBlock(Rect rect, Airbase airbase, CommanderEconomyService.HiredCommander hired)
+    {
+        GUI.Box(rect, string.Empty, CommanderUiTheme.Inset);
+        float x = rect.x + 8f;
+        float width = rect.width - 16f;
+        GUI.Label(
+            new Rect(x, rect.y + 4f, width - 200f, 20f),
+            $"{CommanderCaptureService.GetAirbaseLabel(airbase).ToUpperInvariant()}   {hired.Name.ToUpperInvariant()}",
+            CommanderUiTheme.Label);
+        bool picking = ReferenceEquals(rankUpBase, airbase) && hired.PendingRanks > 0;
+        if (hired.PendingRanks > 0
+            && GUI.Button(
+                new Rect(rect.xMax - 200f, rect.y + 4f, 104f, 22f),
+                new GUIContent(hired.PendingRanks > 1 ? $"RANK UP x{hired.PendingRanks}" : "RANK UP", "Pick the upgrade this rank buys."),
+                picking ? CommanderUiTheme.SelectedButton : CommanderUiTheme.Button))
+        {
+            rankUpBase = picking ? null : airbase;
+        }
+
+        if (GUI.Button(
+            new Rect(rect.xMax - 92f, rect.y + 4f, 84f, 22f),
+            new GUIContent("DISMISS", "Dismiss the commander. The fee is not refunded."),
+            CommanderUiTheme.DangerButton))
+        {
+            service.DismissCommander(airbase);
+            return;
+        }
+
+        const string summaryTip = "A rank is earned with time served. RANK UP to claim it: each adds 10% to its pay and one upgrade. "
+            + "Its own trait grows by the full step, any other by a smaller one. "
+            + "The budget is what it has saved out of its share of your income. "
+            + "While its base is under attack it may be killed.";
+        GUI.Label(
+            new Rect(x, rect.y + 24f, width, 20f),
+            new GUIContent(
+                $"RANK {hired.Rank}/{CommanderEconomyService.HiredMaxRank}   {CommanderEconomyService.GetTraitName(hired.Trait)}   "
+                    + $"BUDGET {CommanderEconomyService.FundsLabel(hired.Budget)} +{CommanderEconomyService.FundsLabel(hired.AllowancePerMinute)}/MIN",
+                summaryTip),
+            CommanderUiTheme.MutedLabel);
+        GUI.Label(new Rect(x, rect.y + 44f, width, 20f), CommanderEconomyService.DescribeSkills(hired), CommanderUiTheme.MutedLabel);
+        GUI.Label(new Rect(x, rect.y + 64f, width, 20f), hired.Status, CommanderUiTheme.MutedLabel);
+
+        float y = rect.y + 90f;
+        if (picking)
+        {
+            DrawRankUpPicker(new Rect(x, y, width, 26f), airbase, hired);
+            y += 34f;
+        }
+
+        if (CommanderEconomyService.IsCarrierDeck(airbase, out _))
+        {
+            DrawFleetRow(new Rect(x, y, width, 24f), airbase, hired);
+            y += 30f;
+        }
+
+        // Its share of your net income: PAY - 10% +
+        GUI.Label(new Rect(x, y + 2f, 40f, 20f), "PAY", CommanderUiTheme.Caption);
+        if (GUI.Button(new Rect(x + 40f, y, 24f, 24f), "-", CommanderUiTheme.Button))
+        {
+            service.AdjustHiredShare(airbase, -CommanderEconomyService.HiredShareStep);
+        }
+
+        GUI.Label(
+            new Rect(x + 66f, y + 2f, 44f, 20f),
+            new GUIContent($"{hired.IncomePercent}%", "The share of your net income this commander may spend."),
+            CommanderUiTheme.Header);
+        if (GUI.Button(new Rect(x + 110f, y, 24f, 24f), "+", CommanderUiTheme.Button))
+        {
+            service.AdjustHiredShare(airbase, CommanderEconomyService.HiredShareStep);
+        }
+
+        // Most units it may field at once: CAP - 20 +
+        GUI.Label(new Rect(x + 150f, y + 2f, 40f, 20f), "CAP", CommanderUiTheme.Caption);
+        if (GUI.Button(new Rect(x + 190f, y, 24f, 24f), "-", CommanderUiTheme.Button))
+        {
+            service.AdjustHiredUnitCap(airbase, -CommanderEconomyService.HiredUnitCapStep);
+        }
+
+        GUI.Label(
+            new Rect(x + 216f, y + 2f, 44f, 20f),
+            new GUIContent(hired.UnitCap > 0 ? $"{hired.UnitCap}" : "NONE", "Most vehicles, ships and aircraft this commander fields at once. It stops buying at the cap."),
+            CommanderUiTheme.Header);
+        if (GUI.Button(new Rect(x + 260f, y, 24f, 24f), "+", CommanderUiTheme.Button))
+        {
+            service.AdjustHiredUnitCap(airbase, CommanderEconomyService.HiredUnitCapStep);
+        }
+
+        // DEFENCE [----o----] ATTACK, with where it sits now underneath.
+        float sliderX = x + 300f;
+        float sliderWidth = rect.xMax - 8f - sliderX;
+        GUI.Label(new Rect(sliderX, y - 4f, 80f, 18f), "DEFENCE", CommanderUiTheme.Caption);
+        GUI.Label(new Rect(sliderX + sliderWidth - 70f, y - 4f, 70f, 18f), "ATTACK", RightAligned(CommanderUiTheme.Caption));
+        float focus = GUI.HorizontalSlider(new Rect(sliderX, y + 16f, sliderWidth, 12f), hired.Focus, 0f, 1f);
+
+        // Snaps to the middle so BALANCED is easy to hit.
+        if (Mathf.Abs(focus - CommanderEconomyService.HiredBalancedFocus) < 0.03f)
+        {
+            focus = CommanderEconomyService.HiredBalancedFocus;
+        }
+
+        service.SetHiredFocus(airbase, focus);
+    }
+
+    /// <summary>A carrier commander's fleet: how many ships it has, ASSIGN SELECTED SHIPS and RELEASE.</summary>
+    private void DrawFleetRow(Rect rect, Airbase airbase, CommanderEconomyService.HiredCommander hired)
+    {
+        GUI.Label(
+            new Rect(rect.x, rect.y + 2f, rect.width - 330f, 20f),
+            new GUIContent($"FLEET   {hired.FleetSize} SHIPS", "The ships this commander sails. Release them before giving them orders of your own."),
+            CommanderUiTheme.Caption);
+        System.Collections.Generic.IReadOnlyList<Unit>? selection = CommanderSelectionService.Instance?.SelectedUnits;
+        int ships = 0;
+        for (int i = 0; selection != null && i < selection.Count; i++)
+        {
+            ships += selection[i] is Ship ? 1 : 0;
+        }
+
+        bool oldEnabled = GUI.enabled;
+        GUI.enabled = oldEnabled && ships > 0;
+        if (GUI.Button(
+            new Rect(rect.xMax - 326f, rect.y, 220f, rect.height),
+            new GUIContent(ships > 0 ? $"ASSIGN {ships} SELECTED SHIPS" : "SELECT SHIPS TO ASSIGN", "Put the selected ships under this carrier's commander."),
+            CommanderUiTheme.Button))
+        {
+            service.AssignFleet(airbase, selection!);
+        }
+
+        GUI.enabled = oldEnabled && hired.FleetSize > 0;
+        if (GUI.Button(new Rect(rect.xMax - 100f, rect.y, 100f, rect.height), new GUIContent("RELEASE", "Hand every assigned ship back to you where it stands."), CommanderUiTheme.Button))
+        {
+            service.ReleaseFleet(airbase);
+        }
+
+        GUI.enabled = oldEnabled;
+    }
+
+    /// <summary>One button per trait with what a level of it adds; the commander's own is highlighted.</summary>
+    private void DrawRankUpPicker(Rect rect, Airbase airbase, CommanderEconomyService.HiredCommander hired)
+    {
+        HiredTrait[] traits = CommanderEconomyService.AllTraits;
+        float buttonWidth = (rect.width - ((traits.Length - 1) * 4f)) / traits.Length;
+        for (int i = 0; i < traits.Length; i++)
+        {
+            HiredTrait trait = traits[i];
+            bool own = trait == hired.Trait;
+            int step = CommanderEconomyService.GetTraitStep(trait, own);
+            string tip = $"{CommanderEconomyService.GetTraitName(trait)}: {CommanderEconomyService.DescribeBonus(trait, step)} more"
+                + (own ? " (its own trait: the full step)." : ".");
+            if (GUI.Button(
+                new Rect(rect.x + (i * (buttonWidth + 4f)), rect.y, buttonWidth, rect.height),
+                new GUIContent($"{CommanderEconomyService.GetTraitName(trait)} +{step}%", tip),
+                own ? CommanderUiTheme.SelectedButton : CommanderUiTheme.Button))
+            {
+                service.ClaimRankUp(airbase, trait);
+                if (hired.PendingRanks <= 0)
+                {
+                    rankUpBase = null;
+                }
             }
         }
     }
@@ -881,8 +1291,10 @@ internal sealed class CommanderEconomyUi
     }
 
     /// <summary>A build card: the building it puts up, lit while that placement is armed.</summary>
-    private void DrawBuildCard(Rect rect, CommanderBuildKind kind, string title, string price, string corner, float funds, float cost)
+    private void DrawBuildCard(Rect rect, CommanderBuildKind kind, string title, string corner, float funds, float cost)
     {
+        cost = CommanderEconomyService.BuildPriceFor(CommanderGameAccess.GetLocalHq(), cost);
+        string price = CommanderEconomyService.FundsLabel(cost);
         bool pending = service.PendingBuild == kind;
         bool oldEnabled = GUI.enabled;
         GUI.enabled = oldEnabled && (pending || funds >= cost);

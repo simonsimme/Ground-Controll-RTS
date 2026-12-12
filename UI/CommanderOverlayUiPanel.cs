@@ -51,6 +51,12 @@ internal sealed partial class CommanderOverlayUi
             ToggleBuild();
         }
 
+        // R is also the rotate key: while a building is being sited, it turns the blueprint.
+        if (CommanderShortcutInput.IsDown(CommanderSettings.OpenResearch) && !economyService.AwaitingPlacement)
+        {
+            ToggleResearch();
+        }
+
         if (CommanderShortcutInput.IsDown(CommanderSettings.OpenGroundUnits))
         {
             spawnService.SelectNearestDepot();
@@ -177,6 +183,17 @@ internal sealed partial class CommanderOverlayUi
         economyUi.Toggle();
     }
 
+    private void ToggleResearch()
+    {
+        if (!CommanderEconomyService.ResearchEnabled || CommanderDraftService.IsDraftMission)
+        {
+            CommanderNotice.Fail(CommanderDraftService.IsDraftMission ? "DRAFT: NO RESEARCH" : "RESEARCH IS OFF FOR THIS MATCH");
+            return;
+        }
+
+        researchUi.Toggle();
+    }
+
     private void ToggleOrderOfBattle()
     {
         showUnitListUi = true;
@@ -196,6 +213,7 @@ internal sealed partial class CommanderOverlayUi
         supplyHeliUi.Hide();
         economyUi.Hide();
         depotUi.Reset();
+        airCommandService.PreferAirbaseOf(selectionService.SelectedUnits);
         airCommandUi.Show();
     }
 }

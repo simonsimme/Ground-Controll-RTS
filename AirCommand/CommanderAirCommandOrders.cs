@@ -70,7 +70,7 @@ internal sealed partial class CommanderAirCommandService
             ? $"IN STOCK x{supply}"
             : CommanderDraftService.IsDraftMission
                 ? "NONE LEFT"
-                : CommanderEconomyService.FundsLabel(CommanderEconomyService.PriceOf(option.Definition));
+                : CommanderEconomyService.FundsLabel(CommanderEconomyService.AirframePriceOf(option.Definition, hq));
         return $"{GetAircraftLabel(option.Definition)}\n{GetAirframeRole(option.Definition)}  |  {cost}";
     }
 
@@ -781,10 +781,10 @@ internal sealed partial class CommanderAirCommandService
 
         if (hq != null
             && hq.GetUnitSupply(option.Definition) <= 0
-            && hq.factionFunds < CommanderEconomyService.PriceOf(option.Definition))
+            && hq.factionFunds < CommanderEconomyService.AirframePriceOf(option.Definition, hq))
         {
-            string price = UnitConverter.ValueReading(CommanderEconomyService.PriceOf(option.Definition))
-                ?? CommanderEconomyService.PriceOf(option.Definition).ToString("F1", CultureInfo.CurrentCulture);
+            string price = UnitConverter.ValueReading(CommanderEconomyService.AirframePriceOf(option.Definition, hq))
+                ?? CommanderEconomyService.AirframePriceOf(option.Definition, hq).ToString("F1", CultureInfo.CurrentCulture);
             RefuseLaunch($"Cannot afford {GetAircraftLabel(option.Definition)} ({price}). "
                 + $"Faction funds {CommanderEconomyService.FundsLabel(hq.factionFunds)}.");
             return;

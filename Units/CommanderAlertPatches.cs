@@ -23,6 +23,12 @@ internal static class CommanderAlertPatches
         // Same hook, other side of the board: a hostile commander that is being shot at goes to
         // its defence posture even when nothing of its own ever saw the shooter.
         CommanderEnemyCommanderService.Instance?.NotifyUnitDamaged(__instance, lastDamagedBy);
+
+        // And with Counter-Battery Radar, the gun that did it goes on the victim's contact list.
+        CommanderEconomyService.NotifyDamaged(__instance, lastDamagedBy);
+
+        // A building hit at a hired base puts its commander in danger.
+        CommanderEconomyService.NoteHiredBaseHit(__instance);
     }
 
     [HarmonyPatch(typeof(Unit), nameof(Unit.ReportKilled))]
@@ -71,7 +77,9 @@ internal static class CommanderAlertPatches
                 && killer.GetHQ() is FactionHQ hq
                 && hq != victim.NetworkHQ)
             {
-                hq.AddFunds(bounty * (entry.Value / total));
+                // Gun Camera Bounties, Ace Programme, Hunting Grounds and War Profiteering.
+                float factor = CommanderEconomyService.KillRewardFactor(hq, killer.definition, victim);
+                hq.AddFunds(bounty * (entry.Value / total) * factor);
             }
         }
     }
