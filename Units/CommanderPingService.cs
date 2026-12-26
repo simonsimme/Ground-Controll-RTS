@@ -197,7 +197,13 @@ internal sealed class CommanderPingService : ICommanderTickPersistent, ICommande
     /// <summary>Whether this player's team sees the ping. The host keeps every team's list.</summary>
     internal static bool IsVisible(Ping ping)
     {
-        return ping.Hq == null || ReferenceEquals(ping.Hq, CommanderGameAccess.GetPlayerHq());
+        return ping.Hq == null || SameTeam(ping.Hq, CommanderGameAccess.GetPlayerHq());
+    }
+
+    /// <summary>One faction, or starting teammates (Ground Control Factions), who see each other's pings.</summary>
+    internal static bool SameTeam(FactionHQ? a, FactionHQ? b)
+    {
+        return ReferenceEquals(a, b) || CommanderFactionsBridge.AreTeammates(a, b);
     }
 
     internal static void SetObjective(GlobalPosition position, string label)
@@ -392,7 +398,7 @@ internal sealed class CommanderPingService : ICommanderTickPersistent, ICommande
         };
 
         PingList.Add(ping);
-        if (ReferenceEquals(CommanderGameAccess.GetPlayerHq(), hq))
+        if (SameTeam(CommanderGameAccess.GetPlayerHq(), hq))
         {
             Announce(ping);
         }
@@ -404,10 +410,11 @@ internal sealed class CommanderPingService : ICommanderTickPersistent, ICommande
     {
         for (int i = 0; i < PingList.Count; i++)
         {
-            if (PingList[i].Id == id && ReferenceEquals(PingList[i].Hq, hq))
+            Ping ping = PingList[i];
+            if (ping.Id == id && ping.Hq != null && SameTeam(ping.Hq, hq))
             {
                 PingList.RemoveAt(i);
-                BroadcastState(hq);
+                BroadcastState(ping.Hq);
                 return;
             }
         }
@@ -476,7 +483,7 @@ internal sealed class CommanderPingService : ICommanderTickPersistent, ICommande
         for (int i = 0; i < PingList.Count; i++)
         {
             Ping ping = PingList[i];
-            if (!ReferenceEquals(ping.Hq, hq) || ping.Expired)
+            if (!SameTeam(ping.Hq, hq) || ping.Expired)
             {
                 continue;
             }
@@ -498,6 +505,13 @@ internal sealed class CommanderPingService : ICommanderTickPersistent, ICommande
     private static void BroadcastState(FactionHQ hq)
     {
         CommanderNetwork.SendToFaction(hq, "ping.state", StateArgs(hq).ToArray());
+        foreach (FactionHQ mate in FactionRegistry.GetAllHQs())
+        {
+            if (mate != hq && CommanderFactionsBridge.AreTeammates(mate, hq))
+            {
+                CommanderNetwork.SendToFaction(mate, "ping.state", StateArgs(mate).ToArray());
+            }
+        }
     }
 
     private static void SyncPings(FactionHQ hq, List<string[]> messages)

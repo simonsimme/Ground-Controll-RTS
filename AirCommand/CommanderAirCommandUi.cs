@@ -90,12 +90,24 @@ internal sealed partial class CommanderAirCommandUi
 
     internal void ShowMissions()
     {
+        if (!MissionsVisible)
+        {
+            service.SelectMissionAircraftFromUnitSelection();
+        }
+
         MissionsVisible = true;
     }
 
     internal void ToggleMissions()
     {
-        MissionsVisible = !MissionsVisible;
+        if (MissionsVisible)
+        {
+            MissionsVisible = false;
+        }
+        else
+        {
+            ShowMissions();
+        }
     }
 
     internal void Toggle()

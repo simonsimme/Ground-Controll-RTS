@@ -363,8 +363,9 @@ internal sealed partial class CommanderEnemyCommanderService
 
         // Ballistic launchers go for the player's opening base. Guns back the pushes: each shells the
         // player base under attack nearest to it, else the player base nearest a depot. The buy gate
-        // (ArtilleryDistance) is that nearest base.
-        GlobalPosition target = GetStrikeTarget(localHq);
+        // (ArtilleryDistance) is that nearest base: measured against the opening base alone, every gun
+        // was out of reach on a map with distant home bases, even with captured bases a few km away.
+        GlobalPosition target = GetStrikeTarget(localHq, hq);
         Airbase? frontBase = null;
         CommanderCaptureService.Instance?.CollectAttackedBases(hq, localHq, attackedBases);
         state.ArtilleryDepot = null;
@@ -373,7 +374,7 @@ internal sealed partial class CommanderEnemyCommanderService
         for (int i = 0; i < depots.Count; i++)
         {
             VehicleDepot depot = depots[i].Item1;
-            if (depot == null || depot.disabled)
+            if (depot == null || depot.Disabled)
             {
                 continue;
             }
@@ -386,7 +387,7 @@ internal sealed partial class CommanderEnemyCommanderService
                 }
 
                 GlobalPosition at = airbase.center.GlobalPosition();
-                float distance = FastMath.Distance(depot.GlobalPosition(), at);
+                float distance = FastMath.Distance(depot.attachedUnit.GlobalPosition(), at);
                 if (state.ArtilleryDepot == null || distance < state.ArtilleryDistance)
                 {
                     state.ArtilleryDepot = depot;

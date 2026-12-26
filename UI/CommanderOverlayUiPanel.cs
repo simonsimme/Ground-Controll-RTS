@@ -36,14 +36,14 @@ internal sealed partial class CommanderOverlayUi
             }
         }
 
-        if (!CommanderFeatureGate.AdvancedFeaturesEnabled)
-        {
-            return;
-        }
-
         if (CommanderShortcutInput.IsDown(CommanderSettings.ToggleTacticalMap) && ShowTacticalMapUi)
         {
             CommanderTacticalMapService.Instance?.Toggle();
+        }
+
+        if (!CommanderFeatureGate.AdvancedFeaturesEnabled)
+        {
+            return;
         }
 
         if (CommanderShortcutInput.IsDown(CommanderSettings.OpenBuild))

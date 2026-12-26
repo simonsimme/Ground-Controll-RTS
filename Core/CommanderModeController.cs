@@ -107,6 +107,7 @@ internal sealed class CommanderModeController : MonoBehaviour
         // guest may be commanding while the host is flying and never opens RTS mode.
         services.Register(new CommanderNetwork());
 
+        services.Register(new CommanderPhysicsRate());
         CommanderSelectionService selectionService = services.Register(new CommanderSelectionService());
         CommanderGroupService groupService = services.Register(new CommanderGroupService(selectionService));
         cameraFollowService = services.Register(new CommanderCameraFollowService(selectionService));
@@ -128,6 +129,7 @@ internal sealed class CommanderModeController : MonoBehaviour
         CommanderDirectPathService directPathService =
             services.Register(new CommanderDirectPathService(selectionService), CommanderTier.Advanced);
         services.Register(new CommanderTerrainRouteService(), CommanderTier.Advanced);
+        services.Register(new CommanderInfantryService(), CommanderTier.Advanced);
         CommanderSupplyHeliService supplyHeliService =
             services.Register(new CommanderSupplyHeliService(), CommanderTier.Advanced);
 
@@ -307,6 +309,11 @@ internal sealed class CommanderModeController : MonoBehaviour
         // IMGUI calls this several times a frame (layout, repaint, input).
         Matrix4x4 previousMatrix = CommanderUiScale.Begin();
         CommanderUiTheme.Ensure();
+        CommanderUiSounds.BeginPass();
+
+        // GUI.tooltip outlives the pass: a window's hover text (set after this pass, when Unity draws
+        // the windows) was read by the top bar's full-screen tooltip next frame and stuck on screen.
+        GUI.tooltip = string.Empty;
 
         // Themed scrollbars/sliders come from the skin, so install it for our draw pass only.
         GUISkin previousSkin = GUI.skin;
@@ -416,7 +423,7 @@ internal sealed class CommanderModeController : MonoBehaviour
 
     private void OpenTacticalMapIfRequested()
     {
-        if (CommanderFeatureGate.AdvancedFeaturesEnabled && overlayUi?.ShowTacticalMapUi == true)
+        if (overlayUi?.ShowTacticalMapUi == true)
         {
             tacticalMapService?.Open();
         }

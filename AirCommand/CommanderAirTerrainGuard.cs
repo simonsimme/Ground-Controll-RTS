@@ -52,7 +52,32 @@ internal static class CommanderAirTerrainGuard
     private const float TransportLookMeters = 60f;
     private const float TransportClearanceMeters = 12f;
 
+    /// <summary>
+    /// After the takeoff hand-over at 75 m an aeroplane climbs straight out to this height before it
+    /// may turn hard. The combat state turned toward its target at once: a Medusa (27.5 t since the
+    /// Unity 6 update) banked 80 degrees at 75 m off Maris runway 21, never climbed, and hit the
+    /// buildings beside the runway ten launches in a row. The path cast below
+    /// looks along the velocity, so in a turn it never sees what is inside the turn.
+    /// </summary>
+    private const float ClimbOutMeters = 200f;
+
+    /// <summary>A climb-out that has not reached <see cref="ClimbOutMeters"/> by then lets go anyway.</summary>
+    private const float ClimbOutSeconds = 30f;
+
+    private const float ClimbOutBankDegrees = 15f;
+
     private static readonly Dictionary<Aircraft, (float NextCheckAt, float PullUntil)> States = new();
+
+    private static readonly Dictionary<Aircraft, float> ClimbOuts = new();
+
+    /// <summary>Called when the takeoff state hands an AI aeroplane over to combat.</summary>
+    internal static void NoteTakeoff(Aircraft aircraft)
+    {
+        if (aircraft.Player == null)
+        {
+            ClimbOuts[aircraft] = Time.time + ClimbOutSeconds;
+        }
+    }
 
     /// <summary>Prefix on <c>AutopilotPlane.AutoAim</c>; a no-op outside the combat state.</summary>
     internal static void Apply(
@@ -68,7 +93,7 @@ internal static class CommanderAirTerrainGuard
         if (aircraft == null
             || aircraft.Player != null
             || aircraft.rb == null
-            || aircraft.radarAlt > Mathf.Max(CheckBelowRadarAltMeters, -aircraft.rb.velocity.y * DiveCheckSeconds)
+            || aircraft.radarAlt > Mathf.Max(CheckBelowRadarAltMeters, -aircraft.rb.linearVelocity.y * DiveCheckSeconds)
             || aircraft.pilots == null
             || aircraft.pilots.Length == 0
             || aircraft.pilots[0].currentState is not AIPilotCombatModes)
@@ -77,6 +102,25 @@ internal static class CommanderAirTerrainGuard
         }
 
         float now = Time.time;
+        if (ClimbOuts.TryGetValue(aircraft, out float climbOutUntil))
+        {
+            if (now < climbOutUntil && aircraft.radarAlt < ClimbOutMeters)
+            {
+                Vector3 heading = aircraft.transform.forward;
+                heading.y = 0f;
+                float climb = aircraft.speed < aircraft.GetAircraftParameters().landingSpeed * 1.2f ? SlowPullSlope : PullSlope;
+                destination = aircraft.GlobalPosition() + ((heading.normalized + (Vector3.up * climb)) * 2000f);
+                aimVelocity = true;
+                ignoreCollisions = false;
+                followTerrain = false;
+                bankAllowed = Mathf.Min(bankAllowed, ClimbOutBankDegrees);
+                aircraft.GetInputs().throttle = 1f;
+                return;
+            }
+
+            ClimbOuts.Remove(aircraft);
+        }
+
         States.TryGetValue(aircraft, out (float NextCheckAt, float PullUntil) state);
         if (now >= state.NextCheckAt)
         {
@@ -94,7 +138,7 @@ internal static class CommanderAirTerrainGuard
             return;
         }
 
-        Vector3 ahead = aircraft.rb.velocity;
+        Vector3 ahead = aircraft.rb.linearVelocity;
         ahead.y = 0f;
         if (ahead.sqrMagnitude < 1f)
         {
@@ -132,7 +176,7 @@ internal static class CommanderAirTerrainGuard
             return true;
         }
 
-        float sink = -aircraft.rb.velocity.y;
+        float sink = -aircraft.rb.linearVelocity.y;
         if (aircraft.radarAlt < RotorGroundMeters || sink < RotorSinkMetersPerSecond || aircraft.radarAlt > sink * RotorImpactSeconds)
         {
             return true;
@@ -159,7 +203,8 @@ internal static class CommanderAirTerrainGuard
     internal static void ApplyTransportHover(Autopilot autopilot, ref GlobalPosition destination, ref float altitudeHold)
     {
         Aircraft? aircraft = autopilot.aircraft;
-        if (aircraft == null
+        if (CommanderHeloFlight.Steering
+            || aircraft == null
             || aircraft.Player != null
             || aircraft.rb == null
             || aircraft.pilots == null
@@ -171,7 +216,7 @@ internal static class CommanderAirTerrainGuard
         }
 
         Vector3 here = aircraft.transform.position;
-        Vector3 ahead = here + (aircraft.rb.velocity * TransportLookSeconds);
+        Vector3 ahead = here + (aircraft.rb.linearVelocity * TransportLookSeconds);
         ahead.y = here.y;
         Vector3 toPoint = destination.ToLocalPosition() - here;
         toPoint.y = 0f;
@@ -190,11 +235,13 @@ internal static class CommanderAirTerrainGuard
     internal static void Forget(Aircraft aircraft)
     {
         States.Remove(aircraft);
+        ClimbOuts.Remove(aircraft);
     }
 
     internal static void ResetSession()
     {
         States.Clear();
+        ClimbOuts.Clear();
     }
 
     private static float GroundHeight(Vector3 at)
@@ -212,7 +259,7 @@ internal static class CommanderAirTerrainGuard
     private static bool PathMeetsGround(Aircraft aircraft, out float distance)
     {
         distance = 0f;
-        float speed = aircraft.rb.velocity.magnitude;
+        float speed = aircraft.rb.linearVelocity.magnitude;
         if (speed < 1f)
         {
             return false;
@@ -221,13 +268,13 @@ internal static class CommanderAirTerrainGuard
         AircraftParameters parameters = aircraft.GetAircraftParameters();
         float corner = Mathf.Max(parameters.cornerSpeed, 1f);
         float g = Mathf.Max(1.5f, parameters.aircraftGLimit * Mathf.Min(1f, (speed / corner) * (speed / corner)));
-        float dive = Mathf.Asin(Mathf.Clamp(-aircraft.rb.velocity.y / speed, 0f, 1f));
+        float dive = Mathf.Asin(Mathf.Clamp(-aircraft.rb.linearVelocity.y / speed, 0f, 1f));
         float pull = (PullRadians + dive) * speed / (9.81f * (g - 1f));
         float roll = Mathf.Abs(Vector3.Dot(aircraft.transform.right, Vector3.up));
         float seconds = ReactSeconds + pull + roll;
 
         Vector3 from = aircraft.transform.position - (Vector3.up * aircraft.maxRadius);
-        Vector3 path = aircraft.rb.velocity / speed;
+        Vector3 path = aircraft.rb.linearVelocity / speed;
         if (!Physics.Raycast(from, path, out RaycastHit hit, speed * seconds, PhysicsLayers.StaticsMask, QueryTriggerInteraction.Ignore))
         {
             return false;

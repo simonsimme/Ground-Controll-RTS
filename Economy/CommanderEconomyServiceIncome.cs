@@ -7,8 +7,7 @@ namespace GroundControlRts;
 /// The three income buildings, cheapest first: the Fuel Exchange (the game's aviation fuel depot),
 /// the Gas Export Terminal (the in-ground storage tank) and the Gold Mine (the refinery). Each one
 /// is a plain building to the game; what it pays is the mod's, levelled in <c>incomeLevels</c> and
-/// told apart by <c>incomeKinds</c>.
-/// </summary>
+/// told apart by <c>incomeKinds</c>.</summary>
 /// <remarks>
 /// Prices are a balance table the player's price profile can override. Tier 2 costs less than tier 1 on purpose, so the
 /// self-check does not ask for a rising price ladder here.
@@ -30,6 +29,9 @@ internal sealed partial class CommanderEconomyService
 
     /// <summary>Income from which an AI commander buys only gold mines.</summary>
     private const float EnemyMinesOnlyIncome = 850f;
+
+    /// <summary>A rival pays this much more a minute and the AI plays economic catch-up.</summary>
+    private const float EnemyCatchUpRatio = 1.25f;
 
     /// <summary>Cheapest first, which is the order the BUILD window lists them in.</summary>
     private static readonly IncomeStage[] IncomeStages =
@@ -159,8 +161,7 @@ internal sealed partial class CommanderEconomyService
     /// it saves for the cheapest starter still open, and once every starter is built it saves for the
     /// gold mine. Taking the dearest affordable one outright sent every commander straight to gold
     /// mines, because even a 100 M match's head start covers one; a poor commander now starts on
-    /// fuel and gas and climbs, and the cap stops it filling its bases with 5/min buildings.
-    /// </summary>
+    /// fuel and gas and climbs, and the cap stops it filling its bases with 5/min buildings.</summary>
     private static CommanderBuildKind PickIncomeKind(
         float funds, System.Func<CommanderBuildKind, bool> starterFull, bool mineOpen = true)
     {
@@ -187,6 +188,24 @@ internal sealed partial class CommanderEconomyService
         return mineOpen ? CommanderBuildKind.Mine : CommanderBuildKind.GasTerminal;
     }
 
+    private static bool IsBehind(float own, float rival)
+    {
+        return rival > own * EnemyCatchUpRatio;
+    }
+
+    /// <summary>
+    /// The income from which this commander builds only gold mines. On a duel with a base behind its
+    /// home (Team Duel, not Champions) it is <see cref="EnemyMineSavingIncome"/>: from the first gold mine
+    /// on, the rear bases are where gold mine towns go.</summary>
+    private static float MinesOnlyIncome(FactionHQ hq)
+    {
+        return CommanderEnemyCommanderService.IsDuelMission
+            && !CommanderEnemyCommanderService.IsChampionsMission
+            && CountLandBases(hq) > 1
+            ? EnemyMineSavingIncome
+            : EnemyMinesOnlyIncome;
+    }
+
     private static bool WantsGoldMine(bool mineOpen, float income, int goldMines, bool rebuilding)
     {
         return income >= EnemyMinesOnlyIncome
@@ -210,7 +229,9 @@ internal sealed partial class CommanderEconomyService
             || !WantsGoldMine(true, 150f, 1, true)
             || !WantsGoldMine(false, 850f, 1, false)
             || WantsGoldMine(true, 600f, 1, false)
-            || WantsGoldMine(false, 600f, 0, false))
+            || WantsGoldMine(false, 600f, 0, false)
+            || !IsBehind(150f, 255f)
+            || IsBehind(150f, 180f))
         {
             CommanderPlugin.Log.LogError("Economy self-check FAILED: the enemy's income building choice is wrong.");
         }
@@ -256,8 +277,22 @@ internal sealed partial class CommanderEconomyService
 
     /// <summary>
     /// The income building an AI commander puts up next. Only the gold mine counts toward its mine
-    /// target, the two cheaper ones are starters.
-    /// </summary>
+    /// target, the two cheaper ones are starters.</summary>
+    /// <summary>The best income any other faction earns. Read once a review, so the loop is cheap.</summary>
+    private float GetBestRivalIncome(FactionHQ hq)
+    {
+        float best = 0f;
+        foreach (FactionHQ other in FactionRegistry.GetAllHQs())
+        {
+            if (other != null && other != hq)
+            {
+                best = Mathf.Max(best, GetIncomePerMinute(other));
+            }
+        }
+
+        return best;
+    }
+
     private CommanderBuildKind ChooseEnemyIncomeKind(FactionHQ hq)
     {
         // The balance and the starter gate are both about affording a mine, which a free one skips.
@@ -270,9 +305,26 @@ internal sealed partial class CommanderEconomyService
         // commander never climbed back to two maxed starters and never replaced its mine.
         bool mineOpen = IsEnemyMineOpen(hq) || IsRebuildingIncome(hq);
 
-        // No limit on starters, so the income decides when to stop buying them for the first mine, which
-        // the depot upgrade and the dock wait on. After that gas terminals are the better buy until
-        // EnemyMinesOnlyIncome makes a mine's 600 small.
+        // Behind a rival's income it climbs in gas terminals, not by saving for a 600 lump: in a
+        // Duel match NORMAL Primeva sat at 150/min for four minutes saving one mine,
+        // the player sniped it four minutes later, and finished on 1030/min against 0.
+        float income = GetIncomePerMinute(hq);
+        float minesOnly = MinesOnlyIncome(hq);
+        if (mineOpen && income >= minesOnly)
+        {
+            return CommanderBuildKind.Mine;
+        }
+
+        if (income < minesOnly && IsBehind(income, GetBestRivalIncome(hq)))
+        {
+            return PickIncomeKind(hq.factionFunds, kind => kind == CommanderBuildKind.FuelExchange, mineOpen);
+        }
+
+        // No limit on starters, so the income decides when to stop buying
+        // them for the first mine, which the depot upgrade and the dock wait on: the balance never
+        // reaches a gold mine's share of it on its own. After that gas terminals are the better buy,
+        // 5.2 minutes' payback in small steps against 5.0 in one 600 step, and a raid costs less, until
+        // EnemyMinesOnlyIncome makes 600 small enough to go back to mines.
         if (WantsGoldMine(
             mineOpen, GetIncomePerMinute(hq), CountMines(hq, CommanderBuildKind.Mine), IsRebuildingIncome(hq)))
         {
@@ -299,8 +351,7 @@ internal sealed partial class CommanderEconomyService
 
     /// <summary>
     /// A gold mine waits until <see cref="EnemyMaxedStartersBeforeMine"/> fuel buildings are at the
-    /// top level: two maxed gas terminals pay 150/min for 780, a fresh gold mine 100/min for 600.
-    /// </summary>
+    /// top level: two maxed gas terminals pay 150/min for 780, a fresh gold mine 100/min for 600.</summary>
     private bool IsEnemyMineOpen(FactionHQ hq)
     {
         // A rich start (big authored balance, head start) skips the starters: the climb is for a
@@ -338,8 +389,7 @@ internal sealed partial class CommanderEconomyService
     /// <summary>
     /// The AI's next income upgrade: the one that pays its price back soonest, the cheaper on a tie.
     /// Every upgrade pays back in 4 to 6 minutes and every new building in 6 to 8, so owned buildings
-    /// climb before new ones go up.
-    /// </summary>
+    /// climb before new ones go up.</summary>
     private Unit? FindEnemyIncomeUpgrade(FactionHQ hq, out float cost)
     {
         Unit? best = null;
@@ -391,14 +441,18 @@ internal sealed partial class CommanderEconomyService
 
     /// <summary>
     /// The depot upgrade waits on income, not on a count of buildings: what two fully upgraded fuel
-    /// buildings pay, so a commander on starters reaches it without a gold mine.
-    /// </summary>
+    /// buildings pay, so a commander on starters reaches it without a gold mine.</summary>
     private bool HasDepotUpgradeIncome(FactionHQ hq)
     {
-        // Heavy vehicles wait for the first gold mine.
+        // Heavy vehicles wait for the first gold mine: a 300 upgrade ahead of it kept a commander on
+        // 90/min for five minutes.
+        // And the paid home income: the Champions stipend and a free gold mine's blueprint met the
+        // rest at t=0, and Boscali put 2100 of its 3000 head start into seven depot upgrades before
+        // it owned a single income building of its own.
         return GetIncomePerMinute(hq) >= GetIncomePerMinute(CommanderBuildKind.FuelExchange, MaxLevel)
                 + GetIncomePerMinute(CommanderBuildKind.GasTerminal, MaxLevel)
-            && CountMines(hq, CommanderBuildKind.Mine) > 0;
+            && CountMines(hq, CommanderBuildKind.Mine) > 0
+            && HasEnemyHomeIncome(hq);
     }
 
     /// <summary>What this faction's income buildings pay a minute, before the AI multiplier.</summary>
@@ -421,8 +475,7 @@ internal sealed partial class CommanderEconomyService
     /// <summary>
     /// The two fuel prefabs have no fallback: a Fuel Exchange that silently wears some other
     /// building is worse than a button that says it cannot be built. The mine falls back to any
-    /// building, as it always has.
-    /// </summary>
+    /// building, as it always has.</summary>
     private BuildingDefinition? ResolveIncomeDefinition(CommanderBuildKind kind)
     {
         if (incomeDefinitions.TryGetValue(kind, out BuildingDefinition? cached))

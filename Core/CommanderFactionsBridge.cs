@@ -21,6 +21,7 @@ internal static class CommanderFactionsBridge
     private static Func<FactionHQ, bool>? isEliminated;
     private static Func<FactionHQ, string, bool>? eliminate;
     private static Func<FactionHQ?, FactionHQ?, bool>? areAllied;
+    private static Func<FactionHQ?, FactionHQ?, bool>? areTeammates;
     private static Func<FactionHQ?, FactionHQ?, bool>? hasOffered;
     private static Func<bool>? diplomacyEnabled;
     private static Func<FactionHQ?, FactionHQ?, float>? pactSecondsLeft;
@@ -30,6 +31,7 @@ internal static class CommanderFactionsBridge
     private static Func<int, string, object?>? treatyField;
     private static Func<int, FactionHQ?, int, int, string?, byte[]?, byte[]?, string?>? sendTreaty;
     private static Func<int, byte[]?, string?>? answerTreaty;
+    private static Func<FactionHQ?, int>? overflowOf;
 
     internal static bool Loaded { get; private set; }
 
@@ -97,10 +99,23 @@ internal static class CommanderFactionsBridge
                 answerTreaty = (Func<int, byte[]?, string?>)Delegate.CreateDelegate(typeof(Func<int, byte[]?, string?>), answer);
             }
 
+            // Starting teams came later again: without them no team shares pings.
+            MethodInfo? teammates = api.GetMethod("AreTeammates", new[] { typeof(FactionHQ), typeof(FactionHQ) });
+            if (teammates != null)
+            {
+                areTeammates = (Func<FactionHQ?, FactionHQ?, bool>)Delegate.CreateDelegate(typeof(Func<FactionHQ?, FactionHQ?, bool>), teammates);
+            }
+
             MethodInfo? war = api.GetMethod("WarSecondsLeft", new[] { typeof(FactionHQ), typeof(FactionHQ) });
             if (war != null)
             {
                 warSecondsLeft = (Func<FactionHQ?, FactionHQ?, float>)Delegate.CreateDelegate(typeof(Func<FactionHQ?, FactionHQ?, float>), war);
+            }
+
+            MethodInfo? overflow = api.GetMethod("OverflowOf", new[] { typeof(FactionHQ) });
+            if (overflow != null)
+            {
+                overflowOf = (Func<FactionHQ?, int>)Delegate.CreateDelegate(typeof(Func<FactionHQ?, int>), overflow);
             }
         }
         catch (Exception ex) when (ex is ArgumentException or NullReferenceException or TargetException)
@@ -130,6 +145,12 @@ internal static class CommanderFactionsBridge
         return areAllied != null && areAllied(a, b);
     }
 
+    /// <summary>Allied since the start (same <c>GC Team</c>): they share pings and airbases.</summary>
+    internal static bool AreTeammates(FactionHQ? a, FactionHQ? b)
+    {
+        return areTeammates != null && areTeammates(a, b);
+    }
+
     /// <summary>Allied or under a pact: neither may be ordered to attack the other.</summary>
     internal static bool AreFriends(FactionHQ? a, FactionHQ? b)
     {
@@ -152,6 +173,12 @@ internal static class CommanderFactionsBridge
     internal static float WarSecondsLeft(FactionHQ? a, FactionHQ? b)
     {
         return warSecondsLeft != null ? warSecondsLeft(a, b) : 0f;
+    }
+
+    /// <summary>The faction's overflow threshold in thousands (funds over it go to its allies), 0 when off.</summary>
+    internal static int OverflowOf(FactionHQ? hq)
+    {
+        return overflowOf != null ? overflowOf(hq) : 0;
     }
 
     internal static int[] TreatyIds()

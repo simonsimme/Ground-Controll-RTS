@@ -49,6 +49,9 @@ internal static class CommanderAirCommandPatches
     private static readonly AccessTools.FieldRef<AIHeloCombatState, float> HeloDesiredHeightRef =
         AccessTools.FieldRefAccess<AIHeloCombatState, float>("desiredHeight");
 
+    private static readonly AccessTools.FieldRef<AIHeloCombatState, float> HeloGunshipTimeRef =
+        AccessTools.FieldRefAccess<AIHeloCombatState, float>("gunshipTime");
+
     internal static Aircraft? GetStateAircraft(PilotBaseState state)
     {
         return StateAircraftRef(state);
@@ -73,8 +76,7 @@ internal static class CommanderAirCommandPatches
     /// <summary>
     /// <c>FixedUpdateState</c> clamps <c>targetHeight</c> to 8 km before every autopilot call. Bombers
     /// cruise at 10 km and up, so the constant is swapped for the mod's own ceiling. It only lifts a
-    /// cap; the base game never asks for more than 8 km by itself.
-    /// </summary>
+    /// cap; the base game never asks for more than 8 km by itself.</summary>
     [HarmonyPatch(typeof(AIPilotCombatModes), nameof(AIPilotCombatModes.FixedUpdateState))]
     [HarmonyTranspiler]
     private static IEnumerable<CodeInstruction> RaiseHeightCeiling(IEnumerable<CodeInstruction> instructions)
@@ -122,8 +124,7 @@ internal static class CommanderAirCommandPatches
     /// every tick without a target and switches to the landing state after 15 of them, before the
     /// postfix below ever gets to write the destination — which is why an aircraft ordered to the
     /// enemy base landed at its own with most of its fuel left. Zeroing the counter on the way in
-    /// means a commanded aircraft never reaches that threshold.
-    /// </summary>
+    /// means a commanded aircraft never reaches that threshold.</summary>
     [HarmonyPatch(typeof(AIPilotCombatModes), "NoTarget")]
     [HarmonyPrefix]
     private static void NoTargetPrefix(AIPilotCombatModes __instance)
@@ -131,10 +132,19 @@ internal static class CommanderAirCommandPatches
         // HOLD FIRE never has a target, so a mission-less (autopilot) aircraft on it ran the idle
         // timer out and landed with full racks. The fuel check above it in NoTarget still sends it
         // home when it is actually short.
-        if (CommanderAirCommandService.TryGetMissionHoldPoint(__instance, out _)
-            || CommanderMoveService.IsHoldingFire(GetStateAircraft(__instance)))
+        bool ordered = CommanderAirCommandService.TryGetMissionHoldPoint(__instance, out _);
+        if (ordered || CommanderMoveService.IsHoldingFire(GetStateAircraft(__instance)))
         {
             TimeWithoutTargetRef(__instance) = 0f;
+        }
+
+        // Since the Unity 6 update NoTarget sends an armed aeroplane that has never seen an enemy to
+        // the nearest mission objective, and lands it once it has idled 120 s within 5 km of it,
+        // pointing away. Every Air Command aircraft but an unarmed one (the Medusa on RADAR) flew
+        // off to land in the middle of its orders. EnemyContact is only read by that branch.
+        if (ordered && GetStateAircraft(__instance) is Aircraft aircraft && aircraft.pilots is { Length: > 0 })
+        {
+            aircraft.pilots[0].flightInfo.EnemyContact = true;
         }
     }
 
@@ -160,8 +170,7 @@ internal static class CommanderAirCommandPatches
     /// at the convoy instead and never runs the timer out. Everything else about the helicopter's
     /// flying is left to the base game: once it has a target, <c>AIHeloCombatState</c> attacks with
     /// its own gunship, bombing and missile modes, and the mission is only what keeps that target
-    /// near the convoy.
-    /// </summary>
+    /// near the convoy.</summary>
     [HarmonyPatch(typeof(AIHeloCombatState), "NoTarget")]
     [HarmonyPostfix]
     private static void HeloNoTargetPostfix(AIHeloCombatState __instance)
@@ -189,8 +198,7 @@ internal static class CommanderAirCommandPatches
     /// <summary>
     /// <c>NoTarget</c> bleeds <c>desiredHeight</c> to 0, so a helicopter in transit cruises at
     /// <c>minimumRadarAlt</c> and terrain following only looks straight down, so it hits buildings. An
-    /// ordered transit keeps a building's height in hand; attack modes still go as low as they like.
-    /// </summary>
+    /// ordered transit keeps a building's height in hand; attack modes still go as low as they like.</summary>
     /// <remarks>Each airframe gets one of four heights 15 m apart, so helicopters flying the same line
     /// do not collide.</remarks>
     private static void HeloTransitFloor(AIHeloCombatState state)
@@ -205,8 +213,7 @@ internal static class CommanderAirCommandPatches
     /// The rotary half of "land where you were told". Without it a helicopter handed a landing
     /// order flew to the field, was switched into the landing state, and that state picked its own
     /// faction's nearest airbase — so it turned round and came home, which is why a Chicane looked
-    /// like it was ignoring capture orders.
-    /// </summary>
+    /// like it was ignoring capture orders.</summary>
     [HarmonyPatch(typeof(AIHeloLandingState), nameof(AIHeloLandingState.EnterState))]
     [HarmonyPostfix]
     private static void HeloLandingEnterPostfix(AIHeloLandingState __instance, Pilot pilot)
@@ -247,8 +254,7 @@ internal static class CommanderAirCommandPatches
     /// The height again, after the rest of the one-second tick. <c>ChooseCombatMode</c> runs after
     /// <c>ManageAltitude</c> and its <c>FlyToTarget</c> sets <c>targetHeight</c> to the target's own
     /// radar altitude whenever that is over 10 m, so a bomber sent at a raised target such as the Gas
-    /// Export Terminal would fly in at its height and never climb high enough to go in.
-    /// </summary>
+    /// Export Terminal would fly in at its height and never climb high enough to go in.</summary>
     [HarmonyPatch(typeof(AIPilotCombatModes), "AIPilotCombatState_On1sInterval")]
     [HarmonyPostfix]
     private static void OneSecondIntervalPostfix(AIPilotCombatModes __instance)
@@ -262,8 +268,7 @@ internal static class CommanderAirCommandPatches
     /// radar evasion swaps the destination for a notch at 10 m, IR evasion cuts the throttle, so an
     /// interceptor with any missile warning turned away from the very missile it was sent at.
     /// Skipping it hands <c>AutoAim</c> the attack mode's own destination. The 1 s attack tick puts
-    /// the height and throttle back; flares stay as they were.
-    /// </summary>
+    /// the height and throttle back; flares stay as they were.</summary>
     [HarmonyPatch(typeof(AIPilotCombatModes), "RunEvadeMode")]
     [HarmonyPrefix]
     private static bool RunEvadeModePrefix(AIPilotCombatModes __instance, ref GlobalPosition evadeDestination)
@@ -275,6 +280,15 @@ internal static class CommanderAirCommandPatches
 
         evadeDestination = DestinationRef(__instance);
         return false;
+    }
+
+    /// <summary>An intact AI airframe in a tail slide high up flies out of it instead of being abandoned
+    /// (see <c>CommanderAirCommandEjection.cs</c>).</summary>
+    [HarmonyPatch(typeof(AIPilotCombatModes), "EjectionCheck")]
+    [HarmonyPrefix]
+    private static bool EjectionCheckPrefix(AIPilotCombatModes __instance)
+    {
+        return !CommanderAirCommandService.IsRecoverableStall(StateAircraftRef(__instance));
     }
 
     [HarmonyPatch(typeof(AIPilotCombatModes), "RunEvadeMode")]
@@ -305,12 +319,21 @@ internal static class CommanderAirCommandPatches
     /// tiltwing with any target at all ignored its travel points and its mission box completely.
     /// Postfixing the mode dispatcher lands between the two, which is the same slot
     /// <c>RunAttackMode</c> gives the fixed-wing brain. A prefix on <c>FixedUpdateState</c> would
-    /// be overwritten by <c>RunCombatModes</c> a line later.
-    /// </summary>
+    /// be overwritten by <c>RunCombatModes</c> a line later.</summary>
     [HarmonyPatch(typeof(AIHeloCombatState), "RunCombatModes")]
     [HarmonyPostfix]
     private static void HeloRunCombatModesPostfix(AIHeloCombatState __instance)
     {
+        // GunshipMode orbits at 66 % of the gun's range minus 5 m for every second gunshipTime has
+        // run, with no floor, so a gunship left on one target spiralled in until it circled right
+        // over it at treetop height. A commanded one holds
+        // the opening ring. Autopilot keeps the base game's behaviour.
+        Aircraft? aircraft = GetStateAircraft(__instance);
+        if (aircraft != null && CommanderAirCommandService.Instance?.IsCommandedAircraft(aircraft) == true)
+        {
+            HeloGunshipTimeRef(__instance) = 0f;
+        }
+
         CommanderAirCommandService.ConstrainMissionDestination(__instance, DestinationField);
     }
 
@@ -319,10 +342,10 @@ internal static class CommanderAirCommandPatches
     /// rotary airframe with a loaded cargo pylon to <c>AIHeloTransportState</c>, which then flies a
     /// whole delivery of its own choosing to the nearest thing it can see — so a transport given an
     /// ordinary Air Command mission left on its own errand and read as ignoring every order. A run
-    /// the player actually asked for (SUPPLY RUN) is exempt: that service owns the transport state.
-    /// </summary>
+    /// the player actually asked for (SUPPLY RUN) is exempt: that service owns the transport state.</summary>
     [HarmonyPatch(typeof(Pilot), nameof(Pilot.SwitchState))]
     [HarmonyPrefix]
+    [HarmonyPriority(Priority.First)]
     private static bool SwitchStatePrefix(Pilot __instance, PilotBaseState state)
     {
         if (CommanderAirCommandService.ShouldRefuseTransportState(__instance, state))
@@ -344,8 +367,7 @@ internal static class CommanderAirCommandPatches
     /// <c>WeaponManager.Fire</c> is what it calls, and too big to inline. Refusing the target search
     /// alone is not enough either: <c>AIPilotCombatModes</c> re-runs it every 5 s and never
     /// mid-attack (<c>allowTargetAssessment</c>). The selection bar's FIRE sets
-    /// <c>CommanderFireNow.ManualFire</c> around its own call and is let through.
-    /// </summary>
+    /// <c>CommanderFireNow.ManualFire</c> around its own call and is let through.</summary>
     [HarmonyPatch(typeof(WeaponManager), nameof(WeaponManager.Fire))]
     [HarmonyPrefix]
     private static bool WeaponManagerFirePrefix(Aircraft ___aircraft)
@@ -357,8 +379,7 @@ internal static class CommanderAirCommandPatches
     /// HOLD FIRE, the aircraft's turrets. Giving the pilot a target hands it to every turret on the
     /// station (<c>SetStationTargets</c>), and a turret fires by itself the moment it is on target,
     /// straight through the station and past <c>WeaponManager.Fire</c>. Patching only here would miss
-    /// <c>WeaponManager.Fire</c>'s missiles, which go through <c>LaunchMount</c>.
-    /// </summary>
+    /// <c>WeaponManager.Fire</c>'s missiles, which go through <c>LaunchMount</c>.</summary>
     [HarmonyPatch(typeof(WeaponStation), nameof(WeaponStation.Fire), new[] { typeof(Unit), typeof(Unit) })]
     [HarmonyPrefix]
     private static bool WeaponStationFirePrefix(Unit owner)
@@ -397,8 +418,7 @@ internal static class CommanderAirCommandPatches
 
     /// <summary>
     /// <c>AIPilotTaxiState.EjectCheck</c> (every 5 s) abandons the aeroplane when the cockpit rolls more
-    /// than ~3 degrees, which happens on an ordinary sloping apron. Only a real tip-over counts now.
-    /// </summary>
+    /// than ~3 degrees, which happens on an ordinary sloping apron. Only a real tip-over counts now.</summary>
     [HarmonyPatch(typeof(AIPilotTaxiState), "EjectCheck")]
     [HarmonyPrefix]
     private static bool TaxiEjectCheckPrefix(AIPilotTaxiState __instance)
@@ -412,8 +432,9 @@ internal static class CommanderAirCommandPatches
     /// <summary>See <c>CommanderAirCommandService.RunRollout</c>: the nose-up rollout overran short runways.</summary>
     [HarmonyPatch(typeof(AIPilotLandingState), "TouchedDown")]
     [HarmonyPrefix]
-    private static bool LandingTouchedDownPrefix(AIPilotLandingState __instance, bool checkMode)
+    private static bool LandingTouchedDownPrefix(AIPilotLandingState __instance, bool checkMode, Aircraft ___aircraft)
     {
+        CommanderAirCommandService.FireLandingBrakeRockets(___aircraft);
         return !CommanderAirCommandService.RunRollout(__instance, checkMode);
     }
 
@@ -492,7 +513,7 @@ internal static class CommanderAirCommandPatches
     [HarmonyPrefix]
     private static void AutopilotPlaneAutoAimPrefix(
         AutopilotPlane __instance,
-        ref GlobalPosition destination,
+        ref GlobalPosition toDestination,
         ref float altitudeHold,
         ref bool aimVelocity,
         ref bool ignoreCollisions,
@@ -500,8 +521,9 @@ internal static class CommanderAirCommandPatches
         ref float bankAllowed,
         ref bool followTerrain)
     {
-        CommanderAirCommandService.ApplyFlare(__instance, ref destination, ref altitudeHold, aimVelocity, ref bankAllowed);
-        CommanderAirTerrainGuard.Apply(__instance, ref destination, ref aimVelocity, ref ignoreCollisions, ref effort, ref bankAllowed, ref followTerrain);
+        CommanderAirCommandService.ApplyFlare(__instance, ref toDestination, ref altitudeHold, aimVelocity, ref bankAllowed);
+        CommanderAirCommandService.SteerTakeoffRoll(__instance, ref toDestination);
+        CommanderAirTerrainGuard.Apply(__instance, ref toDestination, ref aimVelocity, ref ignoreCollisions, ref effort, ref bankAllowed, ref followTerrain);
     }
 
     [HarmonyPatch(
@@ -509,9 +531,15 @@ internal static class CommanderAirCommandPatches
         nameof(AutopilotHelo.AutoAim),
         new[] { typeof(GlobalPosition), typeof(float), typeof(Vector3), typeof(Vector3), typeof(bool) })]
     [HarmonyPrefix]
-    private static bool AutopilotHeloAutoAimPrefix(AutopilotHelo __instance, ref GlobalPosition destination, ref float altitudeHold)
+    private static bool AutopilotHeloAutoAimPrefix(AutopilotHelo __instance, ref GlobalPosition toDestination, ref float altitudeHold)
     {
-        CommanderHeloRoadRoute.Apply(__instance, ref destination);
+        GlobalPosition goal = toDestination;
+        CommanderHeloRoadRoute.Apply(__instance, ref toDestination);
+        if (CommanderSupplyHeliService.TryFlyRun(__instance, toDestination, goal, altitudeHold))
+        {
+            return false;
+        }
+
         CommanderAirCommandService.HoldHeloAltitude(__instance, ref altitudeHold);
         return CommanderAirTerrainGuard.ApplyRotor(__instance);
     }
@@ -520,8 +548,7 @@ internal static class CommanderAirCommandPatches
     /// A nuke's exclusion zone makes <c>AutopilotPlane</c> / <c>AutopilotTiltwing.AutoAim</c> throw
     /// away the destination and fly 10 km straight out, every frame the aircraft is in or heading
     /// into it. A player's order outranks that: the player saw the zone and sent it anyway.
-    /// A postfix, so the common case (no warning) costs one bool test.
-    /// </summary>
+    /// A postfix, so the common case (no warning) costs one bool test.</summary>
     [HarmonyPatch(typeof(Autopilot.ExclusionZoneChecker), nameof(Autopilot.ExclusionZoneChecker.TryGetWarning))]
     [HarmonyPostfix]
     private static void ExclusionZoneWarningPostfix(Autopilot.ExclusionZoneChecker __instance, ref Vector3 avoidanceVector, ref bool __result)
@@ -536,8 +563,7 @@ internal static class CommanderAirCommandPatches
     /// <summary>
     /// <c>FactionHQ.GetExclusionZones</c> only drops a zone once its missile is out of the unit
     /// registry. A missile scrapped with DELETE is disabled, not destroyed, so its zone stayed up
-    /// forever and every AI pilot circled the empty target. Disabled counts as gone.
-    /// </summary>
+    /// forever and every AI pilot circled the empty target. Disabled counts as gone.</summary>
     [HarmonyPatch(typeof(FactionHQ), nameof(FactionHQ.GetExclusionZones))]
     [HarmonyPostfix]
     private static void GetExclusionZonesPostfix(List<NuclearOption.ExclusionZone> __result)
@@ -561,8 +587,7 @@ internal static class CommanderAirCommandPatches
     /// <summary>
     /// <c>AIPilotTaxiState.CheckObstacles</c> makes a landed aeroplane meeting another head on "yield":
     /// turn up to 90 degrees, drive 50 m and shut down, which on a narrow taxiway is the dirt.
-    /// Cancelled, so it waits on its brakes instead (<c>LimitTaxiSpeed</c>'s following distance).
-    /// </summary>
+    /// Cancelled, so it waits on its brakes instead (<c>LimitTaxiSpeed</c>'s following distance).</summary>
     [HarmonyPatch(typeof(AIPilotTaxiState), "CheckObstacles")]
     [HarmonyPostfix]
     private static void TaxiCheckObstaclesPostfix(AIPilotTaxiState __instance)
@@ -593,8 +618,7 @@ internal static class CommanderAirCommandPatches
 
     /// <summary>
     /// Arriving aircraft are spread across the aprons instead of all being sent to the same stand.
-    /// See <c>CommanderAirCommandService.TryClaimServiceStand</c>.
-    /// </summary>
+    /// See <c>CommanderAirCommandService.TryClaimServiceStand</c>.</summary>
     [HarmonyPatch(typeof(Airbase), nameof(Airbase.TryGetNearestServicePoint))]
     [HarmonyPrefix]
     private static bool TryGetNearestServicePointPrefix(
@@ -618,7 +642,22 @@ internal static class CommanderAirCommandPatches
     private static bool TakeoffFixedUpdateStatePrefix(AIPilotTakeoffState __instance, Pilot pilot)
     {
         CommanderAirCommandService.WatchForOverrun(__instance, pilot);
-        return !CommanderAirCommandService.HoldForLineUp(__instance, pilot);
+        if (CommanderAirCommandService.HoldForLineUp(__instance, pilot))
+        {
+            return false;
+        }
+
+        CommanderAirCommandService.BeginTakeoffRollFrame(__instance, pilot);
+        return true;
+    }
+
+    [HarmonyPatch(typeof(AIPilotTakeoffState), nameof(AIPilotTakeoffState.FixedUpdateState))]
+    [HarmonyPostfix]
+    private static void TakeoffFixedUpdateStatePostfix(AIPilotTakeoffState __instance, Pilot pilot)
+    {
+        CommanderAirCommandService.EndTakeoffRollFrame();
+        CommanderAirCommandService.FireTakeoffBoosters(__instance, pilot);
+        CommanderAirCommandService.RotateOnTakeoffRoll(__instance, pilot);
     }
 
     /// <summary>
@@ -626,8 +665,7 @@ internal static class CommanderAirCommandPatches
     /// takeoff both answer a stuck timer, a scrape or a stall by ejecting, and an ejection is fatal
     /// either way — <c>DisableUnit</c> away from a friendly base, <c>ReturnToInventory</c> beside
     /// one. Guarding here covers all of them at once, which is what lets commander launches come out
-    /// of a hangar and take off for real instead of being spawned airborne over the field.
-    /// </summary>
+    /// of a hangar and take off for real instead of being spawned airborne over the field.</summary>
     [HarmonyPatch(typeof(Aircraft), nameof(Aircraft.StartEjectionSequence))]
     [HarmonyPrefix]
     private static bool StartEjectionSequencePrefix(Aircraft __instance)
@@ -645,8 +683,7 @@ internal static class CommanderAirCommandPatches
     /// <summary>
     /// The landing state only ever looks for an airbase its own faction holds, so an aircraft
     /// ordered onto a neutral field could never actually land on it. This substitutes the commanded
-    /// field; with no commanded field it does nothing and the Basegame search runs unchanged.
-    /// </summary>
+    /// field; with no commanded field it does nothing and the Basegame search runs unchanged.</summary>
     [HarmonyPatch(typeof(AIPilotLandingState), "LandingState_SearchAirbase")]
     [HarmonyPrefix]
     private static bool LandingSearchAirbasePrefix(AIPilotLandingState __instance)
@@ -662,8 +699,7 @@ internal static class CommanderAirCommandPatches
 
     /// <summary>
     /// The base game's own 5 s runway sweep only drops destroyed landing entries; this drops wrecks
-    /// and aircraft no longer landing or taking off from both registers, or the field stops launching.
-    /// </summary>
+    /// and aircraft no longer landing or taking off from both registers, or the field stops launching.</summary>
     /// <summary>See <c>CommanderAirCommandService.MayDepartBeforeLanders</c>.</summary>
     [HarmonyPatch(typeof(Airbase.Runway), nameof(Airbase.Runway.IsAvailableForTakeoff))]
     [HarmonyPostfix]
@@ -678,8 +714,7 @@ internal static class CommanderAirCommandPatches
     /// <summary>
     /// The base game's pad check only reads its landing queue and crossing runways, so a helicopter
     /// set down on top of whatever was parked there. Anything standing on the pad counts too: the
-    /// pad search then prefers a free one, and <c>AIHeloLandingState</c> holds off while it waits.
-    /// </summary>
+    /// pad search then prefers a free one, and <c>AIHeloLandingState</c> holds off while it waits.</summary>
     [HarmonyPatch(typeof(Airbase.VerticalLandingPoint), nameof(Airbase.VerticalLandingPoint.IsOccupied))]
     [HarmonyPostfix]
     private static void VerticalLandingPointIsOccupiedPostfix(Airbase.VerticalLandingPoint __instance, Aircraft querier, ref bool __result)
@@ -727,8 +762,7 @@ internal static class CommanderAirCommandPatches
     /// on every pick, so a stream of launches all taxi to whichever end the first one chose, however
     /// far round the field that is. The lock only matters while someone else is landing or rolling,
     /// so outside that the aircraft takes the nearer end. <c>GetDistance</c>'s only caller is
-    /// <c>Airbase.GetTakeoffRunway</c>, which the taxi and takeoff states both ask.
-    /// </summary>
+    /// <c>Airbase.GetTakeoffRunway</c>, which the taxi and takeoff states both ask.</summary>
     /// <summary>See <c>CommanderAirCommandService.TryGetLandingExit</c>: landers never get the departures' way in.</summary>
     [HarmonyPatch(typeof(Airbase.Runway), nameof(Airbase.Runway.TryGetExitTaxiPoint))]
     [HarmonyPrefix]
@@ -789,8 +823,7 @@ internal static class CommanderAirCommandPatches
     /// as the base game's own SyncVar hook, so it needs no RPC.
     /// The aircraft selection preview and the encyclopedia model are not networked: they lock the
     /// gear down without ever setting the flag, so following it there retracted the preview's gear
-    /// and dropped it through the hangar floor.
-    /// </summary>
+    /// and dropped it through the hangar floor.</summary>
     [HarmonyPatch(typeof(Aircraft), nameof(Aircraft.SetGear), new[] { typeof(LandingGear.GearState) })]
     [HarmonyPostfix]
     private static void SetGearStatePostfix(Aircraft __instance, LandingGear.GearState gearState)
@@ -813,8 +846,7 @@ internal static class CommanderAirCommandPatches
     /// <summary>
     /// Backstop for the postfix above, which only acts the moment the gear locks.
     /// <c>AIHeloTransportState</c> only compares the flag (<c>AIHeloLandingState</c> reads the gear
-    /// itself), so gear left locked up under a "down" flag is fixed here on every tick. Logged.
-    /// </summary>
+    /// itself), so gear left locked up under a "down" flag is fixed here on every tick. Logged.</summary>
     [HarmonyPatch(typeof(AIHeloTransportState), nameof(AIHeloTransportState.FixedUpdateState))]
     [HarmonyPrefix]
     private static void TransportGearPrefix(Aircraft ___aircraft)
@@ -835,8 +867,7 @@ internal static class CommanderAirCommandPatches
     /// <summary>
     /// The base game's 20 % fuel check sends any AI aircraft home from its combat state, whatever the
     /// player just ordered. An order given on a low tank is flown first.
-    /// <c>FuelChecker</c> is a protected nested class, hence the <c>TargetMethod</c>.
-    /// </summary>
+    /// <c>FuelChecker</c> is a protected nested class, hence the <c>TargetMethod</c>.</summary>
     [HarmonyPatch]
     internal static class LowFuelOrderPatch
     {
@@ -855,6 +886,24 @@ internal static class CommanderAirCommandPatches
 
             __result = true;
             return false;
+        }
+    }
+
+    /// <summary>
+    /// Lowers the base game's low-fuel check (the type's <c>lowFuelThreshold</c>, 20 % on every type)
+    /// for every AI pilot, so the mod's own resupply at <c>ResupplyFuelFloor</c> goes first.
+    /// Read once, in the constructor.</summary>
+    [HarmonyPatch]
+    internal static class LowFuelThresholdPatch
+    {
+        internal static MethodBase TargetMethod()
+        {
+            return AccessTools.Constructor(AccessTools.Inner(typeof(PilotBaseState), "FuelChecker"), new[] { typeof(Aircraft) });
+        }
+
+        internal static void Postfix(ref float ___lowFuelThreshold)
+        {
+            ___lowFuelThreshold = Mathf.Min(___lowFuelThreshold, CommanderAirCommandService.BaseGameLowFuelLevel);
         }
     }
 }

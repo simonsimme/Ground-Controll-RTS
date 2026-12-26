@@ -39,6 +39,11 @@ internal sealed partial class CommanderAirCommandUi
         return Mathf.Round(GUI.HorizontalSlider(rect, current, 5f, 150f)) - current;
     }
 
+    private static bool IsUnitSelected(Aircraft aircraft)
+    {
+        return CommanderSelectionService.Instance?.IsSelected(aircraft) == true;
+    }
+
     private void DrawMissionWindow(int windowId)
     {
         if (GUI.Button(new Rect(missionWindowRect.width - 30f, 3f, 26f, 22f), "X", CommanderUiTheme.ChromeButton))
@@ -93,7 +98,7 @@ internal sealed partial class CommanderAirCommandUi
             if (GUI.Button(
                 new Rect(2f, rowY, inner.width - 204f, 52f),
                 service.GetMissionAircraftLabel(aircraft),
-                service.IsMissionAircraftSelected(aircraft) ? CommanderUiTheme.SelectedButton : CommanderUiTheme.Button))
+                service.IsMissionAircraftSelected(aircraft) || IsUnitSelected(aircraft) ? CommanderUiTheme.SelectedButton : CommanderUiTheme.Button))
             {
                 service.ToggleMissionAircraft(aircraft);
             }
@@ -136,7 +141,7 @@ internal sealed partial class CommanderAirCommandUi
             if (GUI.Button(
                 new Rect(2f, rowY, inner.width - 70f, 36f),
                 CommanderGameAccess.GetUnitLabel(aircraft),
-                CommanderUiTheme.Button))
+                IsUnitSelected(aircraft) ? CommanderUiTheme.SelectedButton : CommanderUiTheme.Button))
             {
                 CommanderSelectionService.Instance?.SelectUnit(aircraft, false);
                 CommanderCameraFollowService.Instance?.FocusSelection();

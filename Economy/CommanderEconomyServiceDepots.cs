@@ -2,7 +2,6 @@
 using System.Collections.Generic;
 using HarmonyLib;
 using UnityEngine;
-using Object = UnityEngine.Object;
 
 namespace GroundControlRts;
 
@@ -216,6 +215,8 @@ internal sealed partial class CommanderEconomyService
         Reprice(definitions, "MSV CRAM", 100f, 0);
         Reprice(definitions, "MSV Ballistic Missile Launcher", 250f, 2);
         Reprice(definitions, "MSV Nuclear Ballistic Missile Launcher", 500f, 3);
+        Reprice(definitions, "HLT TBM Launcher", 250f, 2);
+        Reprice(definitions, "HLT Nuclear TBM Launcher", 500f, 3);
         Reprice(definitions, "MSV R9 Stratolance Launcher", 700f, 3);
         Reprice(definitions, "MSV Fire Control", 30f, 3);
         Reprice(definitions, "HLT Fire Control", 30f, 3);
@@ -223,6 +224,7 @@ internal sealed partial class CommanderEconomyService
         Reprice(definitions, "StratoLance R9 Launcher", 600f, 3);
         Reprice(definitions, "HLT-CRAM", 80f, 2);
         Reprice(definitions, "HLT-HEL", 150f, 2);
+        Reprice(definitions, "HLT CEV", 40f, 0);
 
         // Aircraft have no depot tier; the price is all there is.
         Reprice(aircraft, "CI-22 Cricket", 7.5f, 0);
@@ -330,7 +332,13 @@ internal sealed partial class CommanderEconomyService
             {
                 // Commanders pay a multiple of the pilot price: an airframe ordered from the map
                 // costs no pilot's time or risk. Off `value`, so pilot mode keeps its own price.
-                float commanderPrice = definition.value * (name == "CI-22 Cricket" ? 2.5f : 3f);
+                // The C-75 is a flat 425 for the commander.
+                float commanderPrice = name switch
+                {
+                    "C-75 Mercator" => 425f,
+                    "CI-22 Cricket" => definition.value * 2.5f,
+                    _ => definition.value * 3f,
+                };
                 ModPrices[name] = commanderPrice;
                 CommanderAircraftPrices[definition] = commanderPrice;
             }
@@ -446,8 +454,10 @@ internal sealed partial class CommanderEconomyService
     /// </summary>
     private bool TryUpgradeEnemyDepot(FactionHQ hq)
     {
+        // The same question the build reserve asks: it used to upgrade whatever came next, to level 3
+        // and at every base, whichever rung the reserve was saving for.
         Unit? depot = FindEnemyDepotToUpgrade(hq);
-        if (depot == null)
+        if (depot == null || !HasBaseWithoutUpgradedDepot(hq))
         {
             return false;
         }
@@ -476,7 +486,7 @@ internal sealed partial class CommanderEconomyService
         Unit? best = null;
         int bestRank = int.MinValue;
         List<Unit> owned = new();
-        foreach (VehicleDepot depot in Object.FindObjectsOfType<VehicleDepot>())
+        foreach (VehicleDepot depot in CommanderGameAccess.GetSceneDepots())
         {
             Unit? owner = depot == null ? null : CommanderGameAccess.GetDepotOwner(depot);
             if (owner != null && !owner.disabled && owner.NetworkHQ == hq && !IsBuiltNavalDock(owner))
@@ -514,6 +524,23 @@ internal sealed partial class CommanderEconomyService
     /// <summary>A base without a level-2 depot is one the next upgrade goes to and is saved for.</summary>
     private bool HasBaseWithoutUpgradedDepot(FactionHQ hq)
     {
-        return FindEnemyDepotToUpgrade(hq) is Unit next && GetDepotLevel(next) < 2;
+        // FindEnemyDepotToUpgrade picks a base with no level-2 depot first, so the two land on separate bases.
+        return FindEnemyDepotToUpgrade(hq) is Unit next
+            && GetDepotLevel(next) < 2
+            && CountUpgradedDepots(hq) < EnemyUpgradedDepots;
+    }
+
+    private int CountUpgradedDepots(FactionHQ hq)
+    {
+        int count = 0;
+        foreach (KeyValuePair<Unit, int> entry in depotLevels)
+        {
+            if (entry.Value >= 2 && entry.Key != null && !entry.Key.disabled && entry.Key.NetworkHQ == hq)
+            {
+                count++;
+            }
+        }
+
+        return count;
     }
 }

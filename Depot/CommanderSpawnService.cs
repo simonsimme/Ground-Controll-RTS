@@ -232,7 +232,7 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
         for (int i = 0; i < StagingHeadingsDegrees.Length && bestMeters < maxMeters; i++)
         {
             Vector3 direction = Quaternion.Euler(0f, StagingHeadingsDegrees[i], 0f) * forward;
-            float clear = GetClearDriveMeters(door, direction, maxMeters, depot);
+            float clear = GetClearDriveMeters(door, direction, maxMeters, depot.attachedUnit);
             if (clear > bestMeters)
             {
                 bestMeters = clear;
@@ -321,7 +321,7 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
     internal static bool TryGetAutoAttackPoint(VehicleDepot depot, out GlobalPosition point)
     {
         point = default;
-        FactionHQ? own = depot.NetworkHQ;
+        FactionHQ? own = depot.HQ;
         Airbase? best = null;
         float bestDistance = float.MaxValue;
         foreach (KeyValuePair<string, Airbase> entry in FactionRegistry.airbaseLookup)
@@ -361,7 +361,7 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
             && !CommanderDraftService.IsDraftMission
             && (CommanderEconomyService.GetDepotLevel(CommanderGameAccess.GetDepotOwner(depot))
                     < CommanderEconomyService.GetRequiredDepotLevel(definition)
-                || CommanderEconomyService.IsResearchLocked(depot.NetworkHQ, definition));
+                || CommanderEconomyService.IsResearchLocked(depot.HQ, definition));
     }
 
     internal static string GetFactionFundsLabel()
@@ -652,10 +652,13 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
         if (queue == null)
         {
             SetStatus("Select a depot first.");
+            CommanderUiSounds.Say(CommanderUiSound.Denied);
             return;
         }
 
-        QueueVehicle(queue, definition);
+        // The first unit in an idle depot starts its line; the ones after it are only paid for.
+        bool idle = queue.PendingDefinitions.Count == 0;
+        CommanderUiSounds.Say(!QueueVehicle(queue, definition) ? CommanderUiSound.Denied : idle ? CommanderUiSound.Produce : CommanderUiSound.Buy);
     }
 
     /// <summary>A hired base commander's purchase at its own depot, under the player's rules.</summary>
@@ -673,7 +676,7 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
     internal bool QueueVehicle(DepotSpawnQueue queue, VehicleDefinition definition)
     {
         if (queue.Depot is VehicleDepot depot
-            && CommanderEconomyService.IsResearchLocked(depot.NetworkHQ, definition)
+            && CommanderEconomyService.IsResearchLocked(depot.HQ, definition)
             && CommanderEconomyService.GetRequiredTech(definition) is CommanderTech tech)
         {
             SetStatus($"Research {CommanderEconomyService.GetTechName(tech)} to buy that.");
@@ -733,7 +736,7 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
             && !CommanderDraftService.IsDraftMission
             && CommanderFactionVehicleService.GetReserveCount(definition) <= CountQueued(definition, unpaidOnly: true))
         {
-            if (!CommanderFactionVehicleService.CanPurchase(definition, queue.Depot.NetworkHQ))
+            if (!CommanderFactionVehicleService.CanPurchase(definition, queue.Depot.HQ))
             {
                 SetStatus($"{CommanderGameAccess.GetVehicleLabel(definition)} is not available to this faction.");
                 return false;
@@ -796,7 +799,7 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
                 runStart = i;
             }
 
-            args.Add(CommanderNetwork.Id(queue.Depot));
+            args.Add(CommanderNetwork.Id(queue.Depot.attachedUnit));
             args.Add(CommanderNetwork.Num(queue.BuildDoneAt > 0f ? Mathf.Max(0f, queue.BuildDoneAt - Time.time) : -1f));
             args.Add(runs.ToString());
         }
@@ -815,6 +818,7 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
         VehicleDefinition definition = queue.PendingDefinitions[index];
         float refund = queue.RemoveAt(index);
         Refund(refund);
+        CommanderUiSounds.Say(CommanderUiSound.Cancel);
         SetStatus(refund > 0f
             ? $"Cancelled {CommanderGameAccess.GetVehicleLabel(definition)}. Refunded {CommanderEconomyService.FundsLabel(refund)}."
             : $"Cancelled {CommanderGameAccess.GetVehicleLabel(definition)}.");
@@ -998,6 +1002,7 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
 
         int cleared = queue.PendingDefinitions.Count;
         Refund(queue.Clear());
+        CommanderUiSounds.Say(CommanderUiSound.Cancel);
         SetStatus(cleared == 0
             ? "Spawn queue is already empty."
             : $"Cleared {cleared} unit{(cleared == 1 ? string.Empty : "s")} from the spawn queue.");
@@ -1318,7 +1323,15 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
             // all, and CheckObstacles drove it at the enemy - the "rally does nothing, they attack
             // like factory units" report. Clearing the depot's own 20 m exit push answers the same
             // question without asking the server, and is a cheaper answer on the host too.
-            bool reachedExit = HasClearedDepot(queue.Depot, unit)
+            // A squad on foot walks out on the host, which says when it is done.
+            bool walkedOut = !CommanderNetwork.IsGuest && CommanderInfantryService.IsOnFoot(unit);
+            if (walkedOut && CommanderInfantryService.IsLeavingDepot(unit))
+            {
+                continue;
+            }
+
+            bool reachedExit = walkedOut
+                || HasClearedDepot(queue.Depot, unit)
                 || (pendingUnit.ExitCommandLocked
                     && CommanderGameAccess.HorizontalDistance(
                         unit.transform.position,
@@ -1537,7 +1550,7 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
     {
         depots.Clear();
 
-        VehicleDepot[] sceneDepots = UnityEngine.Object.FindObjectsOfType<VehicleDepot>();
+        VehicleDepot[] sceneDepots = UnityEngine.Object.FindObjectsByType<VehicleDepot>(UnityEngine.FindObjectsSortMode.None);
         FactionHQ? localHq = CommanderGameAccess.GetLocalHq();
         for (int i = 0; i < sceneDepots.Length; i++)
         {
@@ -1701,7 +1714,7 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
     private void RefreshFactionVehicleDefinitions()
     {
         factionVehicleDefinitions.Clear();
-        FactionHQ? hq = SelectedDepot == null ? CommanderGameAccess.GetLocalHq() : SelectedDepot.NetworkHQ;
+        FactionHQ? hq = SelectedDepot == null ? CommanderGameAccess.GetLocalHq() : SelectedDepot.HQ;
         for (int i = 0; i < vehicleDefinitions.Count; i++)
         {
             VehicleDefinition definition = vehicleDefinitions[i];
@@ -1756,7 +1769,7 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
             return;
         }
 
-        if (autoReserveDepot.disabled || !CommanderGameAccess.IsFriendlyUnit(autoReserveDepot, CommanderGameAccess.GetLocalHq()))
+        if (autoReserveDepot.Disabled || !CommanderGameAccess.IsFriendlyUnit(autoReserveDepot.attachedUnit, CommanderGameAccess.GetLocalHq()))
         {
             autoReserveDepot = null;
             return;
@@ -1778,8 +1791,8 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
 
             // A captured depot is lost as surely as a destroyed one: nothing can roll out of it again.
             if (queue.Depot == null
-                || queue.Depot.disabled
-                || (localHq != null && !CommanderGameAccess.IsFriendlyUnit(queue.Depot, localHq)))
+                || queue.Depot.Disabled
+                || (localHq != null && !CommanderGameAccess.IsFriendlyUnit(queue.Depot.attachedUnit, localHq)))
             {
                 Refund(queue.Clear());
                 queuesToRemove.Add(entry.Key);
@@ -1796,7 +1809,7 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
 
             VehicleDefinition definition = queue.PendingDefinitions[0];
             bool prepaid = queue.PendingPaid[0] > 0f;
-            if (!prepaid && !CommanderFactionVehicleService.CanAcquire(definition, queue.Depot.NetworkHQ, out string reason))
+            if (!prepaid && !CommanderFactionVehicleService.CanAcquire(definition, queue.Depot.HQ, out string reason))
             {
                 SetStatus(reason);
                 CommanderNotice.Fail($"{CommanderGameAccess.GetVehicleLabel(definition)} CANNOT SPAWN: {reason}");
@@ -1814,13 +1827,13 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
                     if (Time.unscaledTime >= queue.HostAnswerDueAt)
                     {
                         queue.HostAnswerDueAt = Time.unscaledTime + HostAnswerTimeoutSeconds;
-                        CommanderNetwork.Forward("depot.slot", CommanderNetwork.Id(queue.Depot), definition.jsonKey);
+                        CommanderNetwork.Forward("depot.slot", CommanderNetwork.Id(queue.Depot.attachedUnit), definition.jsonKey);
                     }
 
                     continue;
                 }
 
-                queue.BuildSeconds = BuildSecondsFor(definition, queue.Depot.NetworkHQ);
+                queue.BuildSeconds = BuildSecondsFor(definition, queue.Depot.HQ);
                 queue.BuildDoneAt = Time.time + BookBuild(queue.Depot, queue.BuildSeconds);
             }
 
@@ -1840,7 +1853,7 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
                     queue.HostAnswerDueAt = Time.unscaledTime + HostAnswerTimeoutSeconds;
                     CommanderNetwork.Forward(
                         "depot",
-                        CommanderNetwork.Id(queue.Depot),
+                        CommanderNetwork.Id(queue.Depot.attachedUnit),
                         definition.jsonKey,
                         CommanderQueuePayment.Text(queue.PendingPaid[0]));
                 }
@@ -1855,7 +1868,7 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
 
             if (!prepaid)
             {
-                CommanderFactionVehicleService.CommitAcquisition(definition, queue.Depot.NetworkHQ);
+                CommanderFactionVehicleService.CommitAcquisition(definition, queue.Depot.HQ);
             }
 
             MarkSpawned(queue);
@@ -2001,9 +2014,9 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
         float left = 0f;
         float seconds = 0f;
         if (CommanderNetwork.TryUnit(args, 1, out Unit unit)
-            && unit is VehicleDepot depot
-            && !depot.disabled
-            && ReferenceEquals(depot.NetworkHQ, hq)
+            && (unit != null && unit.TryGetComponent(out VehicleDepot depot))
+            && !depot.Disabled
+            && ReferenceEquals(depot.HQ, hq)
             && CommanderNetwork.Sender != null
             && CommanderNetwork.Definition<VehicleDefinition>(CommanderNetwork.Arg(args, 2)) is VehicleDefinition definition)
         {
@@ -2035,7 +2048,7 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
     private void OnBuildBooked(string[] args)
     {
         if (CommanderNetwork.TryUnit(args, 1, out Unit unit)
-            && unit is VehicleDepot depot
+            && (unit != null && unit.TryGetComponent(out VehicleDepot depot))
             && depotQueues.TryGetValue(depot, out DepotSpawnQueue queue)
             && queue.BuildDoneAt <= 0f
             && queue.PendingDefinitions.Count > 0
@@ -2054,9 +2067,9 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
         string hostStatus = statusText;
         float hostUntil = statusUntil;
         if (CommanderNetwork.TryUnit(args, 1, out Unit unit)
-            && unit is VehicleDepot depot
-            && !depot.disabled
-            && ReferenceEquals(depot.NetworkHQ, hq)
+            && (unit != null && unit.TryGetComponent(out VehicleDepot depot))
+            && !depot.Disabled
+            && ReferenceEquals(depot.HQ, hq)
             && CommanderNetwork.Definition<VehicleDefinition>(CommanderNetwork.Arg(args, 2)) is VehicleDefinition definition)
         {
             // Bought when it was queued: the deposit pays, and the balance has no say in it now.
@@ -2066,7 +2079,7 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
             {
                 CommanderNotice.Fail($"{CommanderGameAccess.GetVehicleLabel(definition)} is not available to this faction.");
             }
-            else if (!prepaid && !CommanderFactionVehicleService.CanAcquire(definition, depot.NetworkHQ, out string reason))
+            else if (!prepaid && !CommanderFactionVehicleService.CanAcquire(definition, depot.HQ, out string reason))
             {
                 CommanderNotice.Fail($"{CommanderGameAccess.GetVehicleLabel(definition)} CANNOT SPAWN: {reason}");
             }
@@ -2078,7 +2091,7 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
                 }
                 else
                 {
-                    CommanderFactionVehicleService.CommitAcquisition(definition, depot.NetworkHQ);
+                    CommanderFactionVehicleService.CommitAcquisition(definition, depot.HQ);
                 }
 
                 spawned = true;
@@ -2093,7 +2106,7 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
     private void OnDepotAck(string[] args)
     {
         if (!CommanderNetwork.TryUnit(args, 1, out Unit unit)
-            || unit is not VehicleDepot depot
+            || !unit.TryGetComponent(out VehicleDepot depot)
             || !depotQueues.TryGetValue(depot, out DepotSpawnQueue queue))
         {
             return;

@@ -55,6 +55,7 @@ internal sealed partial class CommanderOverlayUi
         GUI.enabled = oldEnabled && friendly && funds >= cost;
         if (GUI.Button(new Rect(x, y, width, 36f), $"UPGRADE   {CommanderEconomyService.FundsLabel(cost)}", CommanderUiTheme.PrimaryButton))
         {
+            CommanderUiSounds.Say(CommanderUiSound.Buy);
             upgrade();
         }
 

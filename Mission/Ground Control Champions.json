@@ -178,9 +178,9 @@
       "faction": "Primeva",
       "UniqueName": "pala_Emplacement1_MANPADS_1",
       "globalPosition": {
-        "x": 13247.3223,
-        "y": 144.882751,
-        "z": -7438.963
+        "x": 13253.57,
+        "y": 144.95,
+        "z": -7453.69
       },
       "rotation": {
         "x": 0.0,
@@ -212,6 +212,7 @@
       "factionName": "Boscali",
       "preventJoin": false,
       "preventDonation": false,
+      "ignoreCargoSupply": true,
       "supplies": [
         {
           "UnitType": "COIN",
@@ -310,6 +311,7 @@
       "factionName": "Primeva",
       "preventJoin": true,
       "preventDonation": false,
+      "ignoreCargoSupply": true,
       "supplies": [
         {
           "UnitType": "COIN",

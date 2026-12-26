@@ -9,8 +9,7 @@ namespace GroundControlRts;
 
 /// <summary>
 /// The see-through building that follows the cursor while a placement is armed, green where the
-/// site is legal and red where it is not.
-/// </summary>
+/// site is legal and red where it is not.</summary>
 /// <remarks>
 /// The ghost is drawn with <c>Graphics.DrawMesh</c> straight off the prefab's own
 /// meshes rather than by instantiating the prefab. Instantiating a building prefab runs its
@@ -23,6 +22,12 @@ internal sealed class CommanderBuildPreview
 {
     /// <summary>A built control tower is a forward base: the faction may build this far round it.</summary>
     internal const float TowerBuildRadiusMeters = 1000f;
+
+    /// <summary>A construction site further from the camera than this is not drawn.</summary>
+    private const float BlueprintDrawMeters = 8000f;
+
+    /// <summary>One behind the camera is not drawn past this, near enough that no building pokes into view.</summary>
+    private const float BlueprintBehindMeters = 400f;
 
     /// <summary>Clear space demanded between a road centreline and the building's walls.</summary>
     private const float RoadClearanceMeters = 8f;
@@ -38,8 +43,7 @@ internal sealed class CommanderBuildPreview
     /// Clear space demanded around a runway or taxiway, on top of half the runway's own width and
     /// the building's footprint. Tighter than a road's because the whole build radius sits on top
     /// of an airfield — this has to keep structures off the tarmac without banning building at the
-    /// base at all.
-    /// </summary>
+    /// base at all.</summary>
     private const float RunwayClearanceMeters = 30f;
 
     /// <summary>Extra reach past the capture ring within which an airbase's surfaces are checked at
@@ -113,6 +117,9 @@ internal sealed class CommanderBuildPreview
     private readonly MaterialPropertyBlock blueprintBlock = new();
 
     private Material? ghostMaterial;
+
+    /// <summary>The ghost with culling off, for parts whose own material draws both faces.</summary>
+    private Material? ghostTwoSided;
     private bool hasSite;
     private GlobalPosition site;
     private bool towerRing;
@@ -132,8 +139,7 @@ internal sealed class CommanderBuildPreview
 
     /// <summary>
     /// The facing the next building is put down at. The rotate key steps it, and it is kept between
-    /// placements so a row of buildings faces the same way.
-    /// </summary>
+    /// placements so a row of buildings faces the same way.</summary>
     internal Quaternion Rotation { get; private set; } = Quaternion.identity;
 
     /// <summary>Why the site is blocked, or empty when it is not.</summary>
@@ -141,8 +147,7 @@ internal sealed class CommanderBuildPreview
 
     /// <summary>
     /// The door a vehicle depot rolls its vehicles out of, or a hangar its aircraft, in the prefab's
-    /// own frame, or false for anything with no door.
-    /// </summary>
+    /// own frame, or false for anything with no door.</summary>
     internal static bool TryGetDoor(BuildingDefinition candidate, out Vector3 localPosition, out Vector3 localForward)
     {
         GameObject prefab = candidate.unitPrefab;
@@ -191,8 +196,7 @@ internal sealed class CommanderBuildPreview
     /// True when a building, the mod's or the map's own, stands within <paramref name="radius"/> of
     /// this spot. The probe starts a metre above the ground, so a road or an apron does not count,
     /// only something a vehicle would drive into. Vehicles never count, they move away on their own,
-    /// and neither does <paramref name="ignore"/> (the depot a drive starts from).
-    /// </summary>
+    /// and neither does <paramref name="ignore"/> (the depot a drive starts from).</summary>
     internal static bool IsBuiltOver(GlobalPosition point, float radius, Unit? ignore = null)
     {
         Vector3 ground = CommanderGameAccess.SnapToTerrain(point).ToLocalPosition();
@@ -222,8 +226,7 @@ internal sealed class CommanderBuildPreview
 
     /// <summary>
     /// True when the site sits within the build radius of an airbase this faction holds. A faction
-    /// that holds no airbase can build nothing — which is also the point at which it has lost.
-    /// </summary>
+    /// that holds no airbase can build nothing — which is also the point at which it has lost.</summary>
     internal static bool IsInsideBuildRadius(FactionHQ hq, GlobalPosition target)
     {
         return IsInsideBuildRadius(hq, target, CommanderSettings.BuildRadiusKm);
@@ -236,8 +239,7 @@ internal sealed class CommanderBuildPreview
 
     /// <summary>
     /// As above, but a base that is being captured does not count, and <paramref name="contested"/>
-    /// says that was the only reason the site failed.
-    /// </summary>
+    /// says that was the only reason the site failed.</summary>
     internal static bool IsInsideBuildRadius(FactionHQ hq, GlobalPosition target, float radiusKm, out bool contested)
     {
         contested = false;
@@ -273,8 +275,7 @@ internal sealed class CommanderBuildPreview
     /// <summary>
     /// True for an ammo dump's prefab: a building whose rearmer is <c>singleUse</c>, the same flag
     /// <c>CommanderSupplyStoreService.DumpRearmers</c> records on a live one. Asked of the prefab
-    /// because a site is checked before anything is spawned; cached because the ghost asks per frame.
-    /// </summary>
+    /// because a site is checked before anything is spawned; cached because the ghost asks per frame.</summary>
     internal static bool IsDumpDefinition(BuildingDefinition candidate)
     {
         if (!DumpDefinitions.TryGetValue(candidate, out bool dump))
@@ -298,8 +299,7 @@ internal sealed class CommanderBuildPreview
 
     /// <summary>
     /// A standing building that is a real control tower. The Leviathan's Shield Generators and Deep
-    /// beacons are spawned on the tower prefab, so their definition says tower, but they are not one.
-    /// </summary>
+    /// beacons are spawned on the tower prefab, so their definition says tower, but they are not one.</summary>
     internal static bool IsControlTowerUnit(Unit unit)
     {
         return unit.definition is BuildingDefinition definition
@@ -309,8 +309,7 @@ internal sealed class CommanderBuildPreview
 
     /// <summary>
     /// True when the site sits on an airbase's operating surface — a runway or a taxiway, for any
-    /// airbase on the map, not only the ones this faction holds.
-    /// </summary>
+    /// airbase on the map, not only the ones this faction holds.</summary>
     /// <remarks>
     /// Runways and taxiways are terrain, not <see cref="Unit"/>s, so the overlap test above never
     /// saw them and neither did the road test: an airfield's taxi network is its own
@@ -380,8 +379,7 @@ internal sealed class CommanderBuildPreview
     /// <summary>
     /// True for a piece of the map itself that a building must not be put inside: an airport's own
     /// hangars and terminal, and the concrete it stands on. They carry no <see cref="Unit"/> and
-    /// <see cref="CommanderGameAccess.SnapToTerrain"/> reads only the terrain. Terrain never counts.
-    /// </summary>
+    /// <see cref="CommanderGameAccess.SnapToTerrain"/> reads only the terrain. Terrain never counts.</summary>
     internal static bool IsMapStructure(Collider? hit)
     {
         if (hit == null || hit.gameObject.layer != PhysicsLayers.Statics || GameAssets.i == null
@@ -399,8 +397,7 @@ internal sealed class CommanderBuildPreview
     /// it that is not a unit. A kit depot faces a road, and a road on an embankment is a mesh, not
     /// terrain, so a terrain-only probe passed a door that opened into the bank.
     /// With <paramref name="overUnits"/> a building's roof counts as the surface too. A ring wants that:
-    /// under a building on an apron there is no terrain collider, and the terrain fallback is sea level.
-    /// </summary>
+    /// under a building on an apron there is no terrain collider, and the terrain fallback is sea level.</summary>
     internal static float GetSurfaceY(GlobalPosition point, bool overUnits = false)
     {
         float y = CommanderGameAccess.SnapToTerrain(point).y;
@@ -423,8 +420,7 @@ internal sealed class CommanderBuildPreview
     /// <summary>
     /// True over map pavement: the top static surface here is flat, is not terrain and belongs to no
     /// unit (so a built hangar's own floor is not pavement), and stands within
-    /// <see cref="PavementMaxHeightMeters"/> of the terrain or the sea under it, or is one of the map's road meshes.
-    /// </summary>
+    /// <see cref="PavementMaxHeightMeters"/> of the terrain or the sea under it, or is one of the map's road meshes.</summary>
     internal static bool IsPavement(GlobalPosition point)
     {
         return SurfaceKind(point, out _) == 'P';
@@ -500,8 +496,7 @@ internal sealed class CommanderBuildPreview
     /// plane, and at least one probe around it has to come back below it. Ground height comes from
     /// <see cref="CommanderGameAccess.SnapToTerrain"/>, so over water it returns the seabed and
     /// <see cref="CommanderGameAccess.IsBelowSeaLevel"/> is the whole water test — no water
-    /// collider needed.
-    /// </summary>
+    /// collider needed.</summary>
     internal static bool IsShoreline(GlobalPosition target)
     {
         if (CommanderGameAccess.IsBelowSeaLevel(CommanderGameAccess.SnapToTerrain(target)))
@@ -528,8 +523,7 @@ internal sealed class CommanderBuildPreview
 
     /// <summary>
     /// Is this spot on the level's road network? Same bounded test as the build ghost, with an early
-    /// out, since the home guard asks it about a thousand times per ring rebuild.
-    /// </summary>
+    /// out, since the home guard asks it about a thousand times per ring rebuild.</summary>
     internal static bool IsOnLevelRoad(GlobalPosition target, float clearance)
     {
         return IsOnRoad(target, clearance);
@@ -552,15 +546,13 @@ internal sealed class CommanderBuildPreview
     /// <summary>
     /// The road early-out is the whole reason a building could sit on a road, so it gets the one
     /// runnable check. A road running due north has a bounding box with no width at all, and the
-    /// margin is what has to make it reach the site beside it.
-    /// </summary>
+    /// margin is what has to make it reach the site beside it.</summary>
     /// <summary>
     /// False for the prefab's effect meshes: pieces switched off until the game needs them,
     /// shadow-only proxies, and anything queued after opaque geometry. The Radar Station's red lamps
     /// are glow cards at queue 2950, and drawn into a blueprint they came out as a dark smudge
     /// floating over the building. A prefab asset is in no scene, so <c>activeInHierarchy</c> is
-    /// always false there and the chain has to be walked by hand.
-    /// </summary>
+    /// always false there and the chain has to be walked by hand.</summary>
     internal static bool IsSolidPart(Transform part, Transform root, Renderer renderer)
     {
         if (!renderer.enabled || renderer.shadowCastingMode == ShadowCastingMode.ShadowsOnly)
@@ -588,12 +580,26 @@ internal sealed class CommanderBuildPreview
         return false;
     }
 
+    /// <summary><c>_Color</c> for Internal-Colored, black base plus emission for URP Lit (see <c>GetGhostMaterial</c>).</summary>
+    internal static void SetGhostTint(MaterialPropertyBlock block, Color tint)
+    {
+        block.SetColor("_BaseColor", new Color(0f, 0f, 0f, tint.a));
+        block.SetColor("_EmissionColor", new Color(tint.r, tint.g, tint.b, 1f));
+        block.SetColor("_Color", tint);
+    }
+
+    /// <summary>URP Lit and Simple Lit expose <c>_Cull</c>, Shader Graph <c>_CullMode</c>; 0 is Off.</summary>
+    internal static bool IsTwoSided(Material material)
+    {
+        return (material.HasProperty("_Cull") && material.GetFloat("_Cull") == 0f)
+            || (material.HasProperty("_CullMode") && material.GetFloat("_CullMode") == 0f);
+    }
+
     /// <summary>
     /// The renderers that only exist as a lower detail copy: every LOD past the first draws the
     /// model again, so drawing them all would stack it on top of itself. A renderer the first LOD
     /// also lists is not one of them: the Chimera mod's FRCV and CRV-L keep their hull in both
-    /// levels, and leaving it out drew the turret and tracks with no body.
-    /// </summary>
+    /// levels, and leaving it out drew the turret and tracks with no body.</summary>
     internal static HashSet<Renderer> CollectLowDetail(GameObject prefab)
     {
         HashSet<Renderer> lowDetail = new();
@@ -693,8 +699,7 @@ internal sealed class CommanderBuildPreview
     /// <summary>
     /// The ring the armed control tower would open for building, drawn in the GUI pass. The points
     /// follow the terrain so the ring reads on a hillside; they are only re-sampled when the cursor
-    /// has moved, since that is a raycast per point.
-    /// </summary>
+    /// has moved, since that is a raycast per point.</summary>
     internal void DrawTowerRing(Camera camera)
     {
         if (!hasSite || !towerRing)
@@ -746,13 +751,18 @@ internal sealed class CommanderBuildPreview
             Object.Destroy(ghostMaterial);
             ghostMaterial = null;
         }
+
+        if (ghostTwoSided != null)
+        {
+            Object.Destroy(ghostTwoSided);
+            ghostTwoSided = null;
+        }
     }
 
     /// <summary>
     /// Per frame while a placement is armed: re-aim at the cursor, re-check the site and draw.
     /// The caller passes the armed definition every frame rather than arming the preview
-    /// separately, so a new way to start a build cannot forget to switch the ghost with it.
-    /// </summary>
+    /// separately, so a new way to start a build cannot forget to switch the ghost with it.</summary>
     internal void Tick(BuildingDefinition definition, FactionHQ? hq, Vector2 screenPosition, bool navalDock = false)
     {
         if (!CommanderGameAccess.TryRaycastWorldPosition(screenPosition, out GlobalPosition ground))
@@ -799,8 +809,7 @@ internal sealed class CommanderBuildPreview
     /// <summary>
     /// An arrow out of an armed hangar's doors, the way its aircraft will roll out, drawn in the GUI
     /// pass. Snapping to a road turns the hangar for the player, so the doors are not always where
-    /// they rotated them.
-    /// </summary>
+    /// they rotated them.</summary>
     internal void DrawExitArrow(Camera camera)
     {
         if (!hasSite || !hasExitArrow)
@@ -833,8 +842,7 @@ internal sealed class CommanderBuildPreview
     /// True when the middle, corners and edge middles of the footprint are all map pavement: an
     /// apron or taxiway the hangar or pad can stand on as it is, with no floor or ramp of the mod's.
     /// The pavement colliders seen go in <see cref="PavedColliders"/>, so the site check does not
-    /// read the ground it stands on as a map building.
-    /// </summary>
+    /// read the ground it stands on as a map building.</summary>
     internal bool IsFootprintPaved(BuildingDefinition candidate, GlobalPosition target, Quaternion rotation)
     {
         PavedColliders.Clear();
@@ -860,8 +868,7 @@ internal sealed class CommanderBuildPreview
 
     /// <summary>
     /// The ground a building at <paramref name="target"/> is put down on: the terrain under its
-    /// middle, or for a hangar the level floor over its whole footprint.
-    /// </summary>
+    /// middle, or for a hangar the level floor over its whole footprint.</summary>
     internal GlobalPosition GetBuildGround(BuildingDefinition candidate, GlobalPosition target, Quaternion rotation)
     {
         return CommanderBuiltHangar.HasFloor(candidate)
@@ -874,8 +881,7 @@ internal sealed class CommanderBuildPreview
     /// <summary>
     /// Pulls a hangar onto the nearest road within reach of <paramref name="cursor"/>, front wall
     /// beside the tarmac and door facing it, so what it launches taxis straight out onto the road.
-    /// False, and nothing moved, for anything else or with no road near.
-    /// </summary>
+    /// False, and nothing moved, for anything else or with no road near.</summary>
     internal bool TrySnapToRoad(
         BuildingDefinition candidate,
         GlobalPosition cursor,
@@ -1015,8 +1021,7 @@ internal sealed class CommanderBuildPreview
     /// <summary>
     /// A site beside a road within <paramref name="maxMeters"/> of <paramref name="anchor"/>, turned
     /// so a depot's door faces the road, set back just far enough to pass the road rule. Every try
-    /// goes through <see cref="Evaluate"/>, so it is only ever a site any other build could use.
-    /// </summary>
+    /// goes through <see cref="Evaluate"/>, so it is only ever a site any other build could use.</summary>
     internal bool TryFindRoadsideSite(
         BuildingDefinition candidate,
         FactionHQ hq,
@@ -1098,8 +1103,7 @@ internal sealed class CommanderBuildPreview
     /// smaller than the structure or not authored at all — which is how a refinery whose authored
     /// footprint fell back to the 10 m minimum was allowed to straddle a highway. So the prefab's
     /// own meshes get a vote: whichever is larger wins. Cached per definition; a prefab does not
-    /// change size.
-    /// </summary>
+    /// change size.</summary>
     internal Vector3 GetFootprint(BuildingDefinition candidate)
     {
         if (footprints.TryGetValue(candidate, out Vector3 cached))
@@ -1163,8 +1167,7 @@ internal sealed class CommanderBuildPreview
     /// is half the mesh box, which is right only when the box is centred on the pivot: the Fuel
     /// Exchange's corner walls sit off-centre, so a builder parked at "half the box plus a margin"
     /// ended up inside them when the building rose and was boxed in. This measures every mesh corner
-    /// from the pivot, plus the spawn offset, so a ring of this radius clears the whole structure.
-    /// </summary>
+    /// from the pivot, plus the spawn offset, so a ring of this radius clears the whole structure.</summary>
     internal float GetReach(BuildingDefinition candidate)
     {
         if (reaches.TryGetValue(candidate, out float cached))
@@ -1208,12 +1211,23 @@ internal sealed class CommanderBuildPreview
     /// <summary>
     /// A placed blueprint: the see-through outline where the building will stand, and the building
     /// itself in its own materials, sunk into the ground by the share still to be built. The terrain
-    /// hides whatever is still underground, and that is the whole "rising out of the ground" effect.
-    /// </summary>
+    /// hides whatever is still underground, and that is the whole "rising out of the ground" effect.</summary>
     internal void DrawBlueprint(BuildingDefinition candidate, GlobalPosition target, float progress, Quaternion rotation)
     {
-        blueprintBlock.SetColor("_BaseColor", BlueprintTint);
-        blueprintBlock.SetColor("_Color", BlueprintTint);
+        // Drawn part by part every frame, for every site on the map wherever the camera looks.
+        CameraStateManager cameras = SceneSingleton<CameraStateManager>.i;
+        if (cameras != null)
+        {
+            Vector3 toSite = target.ToLocalPosition() - cameras.transform.position;
+            float squared = toSite.sqrMagnitude;
+            if (squared > BlueprintDrawMeters * BlueprintDrawMeters
+                || (squared > BlueprintBehindMeters * BlueprintBehindMeters && Vector3.Dot(cameras.transform.forward, toSite) < 0f))
+            {
+                return;
+            }
+        }
+
+        SetGhostTint(blueprintBlock, BlueprintTint);
         Vector3 origin = GetBlueprintOrigin(candidate, target, rotation);
         DrawParts(candidate, origin, rotation, blueprintBlock);
         if (progress > 0f)
@@ -1229,8 +1243,7 @@ internal sealed class CommanderBuildPreview
     /// terrain under its middle only, so on a slope the end with the door is buried, and
     /// <c>VehicleDepot.TrySpawnVehicle</c> spawns at that door and pushes 20 m along its forward
     /// axis: the Champions kit's depots did exactly that. The ground is sampled at the door and along
-    /// that 20 m, allowed to rise a little with distance.
-    /// </summary>
+    /// that 20 m, allowed to rise a little with distance.</summary>
     private static bool IsDepotExitBuried(BuildingDefinition candidate, GlobalPosition ground, Quaternion rotation)
     {
         if (!TryGetDoor(candidate, out Vector3 localPosition, out Vector3 localForward))
@@ -1437,8 +1450,7 @@ internal sealed class CommanderBuildPreview
     /// <summary>
     /// Distance to the nearest road centreline, measured against the segments between road points
     /// rather than the points themselves: road points are tens of metres apart, so a point test
-    /// lets a building straddle the tarmac between two of them.
-    /// </summary>
+    /// lets a building straddle the tarmac between two of them.</summary>
     private static bool IsOnRoad(GlobalPosition target, float clearance)
     {
         RoadNetwork? network = NetworkSceneSingleton<LevelInfo>.i?.roadNetwork;
@@ -1480,8 +1492,7 @@ internal sealed class CommanderBuildPreview
     /// <summary>
     /// Caches one horizontal bounding box per road. Roads are level data and never move, so this
     /// runs once per level; the alternative is scanning every point of every road on every frame
-    /// the build ghost is up.
-    /// </summary>
+    /// the build ghost is up.</summary>
     private static void EnsureRoadBounds(RoadNetwork network)
     {
         if (ReferenceEquals(boundsNetwork, network) && roadBounds.Length == network.roads.Count)
@@ -1518,8 +1529,7 @@ internal sealed class CommanderBuildPreview
     /// With no road near, pulls a hangar to the nearest edge of map pavement within
     /// <see cref="PavementSnapMeters"/>, doors facing it. A highway strip with no airbase on it is
     /// pavement with no road data behind it, so the road snap never sees it.
-    /// Cached on the cursor, because the ghost asks every frame and the search is ~1000 raycasts.
-    /// </summary>
+    /// Cached on the cursor, because the ghost asks every frame and the search is ~1000 raycasts.</summary>
     private bool TrySnapToPavement(GlobalPosition cursor, Vector3 door, float front, out GlobalPosition site, out Quaternion rotation)
     {
         site = cursor;
@@ -1644,8 +1654,7 @@ internal sealed class CommanderBuildPreview
     /// <summary>
     /// True when a road centreline passes within <paramref name="clearance"/> of the building's
     /// walls, the footprint box turned to its facing, so a long hangar can stand close to the road on
-    /// its short side.
-    /// </summary>
+    /// its short side.</summary>
     private bool IsFootprintOnRoad(
         BuildingDefinition candidate,
         GlobalPosition target,
@@ -1702,8 +1711,7 @@ internal sealed class CommanderBuildPreview
     /// A site is blocked by another unit's footprint, by a building that is part of the map, by a
     /// road, or by being outside the build radius of every airbase the faction holds, and by nothing
     /// else. Trees and rocks are ignored on purpose: clearing scenery to build is normal, bulldozing
-    /// the highway is not.
-    /// </summary>
+    /// the highway is not.</summary>
     /// <param name="candidate">The building being placed.</param>
     /// <param name="target">Where it would stand.</param>
     /// <param name="hq">The faction building it; with none, the build radius is not checked.</param>
@@ -1856,8 +1864,7 @@ internal sealed class CommanderBuildPreview
     /// as strict as the checks the site faces again when the other blueprint finishes first
     /// (<see cref="CommanderEconomyService.OverlapsBuiltUnit"/>'s circles and the rotated physics
     /// box), or two blueprints that fit side by side get the second refunded. So each footprint is
-    /// its circumscribed circle: any rotation of either box fits inside it.
-    /// </summary>
+    /// its circumscribed circle: any rotation of either box fits inside it.</summary>
     private bool OverlapsBlueprint(BuildingDefinition candidate, GlobalPosition target)
     {
         IReadOnlyList<CommanderEconomyService.ConstructionSite>? blueprints = CommanderEconomyService.Blueprints;
@@ -1892,8 +1899,7 @@ internal sealed class CommanderBuildPreview
         }
 
         Color tint = SiteValid ? ValidTint : BlockedTint;
-        tintBlock.SetColor("_BaseColor", tint);
-        tintBlock.SetColor("_Color", tint);
+        SetGhostTint(tintBlock, tint);
         DrawParts(candidate, target.ToLocalPosition() + (rotation * candidate.spawnOffset), rotation, tintBlock);
     }
 
@@ -1917,6 +1923,10 @@ internal sealed class CommanderBuildPreview
             {
                 Material? solid = part.Solid[sub];
                 Material? material = tint == null ? solid : ghost;
+                if (tint != null && solid != null && IsTwoSided(solid))
+                {
+                    material = GetTwoSidedGhost(ghost!);
+                }
 
                 // A submesh the building itself leaves unpainted is left out of the ghost too, so
                 // the see-through picture shows exactly what will be built.
@@ -1969,8 +1979,7 @@ internal sealed class CommanderBuildPreview
     }
 
     /// <summary>
-    /// The one material every see-through draw uses, tinted per draw by the property block.
-    /// </summary>
+    /// The one material every see-through draw uses, tinted per draw by the property block.</summary>
     /// <remarks>
     /// It deliberately does <em>not</em> clone the building's own material. The game's buildings are
     /// a mix of URP Lit, Simple Lit and Shader Graph materials, and a Shader Graph shader bakes its
@@ -1987,7 +1996,13 @@ internal sealed class CommanderBuildPreview
             return ghostMaterial;
         }
 
-        Shader shader = Shader.Find("Hidden/Internal-Colored");
+        // Internal-Colored multiplies by vertex colour, and the Large Aircraft Hangar's walls carry
+        // vertex alpha 0 (its truss shader reads the colours), so its ghost had no walls.
+        // URP Lit ignores vertex colour. Its keywords are exactly a set the game's own
+        // materials ship (_EMISSION + _SURFACE_TYPE_TRANSPARENT), so the variant is not stripped;
+        // the base colour is black and the tint is the emission, which keeps the old flat look.
+        Shader? lit = Shader.Find("Universal Render Pipeline/Lit");
+        Shader shader = lit != null ? lit : Shader.Find("Hidden/Internal-Colored");
         if (shader == null)
         {
             return null;
@@ -1997,6 +2012,19 @@ internal sealed class CommanderBuildPreview
         {
             renderQueue = (int)RenderQueue.Transparent,
         };
+        if (lit != null)
+        {
+            ghostMaterial.SetFloat("_Surface", 1f);
+            ghostMaterial.SetFloat("_SrcBlendAlpha", (float)BlendMode.One);
+            ghostMaterial.SetFloat("_DstBlendAlpha", (float)BlendMode.OneMinusSrcAlpha);
+            ghostMaterial.SetFloat("_Smoothness", 0f);
+            ghostMaterial.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            ghostMaterial.EnableKeyword("_EMISSION");
+            ghostMaterial.SetShaderPassEnabled("ShadowCaster", false);
+            ghostMaterial.SetShaderPassEnabled("DepthOnly", false);
+            ghostMaterial.SetShaderPassEnabled("DepthNormals", false);
+        }
+
         ghostMaterial.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
         ghostMaterial.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
         ghostMaterial.SetFloat("_ZWrite", 0f);
@@ -2005,6 +2033,21 @@ internal sealed class CommanderBuildPreview
         // through the near one and darken the ghost wherever it doubles up.
         ghostMaterial.SetFloat("_Cull", (float)CullMode.Back);
         return ghostMaterial;
+    }
+
+    /// <summary>
+    /// Thin walls are often one plane drawn from both sides by a two-sided material. Under the back-culled ghost those planes vanish from
+    /// outside and only the frame was left, so they get the same ghost with
+    /// culling off.</summary>
+    private Material GetTwoSidedGhost(Material ghost)
+    {
+        if (ghostTwoSided == null)
+        {
+            ghostTwoSided = new Material(ghost);
+            ghostTwoSided.SetFloat("_Cull", (float)CullMode.Off);
+        }
+
+        return ghostTwoSided;
     }
 
     /// <summary>A road's horizontal extent, tested with a margin the caller supplies.</summary>

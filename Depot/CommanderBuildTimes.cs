@@ -55,6 +55,8 @@ internal static class CommanderBuildTimes
         ["T9K41 Boltstrike"] = 37f,
         ["MSV Ballistic Missile Launcher"] = 40f,
         ["MSV Nuclear Ballistic Missile Launcher"] = 50f,
+        ["HLT TBM Launcher"] = 40f,
+        ["HLT Nuclear TBM Launcher"] = 50f,
         ["MSV R9 Stratolance Launcher"] = 60f,
 
         // Towed launchers.

@@ -94,7 +94,7 @@ internal sealed partial class CommanderAirCommandService
             Loadout loadout = new();
             for (int i = 0; i < HardpointSets.Length; i++)
             {
-                loadout.weapons.Add(null!);
+                loadout.AddWeapon(null);
             }
 
             for (int i = 0; i < HardpointGroups.Count; i++)
@@ -103,7 +103,7 @@ internal sealed partial class CommanderAirCommandService
                 WeaponMount? mount = group.SelectedMount;
                 for (int index = 0; index < group.HardpointIndices.Count; index++)
                 {
-                    loadout.weapons[group.HardpointIndices[index]] = mount!;
+                    loadout.SetWeapon(group.HardpointIndices[index], mount);
                 }
             }
 
@@ -313,6 +313,18 @@ internal sealed partial class CommanderAirCommandService
         /// resupply break-off, which swaps <see cref="Route"/> for the trip to the field.</summary>
         internal bool RouteLoop { get; set; }
 
+        /// <summary>The hold point's stand-off from ground fire, and until when it holds. The combat
+        /// brain asks for the hold point every physics step, and the stand-off walks the faction's
+        /// whole tracking database, missiles included: 3 s of host time a minute late in a 2v2.</summary>
+        internal float HoldStandoff { get; set; }
+
+        internal float HoldStandoffUntil { get; set; } = -1f;
+
+        /// <summary>Where a returning aircraft whose landing did not take is pointed, and until when.</summary>
+        internal Airbase? HoldHome { get; set; }
+
+        internal float HoldHomeUntil { get; set; } = -1f;
+
         /// <summary>
         /// Explicitly commanded target; preferred over the automatic mission target search.
         /// Assigning one replaces the whole queue behind it, so every existing path that drops the
@@ -346,9 +358,29 @@ internal sealed partial class CommanderAirCommandService
         /// order is flown (see <c>HoldsLowFuelOrder</c>).</summary>
         internal bool IgnoreLowFuel { get; set; }
 
+        /// <summary>The bingo-fuel sample (see <c>IsBingo</c>): the tank and place it started at, the
+        /// distance flown since, and whether this sortie has been sent home on it.</summary>
+        internal bool BingoSampled { get; set; }
+
+        internal float BingoFuel { get; set; }
+
+        internal GlobalPosition BingoLast { get; set; }
+
+        internal float BingoMeters { get; set; }
+
+        internal bool Bingo { get; set; }
+
         /// <summary>An enemy airframe that has been seen carrying bombs; once they are gone it goes
         /// home to rearm.</summary>
         internal bool DropsBombs { get; set; }
+
+        /// <summary>Highest radar altitude a bomber circling to climb has reached, when it got there,
+        /// and whether it gave the climb up as its ceiling.</summary>
+        internal float ClimbBest { get; set; }
+
+        internal float ClimbBestAt { get; set; }
+
+        internal bool ClimbGaveUp { get; set; }
 
         /// <summary>Time the aircraft on the deck finishes being serviced, 0 while it is not.</summary>
         internal float ResupplyReadyAt { get; set; }

@@ -142,7 +142,14 @@ internal sealed class CommanderDirectPathService : ICommanderResetSession
         UnitCommand.Command current = command.GetCommandCached();
         if (current.time > 0f || current.player != null || !current.position.Equals(default))
         {
-            command.SetDestination(current.position, current.FromPlayer);
+            GlobalPosition destination = current.position;
+            if (CommanderInfantryService.IsOnFoot(vehicle))
+            {
+                // A squad keeps its route when it is sent the point it is already walking to.
+                destination.x += IsOffRoad(vehicle) ? 1f : -1f;
+            }
+
+            command.SetDestination(destination, current.FromPlayer);
         }
     }
 

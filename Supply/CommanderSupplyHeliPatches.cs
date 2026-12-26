@@ -21,19 +21,41 @@ internal static class CommanderSupplyHeliPatches
         CommanderSupplyHeliService.NotifyFactionUnitRegistered(__instance, unit);
     }
 
-    [HarmonyPatch(typeof(AIHeloTransportState), "SearchForLandingSpot")]
+    // A cargo run flies its own delivery (CommanderSupplyHeliMission.OverrideTransportTarget), so
+    // the state's mode choice, its 1 s mode check and its per-tick mode work stand aside while the
+    // run steers. Each of those writes `destination` and `targetAlt`, and the check takes off as
+    // soon as the bay reads empty, with the last vehicle still on the ramp.
+    [HarmonyPatch(typeof(AIHeloTransportState), "ChooseMission")]
     [HarmonyPrefix]
-    private static bool SearchForLandingSpotPrefix(AIHeloTransportState __instance)
+    private static bool ChooseMissionPrefix(AIHeloTransportState __instance)
     {
-        return !CommanderSupplyHeliService.TryOverrideTransportTarget(__instance);
+        return !CommanderSupplyHeliService.TryChooseAssignedMission(__instance);
+    }
+
+    [HarmonyPatch(typeof(AIHeloTransportState), "ChooseTransportMode")]
+    [HarmonyPrefix]
+    private static bool ChooseTransportModePrefix(AIHeloTransportState __instance)
+    {
+        return !CommanderSupplyHeliService.IsSteeringTransport(__instance);
+    }
+
+    [HarmonyPatch(typeof(AIHeloTransportState), "RunTransportMode")]
+    [HarmonyPrefix]
+    private static bool RunTransportModePrefix(AIHeloTransportState __instance)
+    {
+        return !CommanderSupplyHeliService.IsSteeringTransport(__instance);
     }
 
     [HarmonyPatch(typeof(AIHeloTransportState), nameof(AIHeloTransportState.FixedUpdateState))]
     [HarmonyPrefix]
-    private static void TransportFixedUpdatePrefix(AIHeloTransportState __instance)
+    private static bool TransportFixedUpdatePrefix(AIHeloTransportState __instance)
     {
         CommanderSupplyHeliService.TryOverrideTransportTarget(__instance);
         CommanderSupplyHeliService.TickHoverUnload(__instance);
+
+        // A flight member holding at the rally was flown by the hook just now (a hover the state's
+        // own flying would turn into a landing).
+        return !CommanderSupplyHeliService.IsFlyingOwnHold(__instance);
     }
 
     [HarmonyPatch(typeof(AIHeloTransportState), "EjectionCheck")]
@@ -57,11 +79,37 @@ internal static class CommanderSupplyHeliPatches
         return !CommanderSupplyHeliService.TryDeployAssignedCargo(__instance);
     }
 
+    // First, so it judges the state the game asked for and not one another mod put in its place.
     [HarmonyPatch(typeof(Pilot), nameof(Pilot.SwitchState))]
     [HarmonyPrefix]
-    private static bool SwitchStatePrefix(Pilot __instance, PilotBaseState state)
+    [HarmonyPriority(Priority.First)]
+    private static bool SwitchStatePrefix(Pilot __instance, PilotBaseState state, out PilotBaseState __state)
     {
+        __state = state;
         return !CommanderSupplyHeliService.ShouldDelayCargoTakeoff(__instance, state);
+    }
+
+    // Last: another mod's prefix can swap the state for a pilot of its own (the infantry mod does,
+    // for any transport with soldiers aboard), which then flies its own errand and drops the load
+    // there. An aircraft the player gave an order to keeps the state that carries the order out.
+    [HarmonyPatch(typeof(Pilot), nameof(Pilot.SwitchState))]
+    [HarmonyPrefix]
+    [HarmonyPriority(Priority.Last)]
+    private static void KeepOrderedStatePrefix(Pilot __instance, ref PilotBaseState state, PilotBaseState __state)
+    {
+        if (!ReferenceEquals(state, __state) && CommanderSupplyHeliService.IsUnderOrders(__instance.aircraft))
+        {
+            state = __state;
+        }
+    }
+
+    // The game only sends a helicopter to deliver for a cargo bay or troops. A run whose load hangs
+    // on other pylons (soldiers in seats, drones) stayed in the combat state and never flew to its LZ.
+    [HarmonyPatch(typeof(AIHeloCombatState), "AssessHQTargets")]
+    [HarmonyPrefix]
+    private static bool AssessHQTargetsPrefix(AIHeloCombatState __instance)
+    {
+        return !CommanderSupplyHeliService.TryStartAssignedDelivery(__instance);
     }
 
     [HarmonyPatch(typeof(Aircraft), nameof(Aircraft.ReturnToInventory))]
@@ -92,13 +140,40 @@ internal static class CommanderSupplyHeliPatches
         CommanderSupplyHeliService.TryOverrideAssignedNearestAirbase(__instance);
     }
 
-    [HarmonyPatch(typeof(MountedCargo), nameof(MountedCargo.ActivateCargoVehicle))]
+    // A carried unit is spawned as it leaves the bay (CarriedUnit.Deploy) and handed to one of
+    // these four with the aircraft it came out of. Postfixes, so the hold the game sets on it comes
+    // first and the run's own orders win.
+    [HarmonyPatch(typeof(GroundVehicle), nameof(GroundVehicle.DeployFromRamp))]
     [HarmonyPostfix]
-    private static void ActivateCargoVehiclePostfix(
-        MountedCargo __instance,
-        Unit cargoUnit)
+    private static void VehicleRampPostfix(GroundVehicle __instance, Unit ownerUnit)
     {
-        if (__instance.attachedUnit is Aircraft aircraft && cargoUnit != null)
+        NotifyDeployed(ownerUnit, __instance);
+    }
+
+    [HarmonyPatch(typeof(GroundVehicle), nameof(GroundVehicle.RpcAirdrop))]
+    [HarmonyPostfix]
+    private static void VehicleAirdropPostfix(GroundVehicle __instance, Unit ownerUnit)
+    {
+        NotifyDeployed(ownerUnit, __instance);
+    }
+
+    [HarmonyPatch(typeof(Container), nameof(Container.DeployFromRamp))]
+    [HarmonyPostfix]
+    private static void ContainerRampPostfix(Container __instance, Unit parentUnit)
+    {
+        NotifyDeployed(parentUnit, __instance);
+    }
+
+    [HarmonyPatch(typeof(Container), nameof(Container.RpcAirdrop))]
+    [HarmonyPostfix]
+    private static void ContainerAirdropPostfix(Container __instance, Unit parentUnit)
+    {
+        NotifyDeployed(parentUnit, __instance);
+    }
+
+    private static void NotifyDeployed(Unit carrier, Unit cargoUnit)
+    {
+        if (carrier is Aircraft aircraft && cargoUnit != null && cargoUnit.IsServer)
         {
             CommanderSupplyHeliService.NotifyCargoActivated(aircraft, cargoUnit);
         }
@@ -111,13 +186,13 @@ internal static class CommanderSupplyHeliPatches
     [HarmonyPrefix]
     private static void HeloAutoAimPrefix(
         AutopilotHelo __instance,
-        GlobalPosition destination,
+        GlobalPosition toDestination,
         ref float altitudeHold,
         bool followTerrain)
     {
         CommanderSupplyHeliService.PrepareAssignedTerrainFlight(
             __instance,
-            destination,
+            toDestination,
             ref altitudeHold,
             followTerrain);
     }
@@ -129,13 +204,13 @@ internal static class CommanderSupplyHeliPatches
     [HarmonyPrefix]
     private static void TiltwingAutoAimPrefix(
         AutopilotTiltwing __instance,
-        GlobalPosition destination,
+        GlobalPosition toDestination,
         ref float altitudeHold,
         bool followTerrain)
     {
         CommanderSupplyHeliService.PrepareAssignedTerrainFlight(
             __instance,
-            destination,
+            toDestination,
             ref altitudeHold,
             followTerrain);
     }

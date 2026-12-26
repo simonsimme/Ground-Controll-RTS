@@ -51,7 +51,7 @@ internal sealed partial class CommanderEconomyService
 
         // The enrichment plant is the warhead factory; it is priced for what it makes, not its value.
         Factory? factory = definition.unitPrefab == null ? null : definition.unitPrefab.GetComponentInChildren<Factory>(true);
-        if (factory != null && factory.factoryType == Factory.FactoryType.Nukes)
+        if (factory != null && IsWarheadPrefab(factory, definition))
         {
             return Mathf.Max(0f, CommanderSettings.EnrichmentPlantCost);
         }
@@ -73,6 +73,7 @@ internal sealed partial class CommanderEconomyService
             {
                 "Helipad" => 100f,
                 "Medium Aircraft Hangar" => 750f,
+                "Large Aircraft Hangar" => 1000f,
                 "Hardened Aircraft Shelter" => 500f,
                 _ => Mathf.Max(MinimumStructureCost, definition.value * Mathf.Max(0f, CommanderSettings.BuildingCostMultiplier)),
             },
@@ -148,6 +149,13 @@ internal sealed partial class CommanderEconomyService
         return false;
     }
 
+    /// <summary>Map set pieces that make no sense to build: the dam and the underground hangars.</summary>
+    private static bool IsHiddenFromCatalog(BuildingDefinition definition)
+    {
+        string name = definition.unitName ?? string.Empty;
+        return name == "Baftan Dam" || name.Contains("Underground");
+    }
+
     /// <summary>
     /// The catalogue is the encyclopedia minus the buildings that already have their own button, so a
     /// player cannot buy the refinery prefab here and wonder why it pays no income. That is *every*
@@ -186,7 +194,8 @@ internal sealed partial class CommanderEconomyService
                 || ReferenceEquals(candidate, mine)
                 || ReferenceEquals(candidate, fuelExchange)
                 || ReferenceEquals(candidate, gasTerminal)
-                || IsFactoryPrefab(candidate))
+                || IsFactoryPrefab(candidate)
+                || IsHiddenFromCatalog(candidate))
             {
                 continue;
             }
@@ -227,21 +236,21 @@ internal sealed partial class CommanderEconomyService
         CommanderSupplyStoreService.Instance?.EmptyNewStore(unit);
 
         if (unit.TryGetComponent(out Factory builtFactory)
-            && builtFactory.factoryType == Factory.FactoryType.Nukes)
+            && IsWarheadPrefab(builtFactory, definition))
         {
             // The nuclear enrichment plant. Its own prefab says which kind of plant it is, so ask
             // that rather than the FACTORY button: handing it the button's selected vehicle is what
             // had an enrichment plant turning out main battle tanks
             // (CommanderEconomyServiceEnrichment.cs). No factory level either - the warhead line has
             // no batch size to upgrade.
-            builtFactory.SetFactory(NuclearWarheadProduction, WarheadProductionSeconds);
+            StartFactory(builtFactory, NuclearWarheadProduction, WarheadProductionSeconds);
             StatusText = $"{GetStructureLabel(definition)} built, enriching one warhead every "
                 + $"{WarheadProductionSeconds / 60f:0.#} min.";
             ReportWarheadStorage(hq);
         }
         else if (builtFactory != null && production != null)
         {
-            builtFactory.SetFactory(production.jsonKey, FactoryProductionSeconds);
+            StartFactory(builtFactory, production.jsonKey, FactoryProductionSeconds);
             factoryLevels[unit] = 1;
             StatusText = $"{GetStructureLabel(definition)} built, producing "
                 + $"{CommanderGameAccess.GetVehicleLabel(production)}.";

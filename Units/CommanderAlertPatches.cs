@@ -31,7 +31,7 @@ internal static class CommanderAlertPatches
         CommanderEconomyService.NoteHiredBaseHit(__instance);
     }
 
-    [HarmonyPatch(typeof(Unit), nameof(Unit.ReportKilled))]
+    [HarmonyPatch(typeof(Unit), nameof(Unit.ReportKilled), new[] { typeof(KillCause) })]
     [HarmonyPostfix]
     private static void ReportKilledPostfix(Unit __instance, System.Collections.Generic.Dictionary<PersistentID, float>? ___damageCredit)
     {

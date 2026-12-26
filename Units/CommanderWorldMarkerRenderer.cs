@@ -19,6 +19,7 @@ internal sealed class CommanderWorldMarkerRenderer
     private static readonly Color LosingBaseColor = new(1f, 0.3f, 0.3f, 0.98f);
     private static readonly Color RepairColor = new(0.45f, 0.95f, 1f, 0.95f);
     private static readonly Color ResupplyColor = new(0.45f, 0.8f, 1f, 0.85f);
+    private static readonly Color LzLineColor = new(0.35f, 0.9f, 0.42f, 0.9f);
 
     private static readonly System.Text.StringBuilder CaptureBar = new();
 
@@ -41,6 +42,7 @@ internal sealed class CommanderWorldMarkerRenderer
     private readonly List<CommanderSamSiteAnalyzerService.SiteCandidate> samSiteProposals = new();
     private readonly List<CommanderCaptureService.CaptureTarget> captureTargets = new();
     private readonly List<GlobalPosition> slingZones = new();
+    private readonly List<GlobalPosition> dropLines = new();
 
     internal CommanderWorldMarkerRenderer(
         CommanderSelectionService selectionService,
@@ -143,6 +145,20 @@ internal sealed class CommanderWorldMarkerRenderer
         if (supplyHeliService.AwaitingTargetSelection)
         {
             DrawCursorMarker("LZ", new Color(0.35f, 0.9f, 0.42f, 0.95f));
+
+            // A LINE drop with its start clicked: the line follows the cursor until the end is clicked.
+            if (!IsSceneHiddenByMap
+                && supplyHeliService.TryGetArmedLineStart(out GlobalPosition lineStart)
+                && CommanderGameAccess.TryRaycastWorldPosition(Input.mousePosition, out GlobalPosition lineEnd))
+            {
+                // With the window's LZ markers on, the clicked start is already among them.
+                if (!supplyWindowVisible)
+                {
+                    DrawMarker(camera, lineStart, "LZ", LzLineColor);
+                }
+
+                DrawLzLine(camera, lineStart, lineEnd);
+            }
         }
 
         // Sling lifts get the same green LZ an air transport shows, for every lift, in the 3D view
@@ -203,6 +219,15 @@ internal sealed class CommanderWorldMarkerRenderer
         {
             DrawMarker(camera, deliveryTargets[i], "LZ", new Color(0.35f, 0.9f, 0.42f, 0.9f));
         }
+
+        if (!IsSceneHiddenByMap)
+        {
+            supplyHeliService.CopyActiveDropLines(dropLines);
+            for (int i = 0; i + 1 < dropLines.Count; i += 2)
+            {
+                DrawLzLine(camera, dropLines[i], dropLines[i + 1]);
+            }
+        }
     }
 
     /// <summary>
@@ -229,7 +254,7 @@ internal sealed class CommanderWorldMarkerRenderer
 
             int whole = Mathf.CeilToInt(seconds);
             string label = $"REPAIRING  {whole / 60}:{whole % 60:00}";
-            GlobalPosition above = building.startPosition + (Vector3.up * (building.definition.height + 10f));
+            GlobalPosition above = CommanderGameAccess.GetSpawnPosition(building) + (Vector3.up * (building.definition.height + 10f));
             DrawWorldPoint(camera, above, label, RepairColor, 30f);
         }
     }
@@ -397,7 +422,7 @@ internal sealed class CommanderWorldMarkerRenderer
         CommanderTacticalMapService? map = CommanderTacticalMapService.Instance;
         if (DynamicMap.mapMaximized && map != null && map.TryWorldToMapScreen(position, out Vector2 mapPoint))
         {
-            CommanderUiTheme.DrawWorldMarker(CommanderUiScale.ScreenToGui(mapPoint), "LZ", LzColor, 18f);
+            CommanderUiTheme.DrawMapMarker(mapPoint, "LZ", LzColor, 18f);
         }
     }
 
@@ -541,7 +566,7 @@ internal sealed class CommanderWorldMarkerRenderer
 
             if (mapOpen && map != null && map.TryWorldToMapScreen(point, out Vector2 mapPoint))
             {
-                CommanderUiTheme.DrawWorldMarker(CommanderUiScale.ScreenToGui(mapPoint), label, LosingBaseColor, 24f);
+                CommanderUiTheme.DrawMapMarker(mapPoint, label, LosingBaseColor, 24f);
             }
         }
     }
@@ -604,7 +629,7 @@ internal sealed class CommanderWorldMarkerRenderer
                 return false;
             }
         }
-        else if (!moveService.TryGetOrder(unit, out waypoints, out index, out attackTarget))
+        else if (!moveService.TryGetDrawnOrder(unit, out waypoints, out index, out attackTarget))
         {
             return false;
         }
@@ -680,8 +705,8 @@ internal sealed class CommanderWorldMarkerRenderer
 
             if (mapOpen && map != null && map.TryWorldToMapScreen(routePoints[i], out Vector2 mapPoint))
             {
-                CommanderUiTheme.DrawWorldMarker(
-                    CommanderUiScale.ScreenToGui(mapPoint), label, routeColor, attackPoint ? 20f : 14f, distance);
+                CommanderUiTheme.DrawMapMarker(
+                    mapPoint, label, routeColor, attackPoint ? 20f : 14f, distance);
             }
         }
 
@@ -704,8 +729,16 @@ internal sealed class CommanderWorldMarkerRenderer
         CommanderTacticalMapService? map = CommanderTacticalMapService.Instance;
         if (DynamicMap.mapMaximized && map != null && map.TryWorldToMapScreen(routePoints[1], out Vector2 mapPoint))
         {
-            CommanderUiTheme.DrawWorldMarker(CommanderUiScale.ScreenToGui(mapPoint), label, color, 20f);
+            CommanderUiTheme.DrawMapMarker(mapPoint, label, color, 20f);
         }
+    }
+
+    private void DrawLzLine(Camera camera, GlobalPosition from, GlobalPosition to)
+    {
+        routePoints.Clear();
+        routePoints.Add(from);
+        routePoints.Add(to);
+        DrawRouteLines(camera, LzLineColor);
     }
 
     private void DrawRouteLines(Camera camera, Color color)
@@ -767,7 +800,7 @@ internal sealed class CommanderWorldMarkerRenderer
 
             if (mapOpen && map != null && map.TryWorldToMapScreen(target.HoldPoint, out Vector2 mapPoint))
             {
-                CommanderUiTheme.DrawWorldMarker(CommanderUiScale.ScreenToGui(mapPoint), label, color, 24f);
+                CommanderUiTheme.DrawMapMarker(mapPoint, label, color, 24f);
             }
         }
     }

@@ -2,7 +2,6 @@ using System.Collections.Generic;
 using System.Globalization;
 using HarmonyLib;
 using Mirage;
-using NuclearOption.Networking;
 using NuclearOption.SavedMission;
 using RoadPathfinding;
 using UnityEngine;
@@ -82,7 +81,7 @@ internal static class CommanderForwardBase
             return;
         }
 
-        ServerObjectManager? som = NetworkManagerNuclearOption.i?.ServerObjectManager;
+        ServerObjectManager? som = CommanderGameAccess.NetworkManager?.ServerObjectManager;
         Mission? mission = MissionManager.CurrentMission;
         if (som == null || mission == null)
         {
@@ -646,7 +645,7 @@ internal static class CommanderForwardBase
         airbase.SetDisabled(true);
         airbase.CurrentHQ?.RemoveAirbase(airbase);
         MissionManager.CurrentMission?.airbases.Remove(airbase.SavedAirbase);
-        ServerObjectManager? som = NetworkManagerNuclearOption.i?.ServerObjectManager;
+        ServerObjectManager? som = CommanderGameAccess.NetworkManager?.ServerObjectManager;
         if (som != null && airbase.Identity != null)
         {
             som.Destroy(airbase.Identity, true);

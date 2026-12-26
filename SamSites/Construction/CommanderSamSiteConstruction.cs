@@ -266,7 +266,7 @@ internal sealed partial class CommanderSamSiteService
         // than introducing a custom explosion that could diverge from Basegame.
         if (storedSupply > 500f && core.damageables.Count > 0)
         {
-            core.Damage(0, new DamageInfo(0f, 10000f, 10000f, 0f));
+            core.Damage(new DamageableIndex(0), new DamageInfo(0f, 10000f, 10000f, 0f));
         }
 
         if (!core.disabled)
@@ -385,7 +385,7 @@ internal sealed partial class CommanderSamSiteService
             return;
         }
 
-        NetworkManagerNuclearOption? manager = NetworkManagerNuclearOption.i;
+        NetworkManagerNuclearOption? manager = CommanderGameAccess.NetworkManager;
         if (manager?.ServerObjectManager != null)
         {
             manager.ServerObjectManager.Destroy(unit.Identity, !unit.Identity.IsSceneObject);
@@ -857,7 +857,7 @@ internal sealed partial class CommanderSamSiteService
             }
 
             bool stationary = cargo.rb == null
-                || (cargo.rb.velocity.sqrMagnitude < 0.25f && cargo.rb.angularVelocity.sqrMagnitude < 0.25f);
+                || (cargo.rb.linearVelocity.sqrMagnitude < 0.25f && cargo.rb.angularVelocity.sqrMagnitude < 0.25f);
             entry.StableSince = stationary
                 ? entry.StableSince < 0f ? Time.timeSinceLevelLoad : entry.StableSince
                 : -1f;
@@ -929,7 +929,7 @@ internal sealed partial class CommanderSamSiteService
         rearmer.AvailableForMission = false;
         rearmer.enabled = false;
         core.RpcUpdateRearmerCapacity(0f);
-        core.NetworkunitName = "SAM Site Supplies";
+        core.unitName = "SAM Site Supplies";
 
         HideCoreVisuals(core);
         AddSiteUnit(site, core);

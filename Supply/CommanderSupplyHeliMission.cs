@@ -1,7 +1,6 @@
 ﻿using System;
 using System.Collections;
 using System.Collections.Generic;
-using NuclearOption.Networking;
 using NuclearOption.SavedMission;
 using UnityEngine;
 
@@ -180,7 +179,6 @@ internal sealed partial class CommanderSupplyHeliService
     }
 
     private static void HoldLandingTimerWhileCargoProcesses(
-        AIHeloTransportState state,
         Aircraft aircraft,
         CargoMission mission)
     {
@@ -194,7 +192,7 @@ internal sealed partial class CommanderSupplyHeliService
             || mission.ReleasedCargoCount < mission.ExpectedCargoLoads;
         if (waitingForReleasedCargo || moreCargoAtThisLz || mission.CargoClearancePending)
         {
-            TouchedDownTimeField?.SetValue(state, 0f);
+            mission.HoldOnGroundUntil = Time.timeSinceLevelLoad + 1f;
         }
     }
 
@@ -280,7 +278,7 @@ internal sealed partial class CommanderSupplyHeliService
             if (cargo.rb != null)
             {
                 cargo.rb.MovePosition(position);
-                cargo.rb.velocity = Vector3.zero;
+                cargo.rb.linearVelocity = Vector3.zero;
                 cargo.rb.angularVelocity = Vector3.zero;
             }
             else
@@ -413,16 +411,11 @@ internal sealed partial class CommanderSupplyHeliService
     private static bool TryConsumeVirtualSamCargo(
         Aircraft aircraft,
         WeaponStation station,
-        MountedCargo cargo,
+        UnitCargo cargo,
         CargoMission mission,
         Pilot pilot)
     {
-        if (MountedCargoRemoveMethod == null)
-        {
-            return false;
-        }
-
-        float supply = GetCargoSupply(cargo.cargo);
+        float supply = cargo.shownDefinition != null ? GetCargoSupply(cargo.shownDefinition) : 0f;
         if (supply <= 0f)
         {
             return false;
@@ -442,10 +435,12 @@ internal sealed partial class CommanderSupplyHeliService
                 out _);
         }
 
-        aircraft.weaponManager.currentWeaponStation = station;
-        station.LaunchMount(aircraft, null!, default);
-        MountedCargoRemoveMethod.Invoke(cargo, null);
-        UnityEngine.Object.Destroy(cargo.gameObject);
+        // Taken out of the bay without spawning: the site's stock is the delivery. The dropped
+        // count is what a late joiner's copy of the aircraft unloads to match.
+        cargo.RemoveUnitsWithoutDeploy(1);
+        station.AccountAmmo();
+        station.Updated();
+        aircraft.AddDroppedCargo(station, (byte)station.Weapons.IndexOf(cargo), 1);
         mission.ReleasedCargoCount++;
         mission.ActivatedCargoCount++;
         mission.LastCargoReleasedAt = Time.timeSinceLevelLoad;
@@ -536,6 +531,47 @@ internal sealed partial class CommanderSupplyHeliService
         }
     }
 
+    /// <summary>The load will not go out this way: a drop becomes a landing, anything else keeps trying.</summary>
+    private static void GiveUpRefusedRelease(Aircraft aircraft, CargoMission mission)
+    {
+        mission.RefusedReleases = 0;
+        CommanderPlugin.Log.LogInfo(
+            $"{CommanderGameAccess.GetUnitLabel(aircraft)} could not release a load "
+                + (mission.Airdrop || mission.Rope ? "in flight; landing it instead." : "where it is; trying again."));
+        if (mission.Airdrop || mission.Rope)
+        {
+            mission.Airdrop = false;
+            mission.Rope = false;
+            RestartCargoApproach(mission);
+        }
+    }
+
+    /// <summary>Keeps the helicopter down until the last soldiers are off the ramp.</summary>
+    private static IEnumerator WaitForSoldiersToClear(Aircraft aircraft, CargoMission mission)
+    {
+        const float clearMeters = 60f;
+        float timeout = Time.timeSinceLevelLoad + 60f;
+        bool leaving = true;
+        while (leaving && aircraft != null && !aircraft.disabled && Time.timeSinceLevelLoad < timeout)
+        {
+            yield return new WaitForSeconds(1f);
+            leaving = false;
+            for (int i = 0; aircraft != null && i < UnitRegistry.allUnits.Count && !leaving; i++)
+            {
+                Unit unit = UnitRegistry.allUnits[i];
+                leaving = unit != null
+                    && CommanderInfantryService.IsLeavingAircraft(unit)
+                    && CommanderGameAccess.HorizontalDistance(unit.transform.position, aircraft.transform.position) < clearMeters;
+            }
+        }
+
+        mission.CargoClearancePending = false;
+        if (aircraft != null)
+        {
+            UpdateDeliveryCompleted(aircraft, mission);
+        }
+    }
+
     private static float GetCargoSupply(Unit cargo)
     {
         float supply = 0f;
@@ -575,7 +611,7 @@ internal sealed partial class CommanderSupplyHeliService
             && !cargo.disabled
             && Time.timeSinceLevelLoad < timeout
             && cargo.rb != null
-            && cargo.rb.velocity.sqrMagnitude > 1f)
+            && cargo.rb.linearVelocity.sqrMagnitude > 1f)
         {
             yield return new WaitForSeconds(0.5f);
         }
@@ -593,9 +629,9 @@ internal sealed partial class CommanderSupplyHeliService
 
     private static void DestroyCargoUnit(Unit cargo)
     {
-        if (cargo.Identity != null && NetworkManagerNuclearOption.i?.ServerObjectManager != null)
+        if (cargo.Identity != null && CommanderGameAccess.NetworkManager?.ServerObjectManager != null)
         {
-            NetworkManagerNuclearOption.i.ServerObjectManager.Destroy(
+            CommanderGameAccess.NetworkManager.ServerObjectManager.Destroy(
                 cargo.Identity,
                 !cargo.Identity.IsSceneObject);
         }
@@ -606,7 +642,7 @@ internal sealed partial class CommanderSupplyHeliService
         for (int i = 0; i < aircraft.weaponStations.Count; i++)
         {
             WeaponStation station = aircraft.weaponStations[i];
-            if (station != null && station.Cargo && station.WeaponInfo != null && station.WeaponInfo.cargo && HasDeployableCargo(station))
+            if (station != null && IsDeployStation(station) && HasDeployableCargo(station))
             {
                 aircraft.weaponManager.currentWeaponStation = station;
                 return true;
@@ -624,7 +660,7 @@ internal sealed partial class CommanderSupplyHeliService
         for (int stationIndex = 0; stationIndex < aircraft.weaponStations.Count; stationIndex++)
         {
             WeaponStation candidate = aircraft.weaponStations[stationIndex];
-            if (candidate == null || !candidate.Cargo)
+            if (candidate == null || !IsDeployStation(candidate))
             {
                 continue;
             }
@@ -646,6 +682,27 @@ internal sealed partial class CommanderSupplyHeliService
         return false;
     }
 
+    /// <summary>
+    /// A cargo bay, or a drop bay carrying a launchable unit such as the C-75's UCAVs
+    /// (<c>WeaponInfo.mountedUnit</c>) or a demolition bomb. The game's own transport AI drops the first two the same way.
+    /// </summary>
+    private static bool IsDeployStation(WeaponStation station)
+    {
+        return station.Cargo || IsDropBayStore(station.WeaponInfo);
+    }
+
+    /// <summary>
+    /// Released in flight over the drop point: a UCAV, or a demolition bomb (a free-fall bomb,
+    /// <c>bomb_demolition_internal</c>, which the C-75 hangs in its drop bays). Matched by name
+    /// because nothing else in <c>WeaponInfo</c> tells it from an ordinary bomb.
+    /// </summary>
+    private static bool IsDropBayStore(WeaponInfo? info)
+    {
+        return info != null
+            && (info.mountedUnit
+                || (info.bomb && (info.weaponName ?? string.Empty).IndexOf("demolition", StringComparison.OrdinalIgnoreCase) >= 0));
+    }
+
     private static bool HasDeployableCargo(Aircraft aircraft)
     {
         return CountDeployableCargo(aircraft) > 0;
@@ -657,7 +714,7 @@ internal sealed partial class CommanderSupplyHeliService
         for (int i = 0; i < aircraft.weaponStations.Count; i++)
         {
             WeaponStation station = aircraft.weaponStations[i];
-            if (station == null || !station.Cargo)
+            if (station == null || !IsDeployStation(station))
             {
                 continue;
             }
@@ -743,7 +800,10 @@ internal sealed partial class CommanderSupplyHeliService
         string supportSummary,
         bool useOtherAirfields,
         IReadOnlyList<GlobalPosition> targets,
-        bool followRoads = true)
+        bool followRoads = true,
+        string dropPlan = "",
+        float dropAltitudeMeters = 0f,
+        string flight = "")
     {
         if (CommanderNetwork.IsGuest)
         {
@@ -757,7 +817,10 @@ internal sealed partial class CommanderSupplyHeliService
                 useAirdrop,
                 useOtherAirfields,
                 targets,
-                followRoads);
+                followRoads,
+                dropPlan,
+                dropAltitudeMeters,
+                flight);
             return;
         }
 
@@ -785,7 +848,12 @@ internal sealed partial class CommanderSupplyHeliService
             supportSummary,
             useOtherAirfields,
             targets,
-            followRoads);
+            followRoads)
+        {
+            DropPlan = dropPlan,
+            DropAltitudeMeters = dropAltitudeMeters,
+            Flight = flight,
+        };
         Airbase? spawnAirbase = ResolveSpawnAirbase(request, hq!);
         if (spawnAirbase == null
             || IsSamHelipadBusy(request))
@@ -895,12 +963,15 @@ internal sealed partial class CommanderSupplyHeliService
         bool useAirdrop,
         bool useOtherAirfields,
         IReadOnlyList<GlobalPosition> targets,
-        bool followRoads)
+        bool followRoads,
+        string dropPlan,
+        float dropAltitudeMeters,
+        string flight)
     {
-        string[] keys = new string[cargoLoadout.weapons.Count];
+        string[] keys = new string[cargoLoadout.mounts.Count];
         for (int i = 0; i < keys.Length; i++)
         {
-            keys[i] = cargoLoadout.weapons[i]?.jsonKey ?? string.Empty;
+            keys[i] = cargoLoadout.WeaponAt(i)?.jsonKey ?? string.Empty;
         }
 
         List<string> args = new()
@@ -914,10 +985,18 @@ internal sealed partial class CommanderSupplyHeliService
             CommanderNetwork.Flag(useAirdrop),
             CommanderNetwork.Flag(useOtherAirfields),
             CommanderNetwork.Flag(followRoads),
+            dropPlan,
+            CommanderNetwork.Num(dropAltitudeMeters),
         };
         for (int i = 0; i < targets.Count; i++)
         {
             args.Add(CommanderNetwork.Position(targets[i]));
+        }
+
+        // After the points: a flight token is not a position, so an older host just skips it.
+        if (flight.Length > 0)
+        {
+            args.Add(flight);
         }
 
         if (CommanderNetwork.Forward("cargo", args.ToArray()) && CommanderNetwork.HostHasMod)
@@ -968,18 +1047,23 @@ internal sealed partial class CommanderSupplyHeliService
                     && WeaponChecker.MountAllowedHQ(mount, hq)
                     && WeaponChecker.MountAllowedAirbase(mount, airbase))
                 {
-                    loadout.weapons[i] = mount;
+                    loadout.SetWeapon(i, mount);
                     break;
                 }
             }
         }
 
         List<GlobalPosition> targets = new();
-        for (int i = 10; i < args.Length; i++)
+        string flight = string.Empty;
+        for (int i = 12; i < args.Length; i++)
         {
             if (CommanderNetwork.TryPosition(args, i, out GlobalPosition target))
             {
                 targets.Add(target);
+            }
+            else if (CommanderNetwork.Arg(args, i).StartsWith(GroupTokenPrefix, System.StringComparison.Ordinal))
+            {
+                flight = CommanderNetwork.Arg(args, i);
             }
         }
 
@@ -999,7 +1083,10 @@ internal sealed partial class CommanderSupplyHeliService
             string.Empty,
             CommanderNetwork.Bool(args, 8),
             targets,
-            CommanderNetwork.Bool(args, 9));
+            CommanderNetwork.Bool(args, 9),
+            CommanderNetwork.Arg(args, 10),
+            Mathf.Max(0f, CommanderNetwork.Float(args, 11)),
+            flight);
     }
 
     private bool IsSamHelipadBusy(QueuedCargoSpawn request)
@@ -1053,11 +1140,15 @@ internal sealed partial class CommanderSupplyHeliService
         CargoAircraftOption aircraftOption = request.Aircraft;
 
         // The cargo is paid on every launch, stocked airframe or not, like an AIR launch's munitions.
-        float cargoCost = IsSamSiteRun(request.SupportSummary) ? 0f : GetCargoCost(aircraftOption.Definition, request.Loadout);
+        float discount = CommanderEconomyService.TransportCostFactor(hq);
+        float cargoCost = IsSamSiteRun(request.SupportSummary) ? 0f : GetCargoCost(aircraftOption.Definition, request.Loadout) * discount;
         bool fromStock = hq.GetUnitSupply(aircraftOption.Definition) > 0;
-        float airframeCost = fromStock ? 0f : CommanderEconomyService.PriceOf(aircraftOption.Definition);
+        float airframePrice = CommanderEconomyService.PriceOf(aircraftOption.Definition) * discount;
+        float airframeCost = fromStock ? 0f : airframePrice;
         if (hq.factionFunds < airframeCost + cargoCost)
         {
+            DropFlightMember(hq, request.Flight);
+
             // Loud: from the queue this drops the run, long after the click that asked for it.
             FailLaunch(cargoCost > 0f
                 ? $"The faction cannot afford this supply aircraft and its {CommanderEconomyService.FundsLabel(cargoCost)} cargo."
@@ -1086,31 +1177,44 @@ internal sealed partial class CommanderSupplyHeliService
             request.Airdrop,
             request.SupportSummary,
             purchased,
-            purchased ? CommanderEconomyService.PriceOf(aircraftOption.Definition) : 0f,
+            purchased ? airframeCost : 0f,
             request.Targets,
             Time.unscaledTime + PendingSpawnTimeoutSeconds,
-            followRoads: request.FollowRoads);
+            followRoads: request.FollowRoads)
+        {
+            DropPlan = request.DropPlan,
+            DropAltitudeMeters = request.DropAltitudeMeters,
+            Flight = request.Flight,
+            AirframeValue = airframePrice,
+            CargoValue = cargoCost,
+        };
         pendingAircraftSpawns.Add(pendingSpawn);
 
         AircraftDefinition definition = aircraftOption.Definition;
         int liveryIndex = definition.aircraftParameters.GetRandomLiveryForFaction(hq.faction);
         Loadout loadout = CloneLoadout(request.Loadout);
 
-        Airbase.TrySpawnResult result = airbase.TrySpawnAircraft(
+        float fuel = CommanderAirCommandService.CapMercatorFuel(definition, CommanderAirCommandService.GetSafeFuelLevel(airbase, definition));
+
+        // Out of the hangar found free, not the field's first: that one can have a transport in its doors.
+        Hangar? hangar = PickFreeHangar(airbase, definition);
+        Airbase.TrySpawnResult result = hangar == null ? default : hangar.TrySpawnAircraft(
             null,
             definition,
             new LiveryKey(liveryIndex),
             loadout,
-            definition.aircraftParameters.DefaultFuelLevel);
+            null,
+            fuel);
 
         if (!result.Allowed)
         {
             NotifySamMissionFailed(request.SupportSummary);
+            DropFlightMember(hq, request.Flight);
             pendingAircraftSpawns.Remove(pendingSpawn);
             if (purchased)
             {
                 hq.ModifyUnitSupply(definition, -1);
-                hq.AddFunds(CommanderEconomyService.PriceOf(definition));
+                hq.AddFunds(airframeCost);
             }
 
             hq.AddFunds(cargoCost);
@@ -1124,6 +1228,7 @@ internal sealed partial class CommanderSupplyHeliService
             purchaseLabel += $" Cargo cost {CommanderEconomyService.FundsLabel(cargoCost)}.";
         }
 
+        cargoRunsSpawned++;
         SetStatus($"Spawned {aircraftOption.Label} with {request.CargoLabel}.{purchaseLabel}");
     }
 
@@ -1185,7 +1290,12 @@ internal sealed partial class CommanderSupplyHeliService
             ParseJacknifeSiteId(pending.SupportSummary),
             pending.OriginAirbase,
             pending.NavalTarget,
-            pending.FollowRoads);
+            pending.FollowRoads)
+        {
+            DropAltitudeMeters = pending.DropAltitudeMeters,
+            AirframeValue = pending.AirframeValue,
+            CargoValue = pending.CargoValue,
+        };
         assignedMissions[aircraft] = mission;
         int cachedRouteSiteId = mission.DepositSiteId >= 0
             ? mission.DepositSiteId
@@ -1231,16 +1341,32 @@ internal sealed partial class CommanderSupplyHeliService
         // drop is run from this service's own tick.
         mission.AssignedAt = Time.timeSinceLevelLoad;
         mission.FixedWing = !CommanderAirCommandService.IsRotaryAirframe(aircraft.definition);
+        mission.Rope = !mission.FixedWing && pending.DropPlan == RopePlanCode;
         if (mission.FixedWing)
         {
-            mission.Airdrop = true;
+            // Only the TRANSPORT window's LAND AT AIRFIELD lands one; every automatic run drops, as before.
+            mission.Airdrop = pending.DropPlan != LandPlanCode;
+            ApplyDropPlan(mission, pending.Targets, mission.Airdrop ? pending.DropPlan : string.Empty);
+        }
+
+        JoinFlight(mission, pending.Flight);
+        if (mission.Flight != null && CommanderGameAccess.IsFriendlyUnit(aircraft, CommanderGameAccess.GetLocalHq()))
+        {
+            CommanderSelectionService.PinMissionUnit(
+                aircraft,
+                "SUPPLY",
+                $"{(mission.Airdrop ? "Airdrop" : "Delivery")} {mission.FlightSlot + 1}/{mission.Flight.Size}: {pending.CargoLabel}");
+        }
+
+        if (mission.FixedWing)
+        {
             SteerFixedWingToLz(aircraft, mission);
         }
 
         // One line per run: which half of the feature has it and whether Air Command took it.
         CommanderPlugin.Log.LogInfo(
             $"Cargo run assigned: {CommanderGameAccess.GetUnitLabel(aircraft)} "
-                + $"({(mission.FixedWing ? "fixed-wing, airdrop" : "rotary")}, pilots "
+                + $"({(mission.FixedWing ? (mission.Airdrop ? "fixed-wing, airdrop" : "fixed-wing, lands at a field") : "rotary")}, pilots "
                 + $"{DescribePilotTypes(aircraft)}), cargo "
                 + $"{mission.CargoLabel}, LZ {CommanderGameAccess.HorizontalDistance(aircraft.transform.position, mission.Target.ToLocalPosition()) / 1000f:0.0} km, "
                 + (mission.FixedWing
@@ -1252,6 +1378,7 @@ internal sealed partial class CommanderSupplyHeliService
 
     private bool OverrideTransportTarget(AIHeloTransportState state)
     {
+        ownHoldState = null;
         Aircraft? aircraft = AircraftField?.GetValue(state) as Aircraft;
         if (aircraft == null
             || !assignedMissions.TryGetValue(aircraft, out CargoMission mission)
@@ -1267,26 +1394,27 @@ internal sealed partial class CommanderSupplyHeliService
 
         mission.LastTransportOverrideFixedTime = Time.fixedTime;
 
-        float lastCheck = LastLandingSpotCheckField?.GetValue(state) is float value ? value : 0f;
         bool routeNeedsUpdate = mission.RouteTransitActive
             || mission.ApproachRouteIndex < mission.ApproachRoute.Count;
-        if (Time.timeSinceLevelLoad - lastCheck < 3f && !routeNeedsUpdate)
+        if (mission.NavalTarget != null && !TrackNavalTarget(mission))
         {
-            return true;
+            return false;
         }
 
-        if (mission.NavalTarget != null)
-        {
-            return OverrideNavalSupplyTarget(state, aircraft, mission);
-        }
-
+        Pilot? pilot = PilotField?.GetValue(state) as Pilot;
         if (!TrySelectCargoStation(aircraft))
         {
-            if (PilotField?.GetValue(state) is Pilot unloadingPilot
-                && unloadingPilot.flightInfo.LastCargoDelivery > 0f)
+            if (mission.Boat || (mission.Rope && mission.ReleasedCargoCount > 0))
             {
-                LastLandingSpotCheckField?.SetValue(state, Time.timeSinceLevelLoad);
-                TimeWithoutMissionField?.SetValue(state, 0f);
+                // The bay is empty but the last soldiers are still on the ropes, or the boat is
+                // still under the tail: keep the hover.
+                state.stateDisplayName = mission.Boat ? "Boat launched" : "Roping soldiers down";
+                FlyAssignedDelivery(state, aircraft, mission);
+                return true;
+            }
+
+            if (pilot != null && pilot.flightInfo.LastCargoDelivery > 0f)
+            {
                 state.stateDisplayName = "Unloading cargo";
                 return true;
             }
@@ -1295,185 +1423,125 @@ internal sealed partial class CommanderSupplyHeliService
             return false;
         }
 
-        LastLandingSpotCheckField?.SetValue(state, Time.timeSinceLevelLoad);
-        TimeWithoutMissionField?.SetValue(state, 0f);
-        TransportModeField?.SetValue(state, AIHeloTransportState.TransportMode.LandSuppy);
-        state.stateDisplayName = $"Delivering {mission.CargoLabel}";
-
-        if (PilotField?.GetValue(state) is Pilot pilot)
+        // A flight member circles the rally behind the field until the flight is let go, then plans
+        // its delivery at once.
+        if (IsHoldingForFlight(mission))
         {
-            pilot.flightInfo.EnemyContact = true;
-        }
-
-        object? destination = TransportDestinationField?.GetValue(state);
-        if (destination == null)
-        {
-            return false;
-        }
-
-        bool intermediateRouteTarget = TryGetApproachRouteTarget(aircraft, mission, out GlobalPosition assignedTarget);
-        mission.RouteTransitActive = intermediateRouteTarget;
-        AirdropField?.SetValue(state, mission.Airdrop);
-        if (intermediateRouteTarget)
-        {
-            if (aircraft.autopilot is not AutopilotTiltwing)
+            if (TickFlightHold(aircraft, mission))
             {
-                assignedTarget = GetTurnAnticipationTarget(aircraft, mission, assignedTarget);
-                GlobalPosition aircraftPosition = aircraft.GlobalPosition();
-                Vector3 routeDirection = assignedTarget - aircraftPosition;
-                routeDirection.y = 0f;
-                if (routeDirection.sqrMagnitude > 1f)
-                {
-                    routeDirection.Normalize();
-                    assignedTarget = new GlobalPosition(
-                        aircraftPosition.x + (routeDirection.x * 10000f),
-                        assignedTarget.y,
-                        aircraftPosition.z + (routeDirection.z * 10000f));
-                }
+                state.stateDisplayName = "Forming up";
+                FlyRotaryRallyHold(state, aircraft, mission);
+                return true;
+            }
+
+            // Let go: off the hover the hold put it on, and plan the delivery now.
+            if (aircraft.IsAutoHoverEnabled())
+            {
+                aircraft.GetControlsFilter().SetAutoHover(false);
+            }
+
+            mission.LastTargetPlanAt = float.NegativeInfinity;
+        }
+
+        // The plan is redone once a second, the state's own pace for its 1 s check; flying it is
+        // every tick.
+        if (Time.timeSinceLevelLoad - mission.LastTargetPlanAt >= 1f || routeNeedsUpdate)
+        {
+            mission.LastTargetPlanAt = Time.timeSinceLevelLoad;
+            mission.Boat |= CarriesBoat(aircraft);
+            mission.SetDown = PlanAssignedTarget(aircraft, mission);
+            state.stateDisplayName = mission.NavalTarget != null
+                ? $"Supplying {CommanderGameAccess.GetUnitLabel(mission.NavalTarget)}"
+                : $"Delivering {mission.CargoLabel}";
+            if (pilot != null)
+            {
+                pilot.flightInfo.EnemyContact = true;
+            }
+        }
+
+        FlyAssignedDelivery(state, aircraft, mission);
+        return true;
+    }
+
+    /// <summary>
+    /// Flies to <see cref="CargoMission.SetDown"/> the way the state's own modes do: the private
+    /// <c>ManageLanding</c> owns height, auto-hover and gear, and <c>FixedUpdateState</c> then flies
+    /// <c>destination</c> at <c>targetAlt</c>, or hovers onto it once auto-hover is on.
+    /// </summary>
+    private void FlyAssignedDelivery(AIHeloTransportState state, Aircraft aircraft, CargoMission mission)
+    {
+        GlobalPosition setDown = mission.SetDown;
+        Vector3 toSetDown = setDown - aircraft.GlobalPosition();
+        toSetDown.y = 0f;
+        float distance = toSetDown.magnitude;
+
+        // A route leg is flown as if it were a drop: no auto-hover and no gear on the way past.
+        bool overflight = mission.Airdrop || mission.RouteTransitActive;
+        AirdropField?.SetValue(state, overflight);
+        if (mission.Airdrop && !mission.RouteTransitActive)
+        {
+            // The state's own drop run: line up on the zone, then hold the heading through it.
+            float offAxis = Vector3.Angle(aircraft.transform.forward, setDown - aircraft.GlobalPosition());
+            mission.DropRunActive = IsInDropRunIn(aircraft, mission, distance);
+            TargetAltField?.SetValue(state, mission.DropRunActive ? Mathf.Min(mission.DropAltitudeMeters, CommanderAirCommandService.MaxHeloAltitudeMeters) : RotaryAirdropHeightMeters);
+
+            // While a stick is going out, fly straight on. The first load goes out at closest
+            // approach, so the zone is behind a moment later, offAxis passes 15 and aiming back at
+            // it threw a Tarantula at 120 m/s into a half loop and roll mid-drop.
+            // Timed rather than counted, so a SET LZ after a partial drop still turns it round.
+            bool inStick = mission.LastCargoReleasedAt > 0f
+                && Time.timeSinceLevelLoad - mission.LastCargoReleasedAt < RotaryStickHoldSeconds;
+            bool lineUp = !inStick && (offAxis > 15f || distance < 1f);
+            Vector3 ahead = aircraft.transform.forward;
+            ahead.y = 0f;
+            StateDestinationField?.SetValue(
+                state,
+                lineUp ? setDown : aircraft.GlobalPosition() + (ahead.normalized * 10000f));
+            if (distance < RotaryAirdropReleaseMeters)
+            {
+                DeployNextAssignedCargo(state);
+            }
+
+            return;
+        }
+
+        mission.DropRunActive = false;
+        StateDestinationField?.SetValue(state, setDown);
+        if (mission.Boat && !mission.RouteTransitActive && distance < RopeTiltwingHoverMeters)
+        {
+            FlyBoatLaunch(state, aircraft, mission, distance);
+            return;
+        }
+
+        if (mission.Rope && !mission.RouteTransitActive && distance < RopeTiltwingHoverMeters && aircraft.autopilot is not (null or AutopilotHelo))
+        {
+            HoverOver(state, aircraft, setDown, Vector3.zero, RopeHoverMeters);
+            return;
+        }
+
+        if (aircraft.autopilot is AutopilotHelo)
+        {
+            // CommanderHeloFlight flies it down to the ground (TryFlyRun); auto-hover would take it back.
+            if (aircraft.IsAutoHoverEnabled())
+            {
+                aircraft.GetControlsFilter().SetAutoHover(false);
+            }
+
+            bool gear = !overflight && !mission.Rope && distance < 500f;
+            if (aircraft.gearDeployed != gear)
+            {
+                aircraft.SetGear(gear);
             }
         }
         else
         {
-            assignedTarget = mission.Target;
+            ManageLandingMethod?.Invoke(state, new object[] { distance });
         }
 
-        bool foundationLandingSearch = !intermediateRouteTarget && mission.FoundationSiteId >= 0;
-        if (foundationLandingSearch)
+        if (!mission.RouteTransitActive && !mission.Rope && !mission.Boat && distance < UnloadRadiusMeters && aircraft.radarAlt < UnloadRadarAltMeters && aircraft.speed < 10f)
         {
-            if (!mission.FoundationLandingSearchInitialized)
-            {
-                Vector3 approach = aircraft.GlobalPosition() - mission.Target;
-                approach.y = 0f;
-                if (approach.sqrMagnitude < 1f)
-                {
-                    approach = -aircraft.transform.forward;
-                    approach.y = 0f;
-                }
-
-                approach.Normalize();
-                assignedTarget = mission.Target + (approach * 120f);
-                DestinationLzField?.SetValue(destination, assignedTarget);
-                DestinationTouchdownField?.SetValue(destination, assignedTarget);
-                DestinationSlopeField?.SetValue(destination, 90f);
-                DestinationAttemptsField?.SetValue(destination, 0);
-                mission.FoundationLandingSearchInitialized = true;
-            }
-
-            UpdateTouchdownPointMethod?.Invoke(destination, new object[] { 300f, aircraft });
-            if (DestinationTouchdownField?.GetValue(destination) is GlobalPosition foundationTouchdown)
-            {
-                assignedTarget = foundationTouchdown;
-            }
+            DeployNextAssignedCargo(state);
         }
-
-        bool elevatedPlatformApproach = !intermediateRouteTarget
-            && mission.FoundationSiteId < 0
-            && (mission.DepositSiteId >= 0 || mission.JacknifeSiteId >= 0);
-        if (elevatedPlatformApproach && !mission.PlatformArrivalInitialized)
-        {
-            Vector3 awayFromPlatform = aircraft.GlobalPosition() - mission.Target;
-            awayFromPlatform.y = 0f;
-            if (awayFromPlatform.sqrMagnitude < 1f)
-            {
-                awayFromPlatform = -aircraft.transform.forward;
-                awayFromPlatform.y = 0f;
-            }
-
-            awayFromPlatform.Normalize();
-            float arrivalDistance = Mathf.Max(150f, aircraft.maxRadius * 5f);
-            const float arrivalClearance = 20f;
-            mission.PlatformArrivalPoint = new GlobalPosition(
-                mission.Target.x + (awayFromPlatform.x * arrivalDistance),
-                mission.Target.y + arrivalClearance,
-                mission.Target.z + (awayFromPlatform.z * arrivalDistance));
-            mission.PlatformArrivalInitialized = true;
-        }
-
-        if (elevatedPlatformApproach && !mission.PlatformArrivalReached)
-        {
-            float arrivalDistance = CommanderGameAccess.HorizontalDistance(
-                aircraft.transform.position,
-                mission.PlatformArrivalPoint.ToLocalPosition());
-            float heightAboveDeck = aircraft.GlobalPosition().y - mission.Target.y;
-            if (arrivalDistance <= 50f && heightAboveDeck >= 10f && aircraft.speed <= 25f)
-            {
-                mission.PlatformArrivalReached = true;
-            }
-            else
-            {
-                assignedTarget = mission.PlatformArrivalPoint;
-            }
-        }
-
-        if (elevatedPlatformApproach
-            && mission.PlatformArrivalReached
-            && !mission.PlatformApproachComplete)
-        {
-            const float deckClearance = 20f;
-            float horizontalDistance = CommanderGameAccess.HorizontalDistance(
-                aircraft.transform.position,
-                mission.Target.ToLocalPosition());
-            float heightAboveDeck = aircraft.GlobalPosition().y - mission.Target.y;
-            if (horizontalDistance <= 30f
-                && heightAboveDeck >= deckClearance * 0.6f
-                && aircraft.speed <= 20f)
-            {
-                mission.PlatformApproachComplete = true;
-            }
-            else
-            {
-                assignedTarget = new GlobalPosition(
-                    mission.Target.x,
-                    mission.Target.y + deckClearance,
-                    mission.Target.z);
-            }
-        }
-
-        DestinationValidMissionField?.SetValue(destination, true);
-        DestinationDropConditionsField?.SetValue(destination, false);
-        DestinationEnemyPositionField?.SetValue(destination, mission.Target);
-        if (!foundationLandingSearch)
-        {
-            DestinationLzField?.SetValue(destination, assignedTarget);
-        }
-
-        if (!mission.Initialized)
-        {
-            DestinationTouchdownField?.SetValue(destination, assignedTarget);
-            DestinationSlopeField?.SetValue(destination, 90f);
-            DestinationAttemptsField?.SetValue(destination, 0);
-            mission.Initialized = true;
-        }
-
-        // An airdrop aims at the exact click. The base game's touchdown search wanders up to 150 m
-        // looking for flat, clear ground to land on, which a drop that never lands has no use for.
-        if (intermediateRouteTarget || elevatedPlatformApproach || mission.Airdrop)
-        {
-            DestinationTouchdownField?.SetValue(destination, assignedTarget);
-            DestinationSlopeField?.SetValue(destination, 0f);
-        }
-        else if (!foundationLandingSearch)
-        {
-            UpdateTouchdownPointMethod?.Invoke(destination, new object[] { 150f, aircraft });
-            KeepTouchdownLevel(destination, aircraft, mission);
-        }
-
-        TransportDestinationField?.SetValue(state, destination);
-
-        // What the state is about to write here itself, one line into FixedUpdateState. It matters
-        // which of the two points this is: FixedUpdateState measures the distance that gates the
-        // descent off `destination` at the *top* of the tick, before it re-reads the touchdown
-        // point, and only lets its hover height fall once that reads under 20 m. The touchdown
-        // search wanders up to 150 m off the click looking for flat, clear ground, so writing the
-        // click here made every override pass read "still a long way to run", snap the hover back
-        // to 20 m and cancel the descent that had begun. The helicopter held over its zone and
-        // never put its load down until the player moved the LZ under it, which is the only thing
-        // that brought the two points back together.
-        GlobalPosition setDown = DestinationTouchdownField?.GetValue(destination) is GlobalPosition touchdown
-            ? touchdown
-            : assignedTarget;
-        StateDestinationField?.SetValue(state, setDown);
-        return true;
     }
 
     private void EndTargetOverrideForState(AIHeloTransportState state)
@@ -1483,6 +1551,7 @@ internal sealed partial class CommanderSupplyHeliService
             && mission.TargetOverrideActive)
         {
             mission.TargetOverrideActive = false;
+            ReleaseTouchdown(aircraft, mission);
 
             // From here the game's own transport logic owns the aircraft, and with cargo still
             // aboard it lands it at the nearest objective or enemy instead of the player's LZ.
@@ -1545,6 +1614,8 @@ internal sealed partial class CommanderSupplyHeliService
         }
 
         return mission.CargoClearancePending
+            || mission.Rope
+            || mission.Boat
             || (mission.LastCargoReleasedAt > 0f
                 && Time.timeSinceLevelLoad - mission.LastCargoReleasedAt < 8f);
     }
@@ -1658,7 +1729,7 @@ internal sealed partial class CommanderSupplyHeliService
         {
             Rigidbody? body = cargo.rb;
             bool stationary = body == null
-                || (body.velocity.sqrMagnitude < 0.25f && body.angularVelocity.sqrMagnitude < 0.25f);
+                || (body.linearVelocity.sqrMagnitude < 0.25f && body.angularVelocity.sqrMagnitude < 0.25f);
             if (stationary)
             {
                 if (stableSince < 0f)
@@ -1701,10 +1772,10 @@ internal sealed partial class CommanderSupplyHeliService
         }
 
         if (cargo != null
-            && NetworkManagerNuclearOption.i?.ServerObjectManager != null
+            && CommanderGameAccess.NetworkManager?.ServerObjectManager != null
             && cargo.Identity != null)
         {
-            NetworkManagerNuclearOption.i.ServerObjectManager.Destroy(
+            CommanderGameAccess.NetworkManager.ServerObjectManager.Destroy(
                 cargo.Identity,
                 !cargo.Identity.IsSceneObject);
         }
@@ -1728,7 +1799,7 @@ internal sealed partial class CommanderSupplyHeliService
             return true;
         }
 
-        HoldLandingTimerWhileCargoProcesses(state, aircraft, mission);
+        HoldLandingTimerWhileCargoProcesses(aircraft, mission);
 
         if (!mission.Airdrop && IsSamLogisticsMission(mission))
         {
@@ -1746,13 +1817,13 @@ internal sealed partial class CommanderSupplyHeliService
 
                 if (Time.timeSinceLevelLoad < mission.LandingUnloadAt)
                 {
-                    TouchedDownTimeField?.SetValue(state, 0f);
+                    mission.HoldOnGroundUntil = Time.timeSinceLevelLoad + 1f;
                     return true;
                 }
             }
             else if (!CloseCargoDoors(mission))
             {
-                TouchedDownTimeField?.SetValue(state, 0f);
+                mission.HoldOnGroundUntil = Time.timeSinceLevelLoad + 1f;
                 return true;
             }
         }
@@ -1802,21 +1873,61 @@ internal sealed partial class CommanderSupplyHeliService
 
         if (!mission.Airdrop
             && IsSamLogisticsMission(mission)
-            && cargoWeapon is MountedCargo mountedCargo
-            && !IsJacknifeCargoDefinition(mountedCargo.cargo)
-            && TryConsumeVirtualSamCargo(aircraft, station, mountedCargo, mission, pilot))
+            && cargoWeapon is UnitCargo unitCargo
+            && unitCargo.shownDefinition != null
+            && !IsJacknifeCargoDefinition(unitCargo.shownDefinition)
+            && TryConsumeVirtualSamCargo(aircraft, station, unitCargo, mission, pilot))
+        {
+            return true;
+        }
+
+        // Soldiers step out of a helicopter that stands still, never one still settling.
+        bool steppingOut = cargoWeapon is MountedUnit && !mission.Airdrop && !mission.HoverUnload && !mission.Rope;
+        if (steppingOut && !aircraft.IsLanded())
         {
             return true;
         }
 
         aircraft.weaponManager.currentWeaponStation = station;
-        cargoWeapon.Fire(aircraft, null!, aircraft.rb.velocity, station, default);
+        int loadsBefore = cargoWeapon.GetAmmoLoaded();
+        cargoWeapon.Fire(aircraft, null!, aircraft.rb.linearVelocity, station, default);
+
+        // UnitCargo.Fire only opens a shut bay, and ignores a release while the last load is still
+        // rolling out. Counted anyway, the release ran ahead of the loads that left, and a landed run
+        // waits for every counted release to roll clear: a Jackknife never came out. Try again shortly.
+        // Another mod can refuse a store too: soldiers without parachutes do not jump.
+        if (cargoWeapon is UnitCargo or MountedUnit && cargoWeapon.GetAmmoLoaded() >= loadsBefore)
+        {
+            mission.NextCargoReleaseAt = Time.timeSinceLevelLoad + 0.25f;
+            if (cargoWeapon is MountedUnit && ++mission.RefusedReleases >= MaxRefusedReleases)
+            {
+                GiveUpRefusedRelease(aircraft, mission);
+            }
+
+            return true;
+        }
+
+        mission.RefusedReleases = 0;
+
         station.UpdateLastFired(1);
         mission.ReleasedCargoCount++;
         mission.LastCargoReleasedAt = Time.timeSinceLevelLoad;
         pilot.flightInfo.LastCargoDelivery = Time.timeSinceLevelLoad;
         pilot.flightInfo.EnemyContact = true;
-        mission.NextCargoReleaseAt = Time.timeSinceLevelLoad + (mission.Airdrop ? 1.5f : 2.5f);
+        mission.NextCargoReleaseAt = Time.timeSinceLevelLoad + (mission.Airdrop ? 1.5f : steppingOut ? 0.5f : 2.5f);
+        if (cargoWeapon is MountedUnit)
+        {
+            // It is spawned outside the game's cargo code, so nothing reports it as out.
+            mission.ActivatedCargoCount++;
+            if (steppingOut && !HasDeployableCargo(aircraft))
+            {
+                mission.CargoClearancePending = true;
+                CommanderPlugin.Instance?.StartCoroutine(WaitForSoldiersToClear(aircraft, mission));
+            }
+
+            UpdateDeliveryCompleted(aircraft, mission);
+        }
+
         if (mission.Airdrop)
         {
             CommanderPlugin.Log.LogInfo(
@@ -1830,6 +1941,11 @@ internal sealed partial class CommanderSupplyHeliService
 
     private void HandleAircraftReturned(Aircraft aircraft)
     {
+        if (assignedMissions.TryGetValue(aircraft, out CargoMission returned))
+        {
+            returned.Returned = true;
+        }
+
         if (!assignedMissions.TryGetValue(aircraft, out CargoMission mission)
             || !mission.PurchasedWithFunds
             || mission.PurchaseRefunded
@@ -1964,6 +2080,11 @@ internal sealed partial class CommanderSupplyHeliService
                     failedMission.JacknifeSiteId);
             }
 
+            if (assignedMissions.TryGetValue(aircraft, out CargoMission lostMission))
+            {
+                lostMission.PayInsurance();
+            }
+
             assignedMissions.Remove(aircraft);
         }
     }
@@ -2016,8 +2137,26 @@ internal sealed partial class CommanderSupplyHeliService
 
         internal List<GlobalPosition> Targets { get; } = new();
 
+        /// <summary>The drop plan code and how many clicks it takes, fixed when LAUNCH was pressed.</summary>
+        internal string DropPlan { get; set; } = string.Empty;
+
+        internal float DropAltitudeMeters { get; set; }
+
+        internal int ClicksNeeded { get; set; } = 1;
+
+        /// <summary>Transports launched on these clicks as one flight.</summary>
+        internal int FlightSize { get; set; } = 1;
+
+        /// <summary>The load is a boat: the click is on water.</summary>
+        internal bool Boat { get; set; }
+
         internal string GetTargetPrompt()
         {
+            if (Boat)
+            {
+                return "Click the water to launch the boat on. The game's Cancel binding cancels.";
+            }
+
             string targetType = Airdrop ? "airdrop point" : "landing point";
             return $"Click a {targetType} in the 3D world. The game's Cancel binding cancels.";
         }
@@ -2079,6 +2218,13 @@ internal sealed partial class CommanderSupplyHeliService
         internal bool FollowRoads { get; }
 
         internal GlobalPosition Target => Targets[0];
+
+        internal string DropPlan { get; set; } = string.Empty;
+
+        internal float DropAltitudeMeters { get; set; }
+
+        /// <summary>The flight token when this run is one of several launched together, else empty.</summary>
+        internal string Flight { get; set; } = string.Empty;
     }
 
     private sealed class PendingAircraftSpawn
@@ -2141,6 +2287,18 @@ internal sealed partial class CommanderSupplyHeliService
 
         internal List<GlobalPosition> Targets { get; }
 
+        /// <summary>The airframe at what this run paid for it, stock or not: what Insurance Policy covers.</summary>
+        internal float AirframeValue { get; set; }
+
+        /// <summary>The cargo at what this run paid for it.</summary>
+        internal float CargoValue { get; set; }
+
+        internal string DropPlan { get; set; } = string.Empty;
+
+        internal float DropAltitudeMeters { get; set; }
+
+        internal string Flight { get; set; } = string.Empty;
+
         internal float ExpiresAt { get; }
 
         internal Ship? NavalTarget { get; }
@@ -2192,15 +2350,64 @@ internal sealed partial class CommanderSupplyHeliService
 
         internal FactionHQ Hq { get; }
 
-        internal GlobalPosition Target => DeliveryTargets[0];
+        /// <summary>The point being delivered to now: the first, or for a split drop plan the current one.</summary>
+        internal GlobalPosition Target => DeliveryTargets[Mathf.Clamp(DropLegIndex, 0, DeliveryTargets.Count - 1)];
 
         internal List<GlobalPosition> DeliveryTargets { get; }
+
+        /// <summary>Loads per delivery target for a split drop plan, 0 for "the rest"; empty for one point.</summary>
+        internal List<int> DropCounts { get; } = new();
+
+        /// <summary>The loads are spread from the first delivery target to the second.</summary>
+        internal bool DropLine { get; set; }
+
+        /// <summary>The drop plan point being flown to or dropped on.</summary>
+        internal int DropLegIndex { get; set; }
+
+        /// <summary>Loads aboard when the current point's first load went, -1 before. Counted from what
+        /// is aboard rather than from releases: a cargo bay ignores a release while a load still rolls out.</summary>
+        internal int DropLegStartLoads { get; set; } = -1;
+
+        /// <summary>When this run may release its next load.</summary>
+        internal float NextDropAt { get; set; }
+
+        /// <summary>A fixed-wing run that is not an airdrop lands here and unloads down the ramp.</summary>
+        internal Airbase? LandingField { get; set; }
 
         internal string CargoLabel { get; }
 
         internal bool HighTerrainClearance { get; }
 
         internal float TerrainClearanceMeters { get; }
+
+        /// <summary>The height an airdrop changes to on its run-in; 0 holds the cruise height through it.</summary>
+        internal float DropAltitudeMeters { get; set; }
+
+        /// <summary>Inside the run-in to the zone, where the drop height replaces the cruise height.</summary>
+        internal bool DropRunActive { get; set; }
+
+        /// <summary>A fixed-wing run's Air Command height when it entered the run-in, flown again after it.</summary>
+        internal float CruiseAltitudeMeters { get; set; }
+
+        /// <summary>Earliest time a fixed-wing run that went past its point is turned round again.</summary>
+        internal float NextPassAt { get; set; }
+
+        /// <summary>The Air Command height last given to a fixed-wing run, so the player's own change
+        /// to it in AIR MISSIONS is only overridden when the run moves between cruise and drop.</summary>
+        internal float AppliedAltitude { get; set; }
+
+        /// <summary>The flight this run was launched in, if any; see <see cref="TickFlightHold"/>.</summary>
+        internal TransportFlight? Flight { get; set; }
+
+        internal int FlightSlot { get; set; }
+
+        /// <summary>Where this member waits for the rest of its flight.</summary>
+        internal GlobalPosition RallyPoint { get; set; }
+
+        internal bool AtRally { get; set; }
+
+        /// <summary>Let go from the rally: from here on it is an ordinary run.</summary>
+        internal bool FlightReleased { get; set; }
 
         /// <summary>Fly-by delivery rather than a touchdown. The SET LZ button toggles it in flight.</summary>
         internal bool Airdrop { get; set; }
@@ -2250,6 +2457,13 @@ internal sealed partial class CommanderSupplyHeliService
 
         internal bool PurchaseRefunded { get; set; }
 
+        internal float AirframeValue { get; set; }
+
+        internal float CargoValue { get; set; }
+
+        /// <summary>Landed home and went back into stock: not a loss.</summary>
+        internal bool Returned { get; set; }
+
         internal bool Initialized { get; set; }
 
         internal bool TargetOverrideActive { get; set; } = true;
@@ -2259,6 +2473,9 @@ internal sealed partial class CommanderSupplyHeliService
         internal int ReleasedCargoCount { get; set; }
 
         internal float NextCargoReleaseAt { get; set; }
+
+        /// <summary>Releases in a row the store itself refused.</summary>
+        internal int RefusedReleases { get; set; }
 
         internal float LastCargoReleasedAt { get; set; }
 
@@ -2297,7 +2514,7 @@ internal sealed partial class CommanderSupplyHeliService
 
         internal float NextHoverClearanceAt { get; set; }
 
-        /// <summary>The touchdown <see cref="KeepTouchdownLevel"/> last judged, and its verdict.</summary>
+        /// <summary>The touchdown <see cref="FindLevelTouchdown"/> last judged, and its verdict.</summary>
         internal GlobalPosition CheckedTouchdown { get; set; }
 
         internal bool CheckedTouchdownLevel { get; set; }
@@ -2308,6 +2525,70 @@ internal sealed partial class CommanderSupplyHeliService
 
         internal bool HoverUnload { get; set; }
 
+        /// <summary>Soldiers go down ropes from a hover; see <see cref="TickRope"/>.</summary>
+        internal bool Rope { get; set; }
+
+        /// <summary>A boat goes into the water from a hover just above it; see <see cref="FlyBoatLaunch"/>.</summary>
+        internal bool Boat { get; set; }
+
+        /// <summary>Over its spot and on the way down to the water, or there.</summary>
+        internal bool BoatDescending { get; set; }
+
+        internal float NextBoatLogAt { get; set; }
+
+        /// <summary>What the boat hover adds to its height error to hold the ramp's tip over the water.</summary>
+        internal float BoatHoverTrim { get; set; }
+
+        /// <summary>When it came close enough to settle into that hover, negative while it has not.</summary>
+        internal float RopeSettlingSince { get; set; } = -1f;
+
         internal bool FollowRoads { get; }
+
+        /// <summary>When <see cref="SetDown"/> was last planned; the plan is redone once a second.</summary>
+        internal float LastTargetPlanAt { get; set; } = float.NegativeInfinity;
+
+        /// <summary>The point this run is flying to: a route leg, a platform point or the touchdown.</summary>
+        internal GlobalPosition SetDown { get; set; }
+
+        /// <summary>The touchdown search, see <see cref="PlanTouchdown"/>: its centre, best spot so far and that spot's slope.</summary>
+        internal GlobalPosition TouchdownCenter { get; set; }
+
+        internal GlobalPosition? Touchdown { get; set; }
+
+        internal float TouchdownSlope { get; set; } = 90f;
+
+        internal int TouchdownAttempts { get; set; }
+
+        /// <summary>The spot is booked as a drop zone with the faction, so other transports avoid it.</summary>
+        internal bool TouchdownBooked { get; set; }
+
+        /// <summary>
+        /// Unloading still wants the aircraft on the ground (doors, a SAM site's 30 s unload). Set a
+        /// second ahead on every check, so it lapses by itself once nothing asks for it.
+        /// </summary>
+        internal float HoldOnGroundUntil { get; set; }
+
+        /// <summary>
+        /// Insurance Policy, host: a run whose aircraft is gone without landing home pays back a share
+        /// of the airframe and of any cargo it had not delivered. A run that came home was refunded already.
+        /// </summary>
+        internal void PayInsurance()
+        {
+            if (Hq == null || !Hq.IsServer || Returned || Cancelled)
+            {
+                return;
+            }
+
+            float share = CommanderEconomyService.InsuranceShare(Hq);
+            float value = AirframeValue + (DeliveryCompleted ? 0f : CargoValue);
+            if (share <= 0f || value <= 0f)
+            {
+                return;
+            }
+
+            float payout = value * share;
+            Hq.AddFunds(payout);
+            CommanderPlugin.Log.LogInfo($"Insurance Policy paid {payout:0} for a lost {CargoLabel} run.");
+        }
     }
 }

@@ -119,7 +119,9 @@ internal static class CommanderTacticalMapPatches
             float zoomAxis = (wheel != 0f ? wheel : CommanderGameInput.GetAxis("Zoom View")) * 0.05f * CommanderSettings.MapZoomSpeed;
             if (zoomAxis != 0f)
             {
-                map.SetZoomLevel(Mathf.Clamp(map.mapScaleCenter.transform.localScale.x * (zoomAxis + 1f), 1f, 40f));
+                // The base game stops at 1, where the map just fills its frame; 0.3 lets the
+                // player pull back past the edges and see the whole theatre at once.
+                map.SetZoomLevel(Mathf.Clamp(map.mapScaleCenter.transform.localScale.x * (zoomAxis + 1f), 0.3f, 40f));
             }
 
             // Screen pixels per map unit, which is what the Basegame uses for its own cursor maths.
@@ -340,6 +342,24 @@ internal static class CommanderTacticalMapPatches
             }
 
             return CommanderTacticalMapService.Instance?.HandleMapKey() != true;
+        }
+    }
+
+    /// <summary>
+    /// The game creates an icon at the map's centre and leaves it there until <c>UpdateIcons</c>, which
+    /// does a fifth of the icons per frame, reaches it: every new unit flashed mid-map for a few frames.
+    /// </summary>
+    [HarmonyPatch(typeof(DynamicMap), "TrySpawnIcon")]
+    internal static class CommanderTacticalMapNewIconPatch
+    {
+        [System.Diagnostics.CodeAnalysis.SuppressMessage("CodeQuality", "IDE0051:Remove unused private members", Justification = "Harmony calls it.")]
+        private static void Postfix(DynamicMap __instance, bool __result, UnitMapIcon mapIconScript)
+        {
+            if (__result)
+            {
+                Transform mapImage = __instance.mapImage.transform;
+                mapIconScript.UpdateIcon(__instance.mapDisplayFactor, 1f / mapImage.localScale.x, mapImage, DynamicMap.mapMaximized);
+            }
         }
     }
 

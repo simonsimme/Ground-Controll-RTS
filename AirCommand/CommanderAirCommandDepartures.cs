@@ -5,8 +5,7 @@ using UnityEngine;
 namespace GroundControlRts;
 
 /// <summary>
-/// Getting a commanded aeroplane off a field it is standing on, one at a time.
-/// </summary>
+/// Getting a commanded aeroplane off a field it is standing on, one at a time.</summary>
 /// <remarks>
 /// <para>
 /// Capture landings park wherever the aeroplane stops, often on the runway. Releasing them all in
@@ -38,8 +37,7 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary>
     /// Never look less far ahead than this from the airframe's centre: a Cricket that got the wheel
-    /// back 9 m short of the dirt still ran wide onto it at 3 m/s, a Brawler at 16 m made the turn.
-    /// </summary>
+    /// back 9 m short of the dirt still ran wide onto it at 3 m/s, a Brawler at 16 m made the turn.</summary>
     private const float TaxiDirtLookAheadMinMeters = 16f;
 
     /// <summary>Clearance beside and behind the airframe that must be free of buildings before the hangar hold lets go.</summary>
@@ -54,8 +52,7 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary>
     /// The game's taxi runs past 15 m/s on straights and its spacing check is too slow to stop a
-    /// follower in time.
-    /// </summary>
+    /// follower in time.</summary>
     private const float TaxiStraightSpeed = 8f;
 
     private const float TaxiFollowScanMeters = 100f;
@@ -117,11 +114,63 @@ internal sealed partial class CommanderAirCommandService
     private const float LineUpPivotDegreesPerSecond = 30f;
     private const float LineUpDoneDegrees = 5f;
 
+    /// <summary>
+    /// A misaligned aeroplane rolls on to within this of the centreline before it pivots. The taxi
+    /// hands over 12 m from the threshold, measured to the origin, so a C-75 coming in from a side
+    /// taxiway turned at the runway's edge, half its span over the grass, and crashed on the roll.</summary>
+    private const float LineUpCentreMeters = 3f;
+    private const float LineUpCreepSpeed = 3f;
+
+    /// <summary>Takeoff boosters wait until nose and motion are this close to the runway heading.</summary>
+    private const float BoosterAlignDegrees = 5f;
+
+    /// <summary>20 km/h in m/s: takeoff boosters wait until the roll is under way.</summary>
+    private const float BoosterMinSpeed = 20f / 3.6f;
+
+    /// <summary>
+    /// The takeoff roll steers at a point on the centreline this many seconds of speed ahead, never
+    /// nearer than <see cref="TakeoffAimMinMeters"/>. The base game's fixed 50 m is a second away at
+    /// 50 m/s and its runway steering saturates at about 7 degrees of error, so a heavy C-75 with
+    /// its boosters lit swung from one edge of the strip to the other and crashed.</summary>
+    private const float TakeoffAimSeconds = 4f;
+    private const float TakeoffAimMinMeters = 150f;
+
+    /// <summary>Below this the base game's own 50 m aim point is left alone: it is what lines it up.</summary>
+    private const float TakeoffAimFromSpeed = 10f;
+
+    /// <summary>
+    /// The takeoff roll pulls the nose up from this fraction of the type's takeoff speed, to
+    /// <see cref="RotateNoseUpDegrees"/>. The base game's pitch loop barely moves a heavy aeroplane on
+    /// its wheels: every C-75 left Agrapol's 2308 m runway on its wheels at 82-84 m/s, nose 1-2
+    /// degrees up, against a takeoff speed of 80. A player rotates and is off in
+    /// two thirds of that. Tuning knobs.</summary>
+    private const float RotateFromTakeoffSpeed = 0.8f;
+    private const float RotateNoseUpDegrees = 10f;
+    private const float RotatePerDegree = 0.15f;
+    private const float RotateDampPerDegreePerSecond = 0.15f;
+
+    /// <summary>
+    /// Every C-75 spawns with half tanks, the player's included.
+    /// On full tanks it weighed 420-460 t and ran off the end of Agrapol's 2.3 km runway.</summary>
+    private const float MercatorSpawnFuel = 0.5f;
+
+    private static readonly HarmonyLib.AccessTools.FieldRef<Airbase.Runway, List<Airbase.Runway>?> CrossingRunwaysRef =
+        HarmonyLib.AccessTools.FieldRefAccess<Airbase.Runway, List<Airbase.Runway>?>("crossingRunways");
+
     private static readonly HarmonyLib.AccessTools.FieldRef<AIPilotTakeoffState, Airbase.Runway.RunwayUsage?> TakeoffRunwayRef =
         HarmonyLib.AccessTools.FieldRefAccess<AIPilotTakeoffState, Airbase.Runway.RunwayUsage?>("runwayUsage");
 
     private static readonly HarmonyLib.AccessTools.FieldRef<AIPilotTakeoffState, bool> StartedTakeoffRunRef =
         HarmonyLib.AccessTools.FieldRefAccess<AIPilotTakeoffState, bool>("startedTakeoffRun");
+
+    private static readonly HarmonyLib.AccessTools.FieldRef<MountedJATO, Transform?> ThrustTransformRef =
+        HarmonyLib.AccessTools.FieldRefAccess<MountedJATO, Transform?>("thrustTransform");
+
+    private static readonly HarmonyLib.AccessTools.FieldRef<MountedJATO, float> BurnTimeRef =
+        HarmonyLib.AccessTools.FieldRefAccess<MountedJATO, float>("burnTime");
+
+    private static readonly HarmonyLib.AccessTools.FieldRef<MountedJATO, float> JatoThrustRef =
+        HarmonyLib.AccessTools.FieldRefAccess<MountedJATO, float>("thrust");
 
     private static readonly HarmonyLib.AccessTools.FieldRef<AIPilotTakeoffState, Airbase?> TakeoffAirbaseRef =
         HarmonyLib.AccessTools.FieldRefAccess<AIPilotTakeoffState, Airbase?>("airbase");
@@ -144,6 +193,9 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary>Aircraft being pivoted onto the runway heading right now.</summary>
     private static readonly HashSet<Aircraft> LineUpTurns = new();
+
+    /// <summary>Aeroplanes already logged rolling onto the centreline, so the line is said once.</summary>
+    private static readonly HashSet<Aircraft> LineUpCreeps = new();
 
     private static readonly Dictionary<Airbase, Aircraft> Departing = new();
     private static readonly Dictionary<Airbase, float> DepartingSince = new();
@@ -191,12 +243,15 @@ internal sealed partial class CommanderAirCommandService
     private static readonly HashSet<Aircraft> LineUpDepartures = new();
     private static readonly List<Aircraft> StaleScratch = new();
 
+    /// <summary>The AI aeroplane whose takeoff frame is running now, and its runway; null outside one.</summary>
+    private static Aircraft? rollingTakeoff;
+    private static Airbase.Runway.RunwayUsage rollingRunway;
+
     /// <summary>
     /// Called after every base-game taxi frame: caps an AI aeroplane that has not flown yet to walking
     /// pace out of the hangar and through turns, by braking when over the limit. Light airframes reach
     /// 7-8 m/s right out of the hangar and break the nose wheel in the first turn. The taxi to the stand
-    /// after landing gets the same caps. Steering, path and throttle stay the game's own.
-    /// </summary>
+    /// after landing gets the same caps. Steering, path and throttle stay the game's own.</summary>
     internal static void LimitTaxiSpeed(Pilot? pilot)
     {
         Aircraft? aircraft = pilot == null ? null : pilot.aircraft;
@@ -228,7 +283,7 @@ internal sealed partial class CommanderAirCommandService
             HangarHoldReleased.Remove(aircraft);
         }
 
-        float moved = outbound ? Vector3.Distance(aircraft.transform.position, aircraft.startPosition.ToLocalPosition()) : float.MaxValue;
+        float moved = outbound ? Vector3.Distance(aircraft.transform.position, CommanderGameAccess.GetSpawnPosition(aircraft).ToLocalPosition()) : float.MaxValue;
         bool nearHangar = outbound && Vector3.Distance(aircraft.transform.position, run.Origin) < TaxiHangarExitMeters;
 
         // The game holds the nose wheel straight for only the first 10 m, while wide jets are still in
@@ -306,8 +361,7 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary>
     /// One aeroplane at a time leaves a ship's deck; the rest stand on the brakes until it has gone.
-    /// Called before every base-game taxi frame; true skips that frame for an aeroplane that waits.
-    /// </summary>
+    /// Called before every base-game taxi frame; true skips that frame for an aeroplane that waits.</summary>
     /// <remarks>
     /// The game's taxi cannot share a deck: hangars sit side by side and runways cross, and each
     /// aeroplane books its runway at once, so they deadlock at the runway crossing. A waiting
@@ -391,8 +445,7 @@ internal sealed partial class CommanderAirCommandService
     /// <summary>
     /// Another aeroplane of the same side on the ground at this field and moving: one that landed
     /// (rolling out or taxiing in), or with <paramref name="inbound"/> false one taxiing out to the
-    /// runway. Dustbowl has one taxiway for both, and traffic in both directions at once met head on.
-    /// </summary>
+    /// runway. Dustbowl has one taxiway for both, and traffic in both directions at once met head on.</summary>
     internal static bool IsTaxiingAt(Airbase field, Aircraft asker, bool inbound, float nearAskerMeters = 0f, float minSpeed = 0f, Airbase.Runway? nearRunway = null)
     {
         if (field.center == null)
@@ -464,14 +517,148 @@ internal sealed partial class CommanderAirCommandService
             && !aircraft.pilots[0].flightInfo.HasTakenOff
             && TaxiOrigins.TryGetValue(aircraft, out (AIPilotTaxiState? Taxi, Vector3 Origin) run)
             && ReferenceEquals(run.Taxi, taxi)
-            && Vector3.Distance(run.Origin, aircraft.startPosition.ToLocalPosition()) > TaxiHangarExitMeters;
+            && Vector3.Distance(run.Origin, CommanderGameAccess.GetSpawnPosition(aircraft).ToLocalPosition()) > TaxiHangarExitMeters;
+    }
+
+    /// <summary>
+    /// Lights the rockets that push the aeroplane forward (JATO) once the base game's takeoff roll has
+    /// started. Nothing in the base game's AI ever fires a <c>WeaponInfo.jato</c> station: its only
+    /// caller is <c>WeaponManager.Fire</c>, the player's trigger. Host only.</summary>
+    internal static void FireTakeoffBoosters(AIPilotTakeoffState state, Pilot? pilot)
+    {
+        Aircraft? aircraft = pilot == null ? null : pilot.aircraft;
+        if (aircraft != null && aircraft.radarAlt <= 3f && StartedTakeoffRunRef(state) && IsStraightDownRunway(state, aircraft))
+        {
+            FireRocketStations(aircraft, pushForward: true);
+        }
+    }
+
+    /// <summary>
+    /// Rotates an AI aeroplane on its takeoff roll the way a player does: past
+    /// <see cref="RotateFromTakeoffSpeed"/> and still on its wheels, pull back to
+    /// <see cref="RotateNoseUpDegrees"/> of nose-up, damped on pitch rate. Runs after the base game's
+    /// frame, so it overrides that frame's pitch; once off the ground the base game climbs it out.
+    /// Pitch input is stick-forward positive (the cockpit stick tilts by <c>pitch</c> about its right
+    /// axis), so nose-up is negative. Not for ski jumps or thrust-vectoring airframes, whose own
+    /// takeoffs already work.</summary>
+    internal static void RotateOnTakeoffRoll(AIPilotTakeoffState state, Pilot? pilot)
+    {
+        Aircraft? aircraft = pilot == null ? null : pilot.aircraft;
+        if (aircraft == null
+            || aircraft.Player != null
+            || aircraft.radarAlt > 1f
+            || !StartedTakeoffRunRef(state))
+        {
+            return;
+        }
+
+        AircraftParameters parameters = aircraft.definition.aircraftParameters;
+        Airbase.Runway.RunwayUsage? usage = TakeoffRunwayRef(state);
+        if (parameters.verticalLanding
+            || aircraft.speed < parameters.takeoffSpeed * RotateFromTakeoffSpeed
+            || (usage.HasValue && usage.Value.Runway != null && usage.Value.Runway.SkiJump))
+        {
+            return;
+        }
+
+        Transform body = aircraft.transform;
+        float noseUp = Mathf.Asin(Mathf.Clamp(body.forward.y, -1f, 1f)) * Mathf.Rad2Deg;
+        float noseUpRate = -body.InverseTransformDirection(aircraft.rb.angularVelocity).x * Mathf.Rad2Deg;
+        float pull = ((RotateNoseUpDegrees - noseUp) * RotatePerDegree) - (noseUpRate * RotateDampPerDegreePerSecond);
+        ControlInputs inputs = aircraft.GetInputs();
+        inputs.pitch = -Mathf.Clamp(pull, -1f, 1f);
+    }
+
+    /// <summary>
+    /// Lights the rockets that push the aeroplane backward (the C-75's JAL, landing brakes) on the
+    /// landing rollout. Same flag as JATO, so which is which is the way the motor points.</summary>
+    internal static void FireLandingBrakeRockets(Aircraft? aircraft)
+    {
+        if (aircraft != null && aircraft.radarAlt <= 3f && aircraft.speed > 20f)
+        {
+            FireRocketStations(aircraft, pushForward: false);
+        }
+    }
+
+    /// <summary>
+    /// The FIRE button on a booster row: one loaded slot of that store per press, the forward ones
+    /// first, then the backward ones (the C-75's JAL). Holding the button empties them one by one.</summary>
+    internal static bool FireBoosters(Aircraft aircraft, string weaponKey)
+    {
+        return FireRocketStations(aircraft, pushForward: true, weaponKey, maxStations: 1) > 0
+            || FireRocketStations(aircraft, pushForward: false, weaponKey, maxStations: 1) > 0;
+    }
+
+    /// <summary>True when this jato station's motors push the aeroplane forward (JATO), false for
+    /// the C-75's JAL; both share <c>WeaponInfo.jato</c>.</summary>
+    internal static bool PushesForward(Aircraft aircraft, WeaponStation station)
+    {
+        for (int i = 0; i < station.Weapons.Count; i++)
+        {
+            if (station.Weapons[i] is MountedJATO motor && ThrustTransformRef(motor) is Transform thrust)
+            {
+                return Vector3.Dot(thrust.forward, aircraft.transform.forward) > 0f;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Marks an AI aeroplane's takeoff frame for <see cref="SteerTakeoffRoll"/>: rolling straight
+    /// down the runway, on the wheels, from 10 m/s. Past 70 % of takeoff speed the base game aims
+    /// 300 m ahead of the aeroplane itself, parallel to the runway, so an offset it picked up was
+    /// never taken out and the C-75 drifted toward the edge; the centreline
+    /// aim now holds to liftoff.</summary>
+    internal static void BeginTakeoffRollFrame(AIPilotTakeoffState state, Pilot? pilot)
+    {
+        rollingTakeoff = null;
+        Aircraft? aircraft = pilot == null ? null : pilot.aircraft;
+        Airbase.Runway.RunwayUsage? usage = TakeoffRunwayRef(state);
+        if (aircraft == null
+            || aircraft.Player != null
+            || !StartedTakeoffRunRef(state)
+            || aircraft.radarAlt > 1f
+            || aircraft.speed < TakeoffAimFromSpeed
+            || !usage.HasValue
+            || usage.Value.Runway == null
+            || usage.Value.Runway.SkiJump)
+        {
+            return;
+        }
+
+        rollingTakeoff = aircraft;
+        rollingRunway = usage.Value;
+    }
+
+    internal static void EndTakeoffRollFrame()
+    {
+        rollingTakeoff = null;
+    }
+
+    /// <summary>Prefix on <c>AutopilotPlane.AutoAim</c>; a no-op outside a marked takeoff frame.</summary>
+    internal static void SteerTakeoffRoll(AutopilotPlane autopilot, ref GlobalPosition destination)
+    {
+        Aircraft? aircraft = rollingTakeoff;
+        if (aircraft == null || !ReferenceEquals(autopilot.aircraft, aircraft))
+        {
+            return;
+        }
+
+        Vector3 along = rollingRunway.Runway.GetDirection(rollingRunway.Reverse).normalized;
+        Vector3 centre = rollingRunway.Runway.GetNearestPoint(aircraft.transform.position, extend: true);
+        float ahead = Mathf.Max(TakeoffAimMinMeters, aircraft.speed * TakeoffAimSeconds);
+
+        // Only the sideways aim is ours. The base game's aim past 70 % is 50 m up over 300 m, which
+        // is what asks for the climb; the same slope is kept so the pitch loop sees what it saw.
+        float rise = aircraft.speed > aircraft.definition.aircraftParameters.takeoffSpeed * 0.7f ? ahead / 6f : 0f;
+        destination = (centre + (along * ahead) + (Vector3.up * rise)).ToGlobalPosition();
     }
 
     /// <summary>
     /// Called before every base-game takeoff frame: an AI aeroplane that reaches its runway pointing
     /// well away from the takeoff direction is braked to a stop and turned on the spot, instead of
-    /// letting the takeoff state swing it round at taxi speed. True skips the base game's frame.
-    /// </summary>
+    /// letting the takeoff state swing it round at taxi speed. True skips the base game's frame.</summary>
     /// <remarks>
     /// Where the taxi route runs up the runway itself, the aeroplane reaches the threshold facing off
     /// the end. <c>AIPilotTakeoffState</c> then makes a wide U-turn at 5-6 m/s off the paved end.
@@ -546,6 +733,7 @@ internal sealed partial class CommanderAirCommandService
         if (runway.sqrMagnitude < 0.01f || offDegrees < (LineUpTurns.Contains(aircraft) ? LineUpDoneDegrees : LineUpTurnDegrees))
         {
             LineUpTurns.Remove(aircraft);
+            LineUpCreeps.Remove(aircraft);
             LinedUpSince.Remove(aircraft);
             return false;
         }
@@ -555,6 +743,11 @@ internal sealed partial class CommanderAirCommandService
             ControlInputs inputs = aircraft.GetInputs();
             inputs.throttle = 0f;
             inputs.brake = 1f;
+            return true;
+        }
+
+        if (!LineUpTurns.Contains(aircraft) && CreepOntoCentreline(aircraft, usage.Value.Runway, facing))
+        {
             return true;
         }
 
@@ -580,14 +773,14 @@ internal sealed partial class CommanderAirCommandService
         }
 
         LineUpTurns.Remove(aircraft);
+        LineUpCreeps.Remove(aircraft);
         LinedUpSince.Remove(aircraft);
         return false;
     }
 
     /// <summary>
     /// Called before every base-game takeoff frame: notes an AI aeroplane that has reached the end of
-    /// its runway without leaving the ground.
-    /// </summary>
+    /// its runway without leaving the ground.</summary>
     /// <remarks>
     /// <c>AIPilotTakeoffState</c> holds the nose nearly level, so an aeroplane only unsticks well past
     /// its authored <c>takeoffSpeed</c>, and <c>takeoffDistance</c> does not reflect the real roll.
@@ -637,8 +830,7 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary>
     /// Called before every pilot state change: hands back the runway registers the state being left
-    /// still holds, whenever the aeroplane is being taken out of the ground sequence altogether.
-    /// </summary>
+    /// still holds, whenever the aeroplane is being taken out of the ground sequence altogether.</summary>
     /// <remarks>
     /// <para>
     /// <c>Airbase.Runway</c> keeps <c>landingList</c> and <c>takeoffQueue</c>, and <c>LeaveState</c>
@@ -703,8 +895,7 @@ internal sealed partial class CommanderAirCommandService
     /// <summary>
     /// Called after the base game's own 5 s runway sweep: drops every landing-list and takeoff-queue
     /// entry whose aircraft is gone, wrecked, or (on the host, where AI pilots run) no longer in a
-    /// state that books the runway at all.
-    /// </summary>
+    /// state that books the runway at all.</summary>
     /// <remarks>
     /// <see cref="ReleaseRunwayReservations"/> only catches state changes. An airframe written off on
     /// the taxiway keeps its entry as a disabled object. The game only drops a disabled queue head in
@@ -758,8 +949,24 @@ internal sealed partial class CommanderAirCommandService
     /// it. The game holds departures while anything is on the landing list, which includes landers
     /// 5 km out or in the hold. Only a committed lander holds it now: rolling out, on final within
     /// 3 km, or going round low over the strip. The takeoff queue's order is kept, and
-    /// <see cref="MayTurnFinal"/> keeps the next lander off final while it rolls.
-    /// </summary>
+    /// <see cref="MayTurnFinal"/> keeps the next lander off final while it rolls.</summary>
+    /// <summary>
+    /// Any runway crossing this one with a landing on it. The game dropped its own check of this in
+    /// the Unity 6 update when non-parallel runways stopped all counting as crossing.</summary>
+    internal static bool CrossingRunwaysInUse(Airbase.Runway runway)
+    {
+        List<Airbase.Runway>? crossing = CrossingRunwaysRef(runway);
+        for (int i = 0; crossing != null && i < crossing.Count; i++)
+        {
+            if (crossing[i] != null && crossing[i].LandingsInProgress())
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     internal static bool MayDepartBeforeLanders(Airbase.Runway runway, Aircraft? aircraft)
     {
         if (aircraft == null
@@ -771,7 +978,7 @@ internal sealed partial class CommanderAirCommandService
             || aircraft.pilots[0].flightInfo.HasTakenOff
             || GetFlyingPilotType(aircraft) != Pilot.PilotType.Plane
             || IsLandingTrafficFor(runway, aircraft, groundOnly: false)
-            || runway.CrossingRunwaysInUse())
+            || CrossingRunwaysInUse(runway))
         {
             return false;
         }
@@ -785,8 +992,7 @@ internal sealed partial class CommanderAirCommandService
     /// Something on the pavement ahead, and nearer than <paramref name="withinMeters"/> along the
     /// runway counting how far it must still roll (<see cref="RollingLead"/>). The direction must be
     /// normalised: the runway's own is as long as the runway, and unnormalised a rollout never braked
-    /// for anyone ahead.
-    /// </summary>
+    /// for anyone ahead.</summary>
     internal static Aircraft? FindAircraftAhead(Airbase.Runway.RunwayUsage usage, Aircraft aircraft, float withinMeters = float.MaxValue)
     {
         Vector3 direction = usage.Runway.GetDirection(usage.Reverse).normalized;
@@ -829,6 +1035,11 @@ internal sealed partial class CommanderAirCommandService
         return false;
     }
 
+    internal static float CapMercatorFuel(AircraftDefinition definition, float fuel)
+    {
+        return CommanderSupplyHeliService.IsMercator(definition) ? Mathf.Min(fuel, MercatorSpawnFuel) : fuel;
+    }
+
     /// <summary>The fuel a resupply should fill this type to here: its standard load once it has run off this field's runway.</summary>
     internal static float GetSafeFuelLevel(Airbase? airbase, AircraftDefinition definition)
     {
@@ -836,9 +1047,133 @@ internal sealed partial class CommanderAirCommandService
     }
 
     /// <summary>
+    /// Fires every loaded jato station whose motors push the way asked, the way the player's trigger
+    /// does. Both directions share <c>WeaponInfo.jato</c>: firing every such station on the takeoff
+    /// roll lit the C-75's forward JAL against its JATO and it went nowhere.
+    /// Each motor fires once (<c>MountedJATO</c> keeps its own <c>fired</c> flag).</summary>
+    private static int FireRocketStations(Aircraft aircraft, bool pushForward, string? weaponKey = null, int maxStations = int.MaxValue)
+    {
+        int fired = 0;
+        if (!aircraft.IsServer)
+        {
+            return fired;
+        }
+
+        List<WeaponStation> stations = aircraft.weaponStations;
+        for (int i = 0; i < stations.Count && fired < maxStations; i++)
+        {
+            WeaponStation station = stations[i];
+            if (station?.WeaponInfo == null
+                || !station.WeaponInfo.jato
+                || station.Ammo <= 0
+                || (weaponKey != null && station.WeaponInfo.name != weaponKey)
+                || PushesForward(aircraft, station) != pushForward)
+            {
+                continue;
+            }
+
+            station.Fire(aircraft, null!);
+            station.AccountAmmo();
+            station.Updated();
+
+            // A refused Fire (weapon safety) leaves the ammunition, and this runs every physics step.
+            if (station.Ammo <= 0)
+            {
+                fired++;
+                float thrust = 0f;
+                float burn = 0f;
+                for (int w = 0; w < station.Weapons.Count; w++)
+                {
+                    if (station.Weapons[w] is MountedJATO motor)
+                    {
+                        thrust += JatoThrustRef(motor);
+                        burn = Mathf.Max(burn, BurnTimeRef(motor));
+                    }
+                }
+
+                CommanderPlugin.Log.LogInfo(
+                    $"{CommanderGameAccess.GetUnitLabel(aircraft)} fired its {(pushForward ? "takeoff" : "landing brake")} rockets "
+                        + $"({station.WeaponInfo.weaponName}, {station.Weapons.Count} motors, {thrust:0} N for {burn:0.0} s, "
+                        + $"mass {aircraft.GetMass():0} kg) at {aircraft.speed:0} m/s.");
+            }
+        }
+
+        return fired;
+    }
+
+    /// <summary>
+    /// The roll starts with the nose up to <see cref="LineUpTurnDegrees"/> off the runway and the
+    /// base game swings it straight on the move. Lit then, the boosters drove a C-75 off the side of
+    /// the strip, so they wait for the nose and the motion to point down it.</summary>
+    private static bool IsStraightDownRunway(AIPilotTakeoffState state, Aircraft aircraft)
+    {
+        // Already rolling forward on the pavement: lit at a standstill or
+        // still swinging onto the strip, the boosters fired before the aeroplane was ready to go.
+        Airbase.Runway.RunwayUsage? usage = TakeoffRunwayRef(state);
+        if (!usage.HasValue
+            || usage.Value.Runway?.Start == null
+            || aircraft.rb == null
+            || aircraft.speed < BoosterMinSpeed
+            || Vector3.Dot(aircraft.rb.linearVelocity, aircraft.transform.forward) <= 0f
+            || !usage.Value.Runway.AircraftOnRunway(aircraft))
+        {
+            return false;
+        }
+
+        Vector3 runway = usage.Value.Runway.GetDirection(usage.Value.Reverse);
+        runway.y = 0f;
+        Vector3 facing = aircraft.transform.forward;
+        facing.y = 0f;
+        if (runway.sqrMagnitude < 0.01f || Vector3.Angle(facing, runway) > BoosterAlignDegrees)
+        {
+            return runway.sqrMagnitude < 0.01f;
+        }
+
+        Vector3 moving = aircraft.rb.linearVelocity;
+        moving.y = 0f;
+        return Vector3.Angle(moving, runway) <= BoosterAlignDegrees;
+    }
+
+    /// <summary>
+    /// Rolls a stopped, misaligned aeroplane straight ahead toward the runway centreline at
+    /// <see cref="LineUpCreepSpeed"/>, tug-style like the pivot. Only while the nose points at the
+    /// centreline (within 60 degrees); never past it. True while it is still rolling on.</summary>
+    private static bool CreepOntoCentreline(Aircraft aircraft, Airbase.Runway runway, Vector3 facing)
+    {
+        Vector3 position = aircraft.transform.position;
+        Vector3 toCentre = runway.GetNearestPoint(position, extend: true) - position;
+        toCentre.y = 0f;
+        float off = toCentre.magnitude;
+        if (off <= LineUpCentreMeters || facing.sqrMagnitude < 0.01f)
+        {
+            return false;
+        }
+
+        Vector3 ahead = facing.normalized;
+        float closing = Vector3.Dot(ahead, toCentre / off);
+        if (closing < 0.5f)
+        {
+            return false;
+        }
+
+        if (LineUpCreeps.Add(aircraft))
+        {
+            CommanderPlugin.Log.LogInfo(
+                $"{CommanderGameAccess.GetUnitLabel(aircraft)} stopped {off:0} m off the runway centreline; "
+                    + "rolling onto it before turning.");
+        }
+
+        float step = Mathf.Min(LineUpCreepSpeed * Time.fixedDeltaTime, ((off - LineUpCentreMeters) / closing) + 0.01f);
+        CommanderGameAccess.MoveAircraft(aircraft, position + (ahead * step), aircraft.transform.rotation, Vector3.zero);
+        ControlInputs held = aircraft.GetInputs();
+        held.throttle = 0f;
+        held.brake = 1f;
+        return true;
+    }
+
+    /// <summary>
     /// Centre on the runway itself. <c>Runway.AircraftOnRunway</c> adds the aeroplane's radius, so a
-    /// taxi holding short at the edge counts, and it and the takeoff would each wait for the other.
-    /// </summary>
+    /// taxi holding short at the edge counts, and it and the takeoff would each wait for the other.</summary>
     private static bool IsOnPavement(Airbase.Runway runway, Aircraft aircraft)
     {
         Vector3 offset = runway.GetNearestPoint(aircraft.transform.position, extend: false) - aircraft.transform.position;
@@ -848,8 +1183,7 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary>
     /// A ship's deck, or a forward base: its aeroplanes leave one at a time. A forward base's hangars
-    /// face each other across one road, so two aircraft would otherwise brake for each other for good.
-    /// </summary>
+    /// face each other across one road, so two aircraft would otherwise brake for each other for good.</summary>
     private static bool TakesTurns(Airbase field)
     {
         return field.TryGetAttachedUnit(out _) || CommanderForwardBase.IsForwardBase(field);
@@ -858,8 +1192,7 @@ internal sealed partial class CommanderAirCommandService
     /// <summary>
     /// What an aeroplane takes its turn on. A forward base hangar with a strip of its own launches
     /// from it while another hangar launches from its own: one turn for the whole base held a shelter
-    /// jet on a separate road behind the medium hangar's.
-    /// </summary>
+    /// jet on a separate road behind the medium hangar's.</summary>
     private static object GetTurnKey(Airbase field, Aircraft aircraft)
     {
         return (CommanderForwardBase.IsForwardBase(field) ? CommanderForwardBase.GetHomeStrip(aircraft) : null) ?? (object)field;
@@ -878,8 +1211,7 @@ internal sealed partial class CommanderAirCommandService
     /// <summary>
     /// The aeroplane whose deck turn it is gives the turn to the next one after standing still for
     /// <see cref="DeckStuckSeconds"/>, and waits behind it. Whatever holds it (a lander on a crossing
-    /// runway, its nose against a neighbour) should not keep the whole deck on the brakes.
-    /// </summary>
+    /// runway, its nose against a neighbour) should not keep the whole deck on the brakes.</summary>
     private static void FreeStuckDeck(Aircraft aircraft, AIPilotTaxiState taxi)
     {
         Airbase? field = TaxiAirbaseRef(taxi);
@@ -923,8 +1255,7 @@ internal sealed partial class CommanderAirCommandService
     /// An aeroplane that has stood still on its way out for <see cref="TaxiWaitGiveUpSeconds"/> is
     /// lined up on the runway instead, or sent to stock if there is none. The game's <c>Wait()</c>
     /// zeroes both stuck timers, so it never gives up on its own (e.g. at crossing runways).
-    /// <see cref="FreeStuckDeck"/> handles ship decks.
-    /// </summary>
+    /// <see cref="FreeStuckDeck"/> handles ship decks.</summary>
     private static void GiveUpTaxiWait(Aircraft aircraft, AIPilotTaxiState taxi)
     {
         Airbase? field = TaxiAirbaseRef(taxi);
@@ -990,8 +1321,7 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary>
     /// The speed this taxiing aeroplane can still stop from short of whatever is ahead of it. The game's
-    /// once-a-second spacing check is too coarse. Rescanned four times a second per aeroplane.
-    /// </summary>
+    /// once-a-second spacing check is too coarse. Rescanned four times a second per aeroplane.</summary>
     private static float GetFollowingSpeed(Aircraft aircraft, AIPilotTaxiState? taxi)
     {
         if (Following.TryGetValue(aircraft, out (float NextAt, float Speed) cached) && Time.time < cached.NextAt)
@@ -1100,8 +1430,7 @@ internal sealed partial class CommanderAirCommandService
     /// <summary>
     /// Takes one entry out of a queue wherever it sits in it, leaving the rest in order. True if it
     /// was in there. The base game can only ever dequeue the head of a runway's takeoff queue, so an
-    /// entry left behind further down it blocks the strip the moment it reaches the front.
-    /// </summary>
+    /// entry left behind further down it blocks the strip the moment it reaches the front.</summary>
     private static bool RemoveFromQueue<T>(Queue<T>? queue, T entry)
         where T : class
     {
@@ -1246,8 +1575,7 @@ internal sealed partial class CommanderAirCommandService
     /// <summary>
     /// A hangar launch the mod did not start: rolling, lined up, or taxiing up to a threshold.
     /// <see cref="Departing"/> only holds the mod's own departures. A taxiing one only counts while
-    /// <paramref name="countTaxiing"/> is set, since waiting on parked taxiers can deadlock.
-    /// </summary>
+    /// <paramref name="countTaxiing"/> is set, since waiting on parked taxiers can deadlock.</summary>
     private static bool IsRunwayInUseByOthers(Airbase field, Aircraft aircraft, bool countTaxiing)
     {
         FactionHQ? hq = aircraft.NetworkHQ;
@@ -1357,8 +1685,7 @@ internal sealed partial class CommanderAirCommandService
     /// <summary>
     /// Whether this field has taxiways the base-game pathfinder can use. The taxi state asks
     /// <c>RoadNetwork.Exists()</c> for exactly this and falls back to driving straight at the
-    /// threshold when the answer is no, which on a highway strip means across the verge.
-    /// </summary>
+    /// threshold when the answer is no, which on a highway strip means across the verge.</summary>
     private static bool HasTaxiways(Airbase field)
     {
         RoadNetwork? network = field.GetTaxiNetwork();
@@ -1381,8 +1708,7 @@ internal sealed partial class CommanderAirCommandService
     /// <summary>
     /// Puts the aircraft at the start of the runway the game would give it for takeoff, pointing down
     /// it and stopped, after moving its own side's parked aircraft off that runway. False when the
-    /// field has no runway long enough, and the caller falls back to what it did before.
-    /// </summary>
+    /// field has no runway long enough, and the caller falls back to what it did before.</summary>
     private static bool TryLineUp(Aircraft aircraft, Airbase field)
     {
         Airbase.Runway.RunwayUsage? usage = field.GetTakeoffRunway(
@@ -1482,8 +1808,7 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary>
     /// The ground rescue's first answer: at a field its side holds, line the aircraft up and roll
-    /// again rather than lift it. False when there is no such field or runway.
-    /// </summary>
+    /// again rather than lift it. False when there is no such field or runway.</summary>
     private static bool TryRescueByLineUp(Aircraft aircraft)
     {
         FactionHQ? hq = aircraft.NetworkHQ;
@@ -1518,6 +1843,8 @@ internal sealed partial class CommanderAirCommandService
     private static void ResetDepartures()
     {
         LineUpTurns.Clear();
+        LineUpCreeps.Clear();
+        rollingTakeoff = null;
         Departing.Clear();
         DepartingSince.Clear();
         DepartureQueue.Clear();
@@ -1539,8 +1866,7 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary>
     /// No building collider around the airframe (wings and tail plus a margin) from a metre above its
-    /// origin up: it is out of the hangar and free to turn.
-    /// </summary>
+    /// origin up: it is out of the hangar and free to turn.</summary>
     private static bool IsClearOfBuildings(Aircraft aircraft, AircraftDefinition definition)
     {
         Transform t = aircraft.transform;

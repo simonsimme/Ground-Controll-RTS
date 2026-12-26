@@ -22,7 +22,7 @@ internal sealed partial class CommanderSamSiteAnalyzerService
     {
         LevelInfo? level = NetworkSceneSingleton<LevelInfo>.i;
         return level?.roadNetwork != null
-            && level.roadNetwork.TryGetNearestPoint(position, out GlobalPosition nearestRoad, out _)
+            && level.roadNetwork.TryGetNearestPoint(position, out GlobalPosition nearestRoad, out _, out _)
             && HorizontalSquareDistance(position, nearestRoad) <= maxDistance * maxDistance;
     }
 

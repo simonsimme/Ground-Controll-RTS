@@ -177,8 +177,9 @@ internal static class CommanderCameraPatches
     [HarmonyPatch(typeof(LevelInfo), "UpdateTimeOfDayLighting")]
     internal static class CommanderNightVisionFillPatch
     {
-        private static readonly AccessTools.FieldRef<NightVision, bool> Active =
-            AccessTools.FieldRefAccess<NightVision, bool>("nightVisActive");
+        // The game dropped its own flag: the goggles are on exactly while their volume is enabled.
+        private static readonly AccessTools.FieldRef<NightVision, UnityEngine.Rendering.Volume> Volume =
+            AccessTools.FieldRefAccess<NightVision, UnityEngine.Rendering.Volume>("postProcessing");
 
         private static readonly System.Action<LevelInfo, bool> Refresh =
             AccessTools.MethodDelegate<System.Action<LevelInfo, bool>>(
@@ -204,7 +205,7 @@ internal static class CommanderCameraPatches
 
         internal static void Postfix()
         {
-            if (NightVision.i == null || !Active(NightVision.i))
+            if (NightVision.i == null || Volume(NightVision.i) is not { enabled: true })
             {
                 floor = 0f;
                 return;
@@ -243,7 +244,7 @@ internal static class CommanderCameraPatches
             {
                 // SonicBoomManager only needs the listener velocity during this call.
                 // Restoring it immediately avoids feeding aircraft speed into FreeCam.
-                camera.cameraVelocity = followed.rb.velocity;
+                camera.cameraVelocity = followed.rb.linearVelocity;
             }
         }
 
@@ -314,11 +315,6 @@ internal static class CommanderCameraPatches
             __state.Rotation = cam.transform.rotation;
             __state.Pan = GetAngle(PanViewField, __instance, cam.transform.eulerAngles.y);
             __state.Tilt = GetAngle(TiltViewField, __instance, cam.transform.eulerAngles.x);
-
-            // The RTS camera keeps a fixed lens. Left alone the Basegame maps the wheel to an FOV
-            // axis, which warps the view and silently rescales look sensitivity along with it.
-            __state.FieldOfView = cam.mainCamera.fieldOfView;
-            __state.FovAdjustment = FovAdjustmentField?.GetValue(__instance);
 
             // Keep the Basegame FreeCam update for terrain collision and state handling, but prevent
             // Rewired's aircraft bindings from moving it.
@@ -567,11 +563,16 @@ internal static class CommanderCameraPatches
             cam.cameraVelocity = __state.ReportedVelocity;
             PanViewField?.SetValue(__instance, __state.Pan);
             TiltViewField?.SetValue(__instance, __state.Tilt);
-            cam.mainCamera.fieldOfView = __state.FieldOfView;
-            if (__state.FovAdjustment != null)
-            {
-                FovAdjustmentField?.SetValue(__instance, __state.FovAdjustment);
-            }
+
+            // The RTS camera keeps a fixed lens at the player's FOV setting (external FOV). Left alone
+            // the Basegame maps the wheel to an FOV axis, which warps the view and rescales look
+            // sensitivity. Holding the lens it had on entry instead kept any cockpit or chase-cam
+            // zoom forever: a telephoto view from high up. The setting itself can read 0 (a player's
+            // saved prefs held 0 for both FOV keys after the Unity 6 update), so anything outside a
+            // usable lens falls back to the game's own default of 50.
+            float fov = PlayerSettings.defaultExternalFoV;
+            cam.mainCamera.fieldOfView = fov is >= 20f and <= 120f ? fov : 50f;
+            FovAdjustmentField?.SetValue(__instance, 0f);
 
             // Erase any Basegame Free Look input applied by the original method. POV rebuilds its
             // complete attached rotation in the camera LateUpdate postfix.
@@ -629,8 +630,6 @@ internal static class CommanderCameraPatches
             internal bool AllowInputs;
             internal float Pan;
             internal float Tilt;
-            internal float FieldOfView;
-            internal object? FovAdjustment;
             internal Quaternion Rotation;
             internal Vector3 ReportedVelocity;
         }

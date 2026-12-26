@@ -12,9 +12,11 @@ internal sealed partial class CommanderAirCommandService
     /// The highest an AI aeroplane may aim for. <c>AIPilotCombatModes.FixedUpdateState</c> clamps
     /// <c>targetHeight</c> to 8 km, and <c>CommanderAirCommandPatches.RaiseHeightCeiling</c> swaps that
     /// for this. A bomber wants most of it, and <see cref="GovernClimb"/> decides how much of it the
-    /// airframe actually gets.
-    /// </summary>
+    /// airframe actually gets.</summary>
     internal const float HighestAiHeightMeters = MaxTargetAltitudeMeters;
+
+    // A guess at what a loaded helicopter can reach, the slider goes to 12 km. Tune in-game.
+    internal const float MaxHeloAltitudeMeters = 3000f;
 
     private const float AutopilotHuntRefreshSeconds = 3f;
 
@@ -31,9 +33,6 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary><c>AIHeloCombatState.CombatMode.NoTarget</c>; FlyingToTarget is 0 there as well.</summary>
     private const int HeloNoTargetMode = 3;
-
-    // A guess at what a loaded helicopter can reach, the slider goes to 12 km.
-    private const float MaxHeloAltitudeMeters = 3000f;
 
     /// <summary><c>AttackMode.GlideBombing</c>. The game enters it as soon as a glide bomb is picked,
     /// 40 km out, and flies straight in from there.</summary>
@@ -54,6 +53,13 @@ internal sealed partial class CommanderAirCommandService
     /// From 6 km a glide bomb reaches about 35-40 km, so the ring sits just outside that.</summary>
     private const float GlideClimbRingMeters = 40000f;
     private const float GlideReleaseMeters = 6000f;
+
+    /// <summary>A bomber circling to climb that gains less than this in <see cref="ClimbStallSeconds"/>
+    /// is at its ceiling and goes in from there. A loaded A-19 Brawler tops out near 3.4 km, and
+    /// <c>GovernClimb</c> pauses its climb under 96 m/s, so waiting for 6 km kept a pair circling
+    /// 24 km out on a perfect flank for good.</summary>
+    private const float ClimbStallMeters = 150f;
+    private const float ClimbStallSeconds = 60f;
 
     /// <summary>Height error at which a cruise climb or descent reaches <see cref="MaxCruiseSlope"/>.</summary>
     private const float RoutePitchMeters = 300f;
@@ -77,6 +83,11 @@ internal sealed partial class CommanderAirCommandService
     private const float MinForcedPunch = 0.05f;
 
     private const float HardenedArmorTier = 5f;
+    private const float ThreatDepthSeconds = 2f;
+    private const float ThreatDepthClearSeconds = 10f;
+
+    private static readonly List<(WeaponStation Station, float Reach, bool SurfaceOnly)> SearchStations = new();
+    private static readonly Dictionary<(FactionHQ, Unit), (float Until, float Depth)> ThreatDepths = new();
 
     private static readonly HarmonyLib.AccessTools.FieldRef<AIPilotCombatModes, Unit> CurrentTargetRef =
         HarmonyLib.AccessTools.FieldRefAccess<AIPilotCombatModes, Unit>("currentTarget");
@@ -104,6 +115,8 @@ internal sealed partial class CommanderAirCommandService
     private static readonly Dictionary<Aircraft, float> NextScoutAt = new();
 
     private static readonly Dictionary<Aircraft, (float NextAt, bool Found, GlobalPosition Point)> AutopilotHuntPoints = new();
+
+    private static float threatDepthClearAt;
 
     internal static void NotifyFactionUnitRegistered(FactionHQ hq, Unit unit)
     {
@@ -147,7 +160,7 @@ internal sealed partial class CommanderAirCommandService
                 return false;
             }
 
-            result = new CombatAI.TargetSearchResults(null!, null!, 0f, false);
+            result = new CombatAI.TargetSearchResults(null!, null!, 0f, false, false);
             return true;
         }
 
@@ -160,7 +173,7 @@ internal sealed partial class CommanderAirCommandService
             || mission.LandingBase != null
             || CommanderSupplyHeliService.Instance?.IsCargoRunAircraft(aircraft) == true)
         {
-            result = new CombatAI.TargetSearchResults(null!, null!, 0f, true);
+            result = new CombatAI.TargetSearchResults(null!, null!, 0f, true, false);
             return true;
         }
 
@@ -179,7 +192,7 @@ internal sealed partial class CommanderAirCommandService
                 // Its forced target too, or the forced-target path strafes it with the gun.
                 mission.ForcedTarget = null;
                 mission.WantsResupply = true;
-                result = new CombatAI.TargetSearchResults(null!, null!, 0f, true);
+                result = new CombatAI.TargetSearchResults(null!, null!, 0f, true, false);
                 return true;
             }
         }
@@ -208,8 +221,7 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary>
     /// True when a pilot is about to hand itself to the base game's cargo-delivery state on an
-    /// aircraft the player has given a mission to. See the patch that calls this.
-    /// </summary>
+    /// aircraft the player has given a mission to. See the patch that calls this.</summary>
     internal static bool ShouldRefuseTransportState(Pilot pilot, PilotBaseState state)
     {
         if (Instance == null
@@ -219,9 +231,10 @@ internal sealed partial class CommanderAirCommandService
             return false;
         }
 
-        // A modded fixed-wing transport is refused even on a cargo run: Air Command steers that run
-        // and the mod's state would fly its own delivery instead of the player's LZ.
-        bool moddedTransport = IsModdedTransportState(state);
+        // A fixed-wing transport state, modded or the game's own (the C-75's), is refused even on a
+        // cargo run: Air Command steers that run and the state would fly its own delivery instead
+        // of the player's LZ.
+        bool moddedTransport = state is AIPilotTransportState || IsModdedTransportState(state);
         if (!moddedTransport && state is not AIHeloTransportState)
         {
             return false;
@@ -322,8 +335,7 @@ internal sealed partial class CommanderAirCommandService
     /// sent at the nearest thing it can actually hurt, then at the nearest enemy base; a dry one
     /// is marked as having had contact, which is what sends the stock state home to land and rearm.
     /// Duel and Champions only, where every aircraft is commander-bought, so a mission-less airframe
-    /// on a human faction is always one the player released to autopilot.
-    /// </summary>
+    /// on a human faction is always one the player released to autopilot.</summary>
     internal static bool TryGetAutopilotHuntPoint(PilotBaseState state, out GlobalPosition point)
     {
         point = default;
@@ -380,9 +392,15 @@ internal sealed partial class CommanderAirCommandService
             // game's NoTarget flies it at the mission's objective, which is the enemy base: the
             // Chimera and Medusa that circled it. Point it home and let the sweep send it again.
             mission.RtbIssued = false;
-            Airbase? home = mission.LandingBase != null && FitsField(aircraft, mission.LandingBase)
-                ? mission.LandingBase
-                : FindNearestOwnedAirbase(aircraft, mustFit: true) ?? mission.LandingBase ?? FindNearestOwnedAirbase(aircraft);
+            if (Time.time >= mission.HoldHomeUntil)
+            {
+                mission.HoldHome = mission.LandingBase != null && FitsField(aircraft, mission.LandingBase)
+                    ? mission.LandingBase
+                    : FindNearestOwnedAirbase(aircraft, mustFit: true) ?? mission.LandingBase ?? FindNearestOwnedAirbase(aircraft);
+                mission.HoldHomeUntil = Time.time + HoldPointCacheSeconds;
+            }
+
+            Airbase? home = mission.HoldHome;
             if (home == null || home.center == null)
             {
                 return false;
@@ -402,15 +420,24 @@ internal sealed partial class CommanderAirCommandService
             // Never past the edge of the area. The depth is up to 1.2x the longest SAM's reach, and
             // pushed out that far the loiter point sat well outside a CAS or CAP box: the aircraft
             // flew off toward it and read as ignoring its mission area.
-            float depth = Mathf.Min(
-                CombatAI.GetSafeStandoffDist(point, aircraft.NetworkHQ),
-                Mathf.Max(mission.Radius, 1000f) * 0.9f);
+            if (Time.time >= mission.HoldStandoffUntil)
+            {
+                mission.HoldStandoff = CombatAI.GetSafeStandoffDist(point, aircraft.NetworkHQ);
+                mission.HoldStandoffUntil = Time.time + HoldPointCacheSeconds;
+            }
+
+            float depth = Mathf.Min(mission.HoldStandoff, Mathf.Max(mission.Radius, 1000f) * 0.9f);
             Vector3 back = aircraft.GlobalPosition() - point;
             back.y = 0f;
             if (depth > 0f && back.sqrMagnitude > 1f)
             {
                 point += back.normalized * depth;
             }
+        }
+
+        if (mission.RouteIndex >= mission.Route.Count && !IsRotary(aircraft))
+        {
+            point = OrbitHoldPoint(aircraft, point, Mathf.Clamp(mission.Radius * 0.5f, 1200f, 3000f));
         }
 
         return true;
@@ -421,8 +448,7 @@ internal sealed partial class CommanderAirCommandService
     /// cruise at a fixed throttle, which is the wrong one twice over: a fighter on cruise runs
     /// away from a laden bomber, and a helicopter on cruise never catches a fast one. Runs only
     /// while the aircraft has nothing to shoot at — once it is engaging, the base game's own
-    /// throttle work is what wins the fight.
-    /// </summary>
+    /// throttle work is what wins the fight.</summary>
     /// <remarks>
     /// Proportional on the speed error with a distance term, so an escort that has fallen behind
     /// opens up and one that is overtaking backs off.
@@ -463,8 +489,7 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary>
     /// The escort throttle law, split out of the patch so <see cref="SelfCheck"/> can run it with
-    /// no scene. Pure maths on plain numbers.
-    /// </summary>
+    /// no scene. Pure maths on plain numbers.</summary>
     // Proportional only. If escorts hunt around their station, this is where a
     // derivative term goes.
     internal static float EscortThrottle(float cruise, float speedError, float distance)
@@ -501,8 +526,7 @@ internal sealed partial class CommanderAirCommandService
     /// A fifth over the airframe's own takeoff speed: a stall margin, read off its asset data so it
     /// scales with the aircraft. 0 (never governed) for anything that has none. It was 1.5x, which
     /// for a Compass (takeoff 75 m/s) is 112 m/s, more than it can hold climbing above a few hundred
-    /// metres: it levelled off at ~600 m with 12000 m ordered and never climbed again (2026-12-13).
-    /// </summary>
+    /// metres: it levelled off at ~600 m with 12000 m ordered and never climbed again (2026-12-13).</summary>
     internal static float GetSafeClimbSpeed(UnitDefinition? definition)
     {
         return definition is AircraftDefinition aircraft && aircraft.aircraftParameters != null
@@ -517,8 +541,7 @@ internal sealed partial class CommanderAirCommandService
     /// <c>WeaponManager.Fire</c> salvoes one round per entry in the target list, which
     /// <c>LookForMissileTargets</c> fills with the attacks one target needs, usually one, so the AI
     /// would drop a single bomb, break off and come round again for the next. Padding the list
-    /// with the same targets, round robin, turns that pass into a swarm.
-    /// </summary>
+    /// with the same targets, round robin, turns that pass into a swarm.</summary>
     internal static void SwarmRelease(Aircraft aircraft, WeaponStation station, List<Unit> targets)
     {
         if (Instance == null
@@ -559,8 +582,7 @@ internal sealed partial class CommanderAirCommandService
     /// After the base game's missile evasion: an enemy bomb carrier keeps the height it has. Evading
     /// a radar missile, <c>EvadeModeRadar</c> sets <c>targetHeight</c> to 10 m with terrain following,
     /// after the mod's bombing floor has run, which dives a fast bomber into the ground. It still
-    /// turns and drops chaff; it only does not dive.
-    /// </summary>
+    /// turns and drops chaff; it only does not dive.</summary>
     internal static void HoldBomberEvasionHeight(AIPilotCombatModes state)
     {
         if (Instance == null || Instance.missions.Count == 0)
@@ -646,17 +668,27 @@ internal sealed partial class CommanderAirCommandService
         }
     }
 
+    /// <summary>The combat state is only going somewhere, not attacking or evading.</summary>
+    internal static bool IsHeloInTransit(AIHeloCombatState state)
+    {
+        if (HeloCombatModeField == null)
+        {
+            return false;
+        }
+
+        int mode = Convert.ToInt32(HeloCombatModeField.GetValue(state), CultureInfo.InvariantCulture);
+        return mode == FlyingToTargetMode || mode == HeloNoTargetMode;
+    }
+
     /// <summary>
     /// The rotary twin of <see cref="ApplyMissionTargetAltitude"/>: prefix on
     /// <c>AutopilotHelo.AutoAim</c>, because <c>AIHeloCombatState</c> clamps <c>desiredHeight</c> to
     /// 1000 m just before calling it. A cruise height only: the attack modes keep their own. Not for
-    /// the enemy's helicopters, whose commander hands out heights meant for aeroplanes.
-    /// </summary>
+    /// the enemy's helicopters, whose commander hands out heights meant for aeroplanes.</summary>
     internal static void HoldHeloAltitude(Autopilot autopilot, ref float altitudeHold)
     {
         if (Instance == null
-            || (Instance.missions.Count == 0 && Instance.autopilotAltitudes.Count == 0)
-            || HeloCombatModeField == null)
+            || (Instance.missions.Count == 0 && Instance.autopilotAltitudes.Count == 0))
         {
             return;
         }
@@ -678,8 +710,7 @@ internal sealed partial class CommanderAirCommandService
             return;
         }
 
-        int mode = Convert.ToInt32(HeloCombatModeField.GetValue(state), CultureInfo.InvariantCulture);
-        if (mode != FlyingToTargetMode && mode != HeloNoTargetMode)
+        if (!IsHeloInTransit(state))
         {
             return;
         }
@@ -702,8 +733,7 @@ internal sealed partial class CommanderAirCommandService
     /// height: <c>FlyToTarget</c> turns terrain following back on every second, and a Brawler sent at
     /// a Radar Station with 12000 m set waved all the way there. With the game's choice
     /// that leg is the base game's low-level run in, which needs terrain following, so it is left.
-    /// Every frame, after <c>RunAttackMode</c> has written the destination (a ground point).
-    /// </summary>
+    /// Every frame, after <c>RunAttackMode</c> has written the destination (a ground point).</summary>
     internal static void HoldCruiseHeight(AIPilotCombatModes state)
     {
         Aircraft? aircraft = CommanderAirCommandPatches.GetStateAircraft(state);
@@ -735,6 +765,18 @@ internal sealed partial class CommanderAirCommandService
 
         float wanted = altitude > 0f ? GovernClimb(aircraft, altitude) : TargetHeightRef(state);
 
+        // The climb is paused for speed, and NoTarget sets cruise throttle every second: a loaded
+        // C-75 never reaches its safe climb speed on cruise throttle, so it never climbed at all,
+        // sank, and stalled into wing drops. Full power until the climb is allowed.
+        // An escort sets its own throttle to keep station.
+        if (altitude > 0f
+            && wanted < altitude
+            && mission?.EscortTarget == null
+            && aircraft.GetInputs() is ControlInputs inputs)
+        {
+            inputs.throttle = 1f;
+        }
+
         FollowTerrainRef(state) = false;
         GlobalPosition destination = CommanderAirCommandPatches.DestinationRef(state);
         destination.y = CruisePointHeight(aircraft.GlobalPosition(), destination, wanted - aircraft.radarAlt);
@@ -755,8 +797,7 @@ internal sealed partial class CommanderAirCommandService
     /// <c>min(distance / own speed, 20 s)</c>, which assumes the target is slower than the chaser: a
     /// Cricket at 80 m/s 5 km from a 600 m/s missile aimed 12 km down the missile's track, which for a
     /// missile coming its way is behind the Cricket, so it turned its back on it. Aims at the real
-    /// intercept point instead, or straight at the missile when it cannot be caught.
-    /// </summary>
+    /// intercept point instead, or straight at the missile when it cannot be caught.</summary>
     internal static void AimMissileIntercept(AIPilotCombatModes state)
     {
         Aircraft? aircraft = CommanderAirCommandPatches.GetStateAircraft(state);
@@ -772,15 +813,14 @@ internal sealed partial class CommanderAirCommandService
             return;
         }
 
-        Vector3 velocity = missile.rb.velocity;
+        Vector3 velocity = missile.rb.linearVelocity;
         float time = InterceptTime(known - aircraft.GlobalPosition(), velocity, aircraft.speed);
         CommanderAirCommandPatches.DestinationRef(state) = known + (velocity * time);
     }
 
     /// <summary>
     /// Seconds until a chaser at <paramref name="speed"/> can meet a target at offset
-    /// <paramref name="offset"/> moving at <paramref name="velocity"/>; 0 (fly at it) when it never can.
-    /// </summary>
+    /// <paramref name="offset"/> moving at <paramref name="velocity"/>; 0 (fly at it) when it never can.</summary>
     internal static float InterceptTime(Vector3 offset, Vector3 velocity, float speed)
     {
         // |offset + velocity t| = speed t
@@ -812,8 +852,7 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary>
     /// Keeps a commanded aircraft on the point it was given and inside the box it was given, every
-    /// frame, after whichever attack mode has just written its own destination.
-    /// </summary>
+    /// frame, after whichever attack mode has just written its own destination.</summary>
     /// <remarks>
     /// Takes the state as a <c>PilotBaseState</c> so the fixed-wing and rotary brains share it:
     /// <c>destination</c> and <c>aircraft</c> both live on the base class, and the rule is the same
@@ -879,8 +918,7 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary>
     /// Where inside its own area an aircraft is allowed to be steered, as an offset from the area
-    /// centre. Returns false when the destination it was given is already legal.
-    /// </summary>
+    /// centre. Returns false when the destination it was given is already legal.</summary>
     /// <remarks>
     /// A station orbits the inner three quarters so it does not drift off the edge of its own box.
     /// A strike package may work the whole area — its targets are already filtered to it — but it
@@ -914,12 +952,11 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary>
     /// The pure part of the mission-area leash, run once at load. The repo has nowhere else to run
-    /// a test, and a strike package that can leave its own box is the bug this exists to catch.
-    /// </summary>
+    /// a test, and a strike package that can leave its own box is the bug this exists to catch.</summary>
     internal static void SelfCheck()
     {
         const float radius = 20000f;
-        bool failed = false;
+        bool failed = !FullestSetIsRight();
 
         // A strike destination past the edge is pulled back onto it, never further out.
         if (!ClampToMissionArea(Vector3.zero, new Vector3(radius * 3f, 0f, 0f), radius, station: false, out Vector3 pulled)
@@ -1030,8 +1067,7 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary>
     /// The station a commanded target is answered with: missiles, rockets and bombs before the gun
-    /// (station 0 is usually the cannon), then whichever is best against that kind of target.
-    /// </summary>
+    /// (station 0 is usually the cannon), then whichever is best against that kind of target.</summary>
     internal static bool CanDefeatArmor(WeaponInfo? info, Unit? target)
     {
         if (info == null)
@@ -1061,8 +1097,7 @@ internal sealed partial class CommanderAirCommandService
     /// An AI aircraft carrying a scouting store (the Eyeball Mk.II) fires one ahead of it once it is
     /// near its target or mission area, so what the Eyeball sees goes into the faction's tracking
     /// for every other unit. At the forced target if it has one, else at
-    /// nothing, which sends it straight ahead. The same launch the player's FIRE makes.
-    /// </summary>
+    /// nothing, which sends it straight ahead. The same launch the player's FIRE makes.</summary>
     internal void TryLaunchAiScout(Aircraft aircraft)
     {
         if (aircraft.weaponStations == null
@@ -1128,8 +1163,7 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary>
     /// Every target this aircraft has been ordered at, the one it is working first: what FIRE
-    /// salvos at and what the route line brackets. Dead entries are dropped on the way past.
-    /// </summary>
+    /// salvos at and what the route line brackets. Dead entries are dropped on the way past.</summary>
     /// <summary>Every live target any of <paramref name="hq"/>'s tasked aircraft was ordered at,
     /// appended without duplicates. The cockpit markers read it a few times a second.</summary>
     internal void AppendOrderedTargets(FactionHQ hq, List<Unit> into)
@@ -1186,8 +1220,7 @@ internal sealed partial class CommanderAirCommandService
     /// Every other known ground target or building round the first one that this store defeats,
     /// nearest first, one round each, up to <paramref name="want"/>. No reach test: the pass is
     /// released at the first target's range, often the store's limit, and testing each extra one
-    /// against it would throw away everything just beyond.
-    /// </summary>
+    /// against it would throw away everything just beyond.</summary>
     private static void AddSwarmSpread(Aircraft aircraft, WeaponInfo info, List<Unit> targets, int want)
     {
         FactionHQ? hq = aircraft.NetworkHQ;
@@ -1227,8 +1260,7 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary>
     /// A mission a human gave, the host's own or a multiplayer guest's. Guest aircraft fly on the host,
-    /// so "is this the local HQ" would treat them as enemy AI.
-    /// </summary>
+    /// so "is this the local HQ" would treat them as enemy AI.</summary>
     private static bool IsPlayerMission(AirMission mission)
     {
         return !CommanderEnemyCommanderService.IsAiFaction(mission.Hq, CommanderGameAccess.GetLocalHq());
@@ -1239,8 +1271,7 @@ internal sealed partial class CommanderAirCommandService
     /// has slowed below a safe speed, in which case it levels off where it is until the speed comes
     /// back. The safe speed is the airframe's own data (<see cref="GetSafeClimbSpeed"/>), so a heavy
     /// Brawler stops climbing low and a fighter goes all the way; no per-type height table. It pauses a climb, it never lowers a height: the player's ordered altitude is still
-    /// where the aircraft ends up if the airframe can get there at all.
-    /// </summary>
+    /// where the aircraft ends up if the airframe can get there at all.</summary>
     private static float GovernClimb(Aircraft aircraft, float wanted)
     {
         return wanted > aircraft.radarAlt && aircraft.speed < GetSafeClimbSpeed(aircraft.definition)
@@ -1257,8 +1288,7 @@ internal sealed partial class CommanderAirCommandService
     /// height the commander chose for the situation (<c>GetCruiseHeight</c>), but never climbs in the
     /// run: the floor is at most the height the aircraft already has. Forcing a climb mid-run is what
     /// bled a loaded Brawler from 184 to 51 m/s with its nose 96 degrees off the target. Guns and
-    /// missiles are left alone; a gun run has to dive.
-    /// </summary>
+    /// missiles are left alone; a gun run has to dive.</summary>
     private static void ApplyEnemyBombingFloor(AIPilotCombatModes state, Aircraft aircraft, AirMission mission)
     {
         // Any bomb carrier on a surface target, not only one whose current store is the bomb: the target
@@ -1290,8 +1320,7 @@ internal sealed partial class CommanderAirCommandService
     /// The height to put a point at so the nose goes to the climb wanted. With terrain following off,
     /// <c>AutoAim</c> flies the straight line to the point, so the lift has to grow with distance: a
     /// flat 300 m on a point 40 km off was half a degree, and a set height took twenty minutes to
-    /// show at all.
-    /// </summary>
+    /// show at all.</summary>
     private static float CruisePointHeight(GlobalPosition at, GlobalPosition point, float heightError)
     {
         float distance = FastMath.Distance(new GlobalPosition(point.x, at.y, point.z), at);
@@ -1317,8 +1346,7 @@ internal sealed partial class CommanderAirCommandService
     /// player ordered comes first, always (the base game takes 10 m off the height every second it
     /// has a target, so an order of 8 km was a dive into the target's air defence). With no order a
     /// glide bomber simply keeps the height it has, since a glide bomb reaches further from higher
-    /// up; nothing else is held. A gun run still dives, it has to.
-    /// </summary>
+    /// up; nothing else is held. A gun run still dives, it has to.</summary>
     private static void ApplyPlayerAttackFloor(AIPilotCombatModes state, Aircraft aircraft, float altitude)
     {
         WeaponInfo? weapon = CurrentWeaponInfoRef(state);
@@ -1345,8 +1373,7 @@ internal sealed partial class CommanderAirCommandService
     /// that could hit from far out ended up over the target's air defence. The firing pass itself
     /// (<c>UsingMissiles</c>) is left alone: it turns in, fires, and comes back to this.
     /// Not for glide bombs: <c>UseGlideBombs</c> releases from <c>FlyingToTarget</c> only with the
-    /// nose on the target, so circling inside the ring meant never releasing at all.
-    /// </summary>
+    /// nose on the target, so circling inside the ring meant never releasing at all.</summary>
     private static void HoldMissileStandoff(AIPilotCombatModes state, FieldInfo? destinationField)
     {
         if (Instance == null || Instance.missions.Count == 0 || destinationField == null || AttackModeField == null)
@@ -1398,7 +1425,7 @@ internal sealed partial class CommanderAirCommandService
         // Round the circle the way the aircraft is already turning, pushed outward the deeper inside
         // the standoff ring it is.
         Vector3 tangent = Vector3.Cross(Vector3.up, away);
-        if (aircraft.rb != null && Vector3.Dot(tangent, aircraft.rb.velocity) < 0f)
+        if (aircraft.rb != null && Vector3.Dot(tangent, aircraft.rb.linearVelocity) < 0f)
         {
             tangent = -tangent;
         }
@@ -1410,8 +1437,7 @@ internal sealed partial class CommanderAirCommandService
     /// <summary>
     /// An enemy free-fall bomber circles <see cref="BomberClimbRingMeters"/> out until it has half its
     /// cruise height. The bomb run starts inside <c>radar altitude x 2 + 5 km</c> of the target, so on
-    /// a map with close bases a bomber would reach that ring still low and climbing.
-    /// </summary>
+    /// a map with close bases a bomber would reach that ring still low and climbing.</summary>
     private static void HoldBomberClimb(AIPilotCombatModes state)
     {
         if (Instance == null || AttackModeField == null)
@@ -1442,6 +1468,7 @@ internal sealed partial class CommanderAirCommandService
         // minAlignment, so nothing goes until the climb is done.
         int attackMode = Convert.ToInt32(AttackModeField.GetValue(state), CultureInfo.InvariantCulture);
         if (aircraft.radarAlt >= climbTo
+            || mission.ClimbGaveUp
             || TargetDistRef(state) >= ring
             || !(attackMode == FlyingToTargetMode || (weapon.glideBomb && attackMode == GlideBombingMode))
             || aircraft.NetworkHQ == null
@@ -1458,10 +1485,23 @@ internal sealed partial class CommanderAirCommandService
             away.y = 0f;
         }
 
+        if (aircraft.radarAlt > mission.ClimbBest + ClimbStallMeters || mission.ClimbBestAt <= 0f)
+        {
+            mission.ClimbBest = aircraft.radarAlt;
+            mission.ClimbBestAt = Time.time;
+        }
+        else if (Time.time - mission.ClimbBestAt > ClimbStallSeconds)
+        {
+            mission.ClimbGaveUp = true;
+            CommanderPlugin.Log.LogInfo(
+                $"{CommanderGameAccess.GetUnitLabel(aircraft)} stopped climbing at {aircraft.radarAlt:0} m of {climbTo:0}; going in from there.");
+            return;
+        }
+
         // Straight back out, then round the ring: the same steering HoldMissileStandoff uses.
         away.Normalize();
         Vector3 tangent = Vector3.Cross(Vector3.up, away);
-        if (aircraft.rb != null && Vector3.Dot(tangent, aircraft.rb.velocity) < 0f)
+        if (aircraft.rb != null && Vector3.Dot(tangent, aircraft.rb.linearVelocity) < 0f)
         {
             tangent = -tangent;
         }
@@ -1556,6 +1596,36 @@ internal sealed partial class CommanderAirCommandService
         return best;
     }
 
+    /// <summary>
+    /// Steers a fixed-wing aircraft round <paramref name="center"/> at <paramref name="radius"/>
+    /// rather than at the point itself. Flown at the point, each airframe circles at its own
+    /// tightest turn: fast jets drew wide circles anyway, but the slow Q-4D Hammerhead and C-75
+    /// Mercator wound themselves round the centre in a knife-edge spiral.</summary>
+    private static GlobalPosition OrbitHoldPoint(Aircraft aircraft, GlobalPosition center, float radius)
+    {
+        GlobalPosition at = aircraft.GlobalPosition();
+        Vector3 away = at - center;
+        away.y = 0f;
+        float distance = away.magnitude;
+        if (distance > radius * 1.5f || distance < 1f)
+        {
+            return center;
+        }
+
+        away /= distance;
+        Vector3 tangent = Vector3.Cross(Vector3.up, away);
+        if (aircraft.rb != null && Vector3.Dot(tangent, aircraft.rb.linearVelocity) < 0f)
+        {
+            tangent = -tangent;
+        }
+
+        // Pushed out while inside the ring, pulled in while outside it.
+        Vector3 heading = (tangent + (away * (2f * (1f - (distance / radius))))).normalized;
+        GlobalPosition point = at + (heading * 2000f);
+        point.y = center.y;
+        return point;
+    }
+
     /// <summary>Current travel point, advancing the route as the aircraft reaches each one.</summary>
     private static GlobalPosition GetActiveRoutePoint(Aircraft aircraft, AirMission mission)
     {
@@ -1567,7 +1637,16 @@ internal sealed partial class CommanderAirCommandService
             // horizontal, and the point is lifted to the height wanted.
             GlobalPosition point = mission.Route[mission.RouteIndex];
             GlobalPosition at = aircraft.GlobalPosition();
-            if (FastMath.Distance(new GlobalPosition(point.x, at.y, point.z), at) > AircraftWaypointRadiusMeters)
+            float distance = FastMath.Distance(new GlobalPosition(point.x, at.y, point.z), at);
+
+            // A landing field is reached when the aircraft parks on it (ParkOnDeck), not when it
+            // passes near: counted early, the travel line to it vanished with the aircraft still
+            // on its way in, and a takeoff roll away from the field centre counted as flown past.
+            bool landingField = mission.LandingBase != null
+                && !mission.Parked
+                && mission.RouteIndex == mission.Route.Count - 1;
+            if (landingField
+                || (distance > AircraftWaypointRadiusMeters && !HasFlownPast(aircraft, point, distance)))
             {
                 if (mission.TargetAltitude >= 0f)
                 {
@@ -1591,11 +1670,26 @@ internal sealed partial class CommanderAirCommandService
     }
 
     /// <summary>
+    /// A point the aircraft went by just outside the radius and has behind it now. A heavy or fast
+    /// aeroplane's turn is wider than the radius: a C-75 at 190 m/s missed a point by under 2 km and
+    /// turned back for it from 3.6 km past, which read as the point never counting.</summary>
+    private static bool HasFlownPast(Aircraft aircraft, GlobalPosition point, float distance)
+    {
+        if (distance > AircraftWaypointRadiusMeters * 3f || aircraft.rb == null)
+        {
+            return false;
+        }
+
+        Vector3 toPoint = point - aircraft.GlobalPosition();
+        Vector3 velocity = aircraft.rb.linearVelocity;
+        return (toPoint.x * velocity.x) + (toPoint.z * velocity.z) < 0f;
+    }
+
+    /// <summary>
     /// The nearest surface unit this airframe has a weapon for, skipping any it has gone to look at
     /// and not found. <c>ChooseHQTarget</c> only takes a target whose position is still good, so a
     /// convoy that moved on, or a building the gun cannot hurt, would otherwise be a spot it flies
-    /// to and hovers over forever, the nearest "enemy" and never a target.
-    /// </summary>
+    /// to and hovers over forever, the nearest "enemy" and never a target.</summary>
     private static bool TryFindHuntPoint(Aircraft aircraft, FactionHQ hq, out GlobalPosition point)
     {
         point = default;
@@ -1660,7 +1754,7 @@ internal sealed partial class CommanderAirCommandService
     {
         foreach (WeaponStation station in aircraft.weaponStations)
         {
-            if (IsCombatStation(station) && CombatAI.AnalyzeTarget(station, aircraft, tracking, 0f, distance, 100f).opportunity > 0f)
+            if (IsCombatStation(station) && CombatAI.AnalyzeTarget(station, aircraft, tracking, out _, 0f, distance, 100f).opportunity > 0f)
             {
                 return true;
             }
@@ -1696,11 +1790,12 @@ internal sealed partial class CommanderAirCommandService
         WeaponStation? bestStation = null;
         float bestOpportunity = 0f;
         float bestScore = 0f;
+        bool bestOutside = false;
         bool outOfAmmo = mission.Mode != AirCommandMode.AwacsJammer || aircraft.radar == null;
         FactionHQ? hq = aircraft.NetworkHQ;
         if (hq == null)
         {
-            return new CombatAI.TargetSearchResults(null!, null!, 0f, true);
+            return new CombatAI.TargetSearchResults(null!, null!, 0f, true, false);
         }
 
         // Dead target: step to the next one the player queued behind it before falling back to the
@@ -1721,16 +1816,19 @@ internal sealed partial class CommanderAirCommandService
         // target the player can see and the faction has not pinned down. Answered here instead.
         if (mission.ForcedTarget != null && PickForcedStation(aircraft, stations, mission) is WeaponStation forcedStation)
         {
-            return new CombatAI.TargetSearchResults(mission.ForcedTarget, forcedStation, 1f, false);
+            return new CombatAI.TargetSearchResults(mission.ForcedTarget, forcedStation, 1f, false, false);
         }
 
         // HOLD FIRE: the commanded target above is all it goes after, and only the FIRE button shoots.
         // Not out of ammo, or it flies home to rearm with full racks.
         if (CommanderMoveService.IsHoldingFire(aircraft))
         {
-            return new CombatAI.TargetSearchResults(null!, null!, 0f, false);
+            return new CombatAI.TargetSearchResults(null!, null!, 0f, false, false);
         }
 
+        SearchStations.Clear();
+        float widestReach = 0f;
+        bool rotary = HasRotaryPilot(aircraft);
         for (int stationIndex = 0; stationIndex < stations.Count; stationIndex++)
         {
             WeaponStation station = stations[stationIndex];
@@ -1758,32 +1856,64 @@ internal sealed partial class CommanderAirCommandService
             outOfAmmo = false;
 
             // The area says where the aircraft flies, not how far its weapons reach: a cruise or
-            // ballistic missile may take anything in its range from inside the circle. The aircraft itself is still clamped to the area by ConstrainMissionDestination.
-            float strategicReach = IsStrategicStrikeWeapon(station.WeaponInfo)
+            // ballistic missile may take anything in its range from inside the circle.
+            // The aircraft itself is still clamped to the area by ConstrainMissionDestination.
+            // A helicopter or tiltwing hovers inside the circle and shoots out of it: its guns and
+            // rockets may take what is in their own range beyond the edge, but only while nothing
+            // inside the circle is worth shooting (bestOutside below). Without it a gunship with
+            // its circle placed short of the enemy sat there with targets in gun range.
+            // A fixed-wing attack run has to fly at its target, so its area stays a hard limit.
+            float reach = IsStrategicStrikeWeapon(station.WeaponInfo) || rotary
                 ? station.WeaponInfo.targetRequirements.maxRange
                 : 0f;
+            widestReach = Mathf.Max(widestReach, reach);
 
             // RADAR's anti-radiation missiles are ARAD's: surface emitters only.
             bool surfaceOnly = mission.Mode == AirCommandMode.AwacsJammer && IsAradWeapon(station.WeaponInfo);
-            foreach (KeyValuePair<PersistentID, TrackingInfo> entry in hq.trackingDatabase)
+            SearchStations.Add((station, reach, surfaceOnly));
+        }
+
+        if (SearchStations.Count == 0)
+        {
+            return new CombatAI.TargetSearchResults(null!, null!, 0f, outOfAmmo, false);
+        }
+
+        // One pass over the database with the stations inside it. Stations outside it walked the whole
+        // database once each, and late in a big match most of it is missiles: 18 ms a search.
+        GlobalPosition aircraftAt = aircraft.GlobalPosition();
+        bool restricted = TargetsRestrictedToMissionArea(mission.Mode);
+        foreach (KeyValuePair<PersistentID, TrackingInfo> entry in hq.trackingDatabase)
+        {
+            TrackingInfo tracking = entry.Value;
+            if (!tracking.TryGetUnit(out Unit target)
+                || target == null
+                || target.disabled
+                || target.NetworkHQ == null
+                || target.NetworkHQ == hq
+                || !IsTargetEligible(target, mission.Mode, mission.TargetOrdnance))
             {
-                TrackingInfo tracking = entry.Value;
-                if (!tracking.TryGetUnit(out Unit target)
-                    || target == null
-                    || target.disabled
-                    || target.NetworkHQ == null
-                    || target.NetworkHQ == hq
-                    || (surfaceOnly && target is Aircraft)
-                    || !IsTargetEligible(target, mission.Mode, mission.TargetOrdnance)
-                    || (TargetsRestrictedToMissionArea(mission.Mode)
-                        && !ReferenceEquals(target, mission.ForcedTarget)
-                        && !FastMath.InRange(tracking.GetPosition(), mission.AreaCenter, mission.Radius)
-                        && !FastMath.InRange(tracking.GetPosition(), aircraft.GlobalPosition(), strategicReach)))
+                continue;
+            }
+
+            GlobalPosition targetAt = tracking.GetPosition();
+            bool outsideArea = restricted
+                && !ReferenceEquals(target, mission.ForcedTarget)
+                && !FastMath.InRange(targetAt, mission.AreaCenter, mission.Radius);
+            if (outsideArea && !FastMath.InRange(targetAt, aircraftAt, widestReach))
+            {
+                continue;
+            }
+
+            for (int stationIndex = 0; stationIndex < SearchStations.Count; stationIndex++)
+            {
+                (WeaponStation station, float reach, bool surfaceOnly) = SearchStations[stationIndex];
+                if ((surfaceOnly && target is Aircraft)
+                    || (outsideArea && !FastMath.InRange(targetAt, aircraftAt, reach)))
                 {
                     continue;
                 }
 
-                float range = Mathf.Max(FastMath.Distance(tracking.GetPosition(), aircraft.GlobalPosition()), 100f);
+                float range = Mathf.Max(FastMath.Distance(targetAt, aircraftAt), 100f);
                 if (mission.Mode == AirCommandMode.AirGuard
                     && range > station.WeaponInfo.targetRequirements.maxRange * 1.05f)
                 {
@@ -1801,6 +1931,7 @@ internal sealed partial class CommanderAirCommandService
                     station,
                     aircraft,
                     tracking,
+                    out _,
                     0f,
                     range,
                     maxRangeMultiplier: 100f);
@@ -1812,7 +1943,13 @@ internal sealed partial class CommanderAirCommandService
                 }
 
                 float requiredAccuracy = mission.Mode == AirCommandMode.AwacsJammer ? 100f : 1000f;
-                if (score <= bestScore || !hq.IsTargetPositionAccurate(target, requiredAccuracy))
+
+                // Strategic stores keep their old rule: anything in range competes on score.
+                bool fallback = outsideArea && !IsStrategicStrikeWeapon(station.WeaponInfo);
+                if (score <= 0f
+                    || (fallback && !bestOutside && bestTarget != null)
+                    || (fallback == bestOutside && score <= bestScore)
+                    || !hq.IsTargetPositionAccurate(target, requiredAccuracy))
                 {
                     continue;
                 }
@@ -1826,20 +1963,43 @@ internal sealed partial class CommanderAirCommandService
                 if (target is not Aircraft
                     && target is not Missile
                     && !mission.IgnoreGroundThreats
-                    && CombatAI.GetSafeStandoffDist(tracking.GetPosition(), hq)
-                        > station.WeaponInfo.targetRequirements.maxRange)
+                    && GetGroundThreatDepth(target, targetAt, hq) > station.WeaponInfo.targetRequirements.maxRange)
                 {
                     continue;
                 }
 
                 bestScore = score;
+                bestOutside = fallback;
                 bestOpportunity = assessment.opportunity;
                 bestTarget = target;
                 bestStation = station;
             }
         }
 
-        return new CombatAI.TargetSearchResults(bestTarget!, bestStation!, bestOpportunity, outOfAmmo);
+        return new CombatAI.TargetSearchResults(bestTarget!, bestStation!, bestOpportunity, outOfAmmo, false);
+    }
+
+    /// <summary>
+    /// <c>CombatAI.GetSafeStandoffDist</c> for a target, reused for <see cref="ThreatDepthSeconds"/>.
+    /// It walks the faction's whole tracking database, and every aircraft's search asked it again
+    /// for each new best candidate. Ground fire around a target moves slowly; the cache is dropped
+    /// whole every <see cref="ThreatDepthClearSeconds"/> so dead targets do not pile up in it.</summary>
+    private static float GetGroundThreatDepth(Unit target, GlobalPosition at, FactionHQ hq)
+    {
+        if (Time.time >= threatDepthClearAt)
+        {
+            ThreatDepths.Clear();
+            threatDepthClearAt = Time.time + ThreatDepthClearSeconds;
+        }
+
+        if (ThreatDepths.TryGetValue((hq, target), out (float Until, float Depth) cached) && Time.time < cached.Until)
+        {
+            return cached.Depth;
+        }
+
+        float depth = CombatAI.GetSafeStandoffDist(at, hq);
+        ThreatDepths[(hq, target)] = (Time.time + ThreatDepthSeconds, depth);
+        return depth;
     }
 
     private void HandleAircraftReturned(Aircraft aircraft)

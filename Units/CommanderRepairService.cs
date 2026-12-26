@@ -523,10 +523,10 @@ internal sealed class CommanderRepairService : ICommanderTickActive, ICommanderT
         // with its depots down cannot conjure the vehicles that rebuild it, and the player can
         // intercept the ones that come in from elsewhere.
         if (worst == null
-            || !hq.TryGetNearestDepot(worst.transform.position, float.MaxValue, out VehicleDepot depot)
+            || !hq.TryGetNearestDepot(worst.transform.position, out VehicleDepot depot, float.MaxValue)
             || depot == null
-            || depot.disabled
-            || !TryHireCrew(hq, worst, depot))
+            || depot.Disabled
+            || !TryHireCrew(hq, worst, depot.attachedUnit))
         {
             return false;
         }
@@ -565,7 +565,7 @@ internal sealed class CommanderRepairService : ICommanderTickActive, ICommanderT
         float bestDistance = StandbyRepairRangeMeters * StandbyRepairRangeMeters;
         for (int i = 0; i < damagedScratch.Count; i++)
         {
-            float distance = FastMath.SquareDistance(post, damagedScratch[i].startPosition);
+            float distance = FastMath.SquareDistance(post, CommanderGameAccess.GetSpawnPosition(damagedScratch[i]));
             if (distance <= bestDistance)
             {
                 bestDistance = distance;
@@ -798,9 +798,9 @@ internal sealed class CommanderRepairService : ICommanderTickActive, ICommanderT
         float angle = Random.Range(0f, Mathf.PI * 2f);
         float distance = (anchor.maxRadius * 2f) + CrewDropMargin;
         GlobalPosition site = CommanderGameAccess.SnapToTerrain(new GlobalPosition(
-            anchor.startPosition.x + (Mathf.Cos(angle) * distance),
-            anchor.startPosition.y,
-            anchor.startPosition.z + (Mathf.Sin(angle) * distance)));
+            CommanderGameAccess.GetSpawnPosition(anchor).x + (Mathf.Cos(angle) * distance),
+            CommanderGameAccess.GetSpawnPosition(anchor).y,
+            CommanderGameAccess.GetSpawnPosition(anchor).z + (Mathf.Sin(angle) * distance)));
 
         Quaternion rotation = Quaternion.Euler(0f, Random.Range(0f, 360f), 0f);
         Unit? crew = spawner.SpawnFromUnitDefinitionInEditor(

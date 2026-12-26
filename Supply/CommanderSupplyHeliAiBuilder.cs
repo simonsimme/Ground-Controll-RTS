@@ -64,7 +64,7 @@ internal sealed partial class CommanderSupplyHeliService
         bool picked = false;
         foreach (CargoSlotOption slot in option.CargoSlots)
         {
-            int index = picked ? -1 : slot.Mounts.FindIndex(IsJacknifeCargo);
+            int index = picked ? -1 : slot.Choices.FindIndex(IsJacknifeCargo);
             slot.Select(index);
             picked |= index >= 0;
         }
@@ -82,9 +82,9 @@ internal sealed partial class CommanderSupplyHeliService
 
     /// <summary>The selected airframe, cargo and field flown as a landing run onto one point, the
     /// click on the map the window waits for answered at once.</summary>
-    private string LaunchSelectedLandingRun(GlobalPosition target)
+    private string LaunchSelectedLandingRun(GlobalPosition target, bool airdrop = false)
     {
-        airdropDelivery = false;
+        airdropDelivery = airdrop;
         BeginSelectedCargoRun();
         PendingTargetSelection? selection = pendingTargetSelection;
         if (selection == null)
@@ -105,7 +105,8 @@ internal sealed partial class CommanderSupplyHeliService
             selection.SupportSummary,
             selection.UseOtherAirfields,
             selection.Targets,
-            selection.FollowRoads);
+            selection.FollowRoads,
+            selection.DropPlan);
         return "launched with " + selection.CargoLabel;
     }
 }

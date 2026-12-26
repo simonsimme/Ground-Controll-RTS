@@ -1,16 +1,134 @@
 ﻿# Changelog
 
-## Unreleased
+## 1.0.0.7
 
 ### Added
 
 - Fog of war now shades the ground in the RTS view Radar still shows enemy contacts but does not lift the shade.
 -  fog of war on, scenery on ground your side has never seen is not drawn, enemy buildings show only once your units have had them in sight, and the camera stays above the shade.
 - An Eyeball Mk.II in flight clears the fog of war shade around it as far as it can see.
+- The AI commander buys cheap Crickets to land on the neutral airbases nearest its own and capture them, up to three at a time on CHALLENGING.
+- A single selected aircraft shows its altitude above sea level in metres and its speed in km/h in the selection bar's header.
+- Your own aircraft, while the autopilot flies it in the RTS view, gets the selection bar's ALTITUDE slider like your AI aircraft. AUTO keeps the height you left the cockpit at.
+- New mission Ground Control Team Duel Ignus: Team Duel on the Ignus Archipelago, one home base per side and every other airbase up for capture.
+- New mission Ground Control Team Duel Inverno: Team Duel on Inverno Highlands, Boscali at Larix Airbase in the north-west, Primeva at Pathara Airport in the south-east, every other airbase neutral.
+- With fog of war on, the shade also covers the spawn screen and the free camera; only the views of your own aircraft are unshaded.
+- Downed pilots no longer spot enemies.
+- The TRANSPORT window offers every vehicle, container and supply crate the game's new cargo system lets an aircraft carry, with how many fit in each bay.
+- Units dropped off by a cargo run are held on the landing zone, whichever way the game unloads them.
+- The TRANSPORT window has a cargo manager like the game's own: add any mix of units to a bay, as many as fit, with the floor and weight shown as you go.
+- The TRANSPORT window shows the aircraft's other pylons, so you can fit or remove the radar, nose laser, takeoff boosters and the like before launch.
+- Cargo aeroplanes can drop their load on one point, split it over up to eight points with a count for each, or spread it along a line, from the TRANSPORT window or with SET LZ.
+- Cargo without a parachute is marked [LAND] and can now go on a cargo aeroplane, which lands at your airfield nearest the point you click and unloads there.
+- The C-75 can fly a transport run with UCAVs, other drones or demolition bombs in its forward and rear drop bays instead of cargo, and releases them over the drop points. As in the game's own loadout screen, filling the cargo bay empties those drop bays and the other way round.
+- Cargo aeroplanes/helicopters can airdrop as a flight of up to four from the TRANSPORT window: they form up behind a friendly airfield, fly in side by side and drop in one zone at the same time.
+- Selecting an aircraft with cargo aboard shows what it is still carrying, and the list counts down as loads leave.
+- The FIRE button on an aircraft's takeoff boosters now lights one slot per press, forward first, and holding it uses them up one by one.
+- A LINE cargo drop shows a green line between its two drop points, and while you place it the line follows the cursor from the first point.
+- In the TRANSPORT window, right click a pylon to step back to the store before; left click still steps forward.
+- The TRANSPORT window's height slider is now two: CRUISE ALTITUDE, held all the way, and DROP ALTITUDE, which an airdrop only climbs or descends to on its run in to the drop. Both go up to 12 km, as in AIR MISSIONS.
+- A cargo run that airdrops has a DROP ALT slider in the selection bar, so its drop height can be changed in flight.
+- The TRANSPORT window remembers your last aircraft and, for each aircraft, the cargo and pylons you last gave it.
+- The AIR window opens on the aircraft you last picked, with the preset you last chose for it.
+- With the NO Infantry mod, squads that can land, rope down and airdrop from the chosen helicopter are now marked [ALL] in the TRANSPORT window instead of [Airdrop].
+- The TRANSPORT window offers the NO Infantry mod's SF-08 RHIB boat in the Tarantula's combined cargo bay. Click the sea, or a shore near it, and the Tarantula launches the boat on the nearest deep water.
+- New ECONOMY research Bulk Freight Contracts: transport runs cost 5% less per level, aircraft and cargo together.
+- New ECONOMY research Lighter Cargo: cargo in a bay and vehicles on a hook weigh 5% less on your transports per level.
+- New ECONOMY research Insurance Policy: a transport lost on a run pays back 5% per level of its aircraft and the cargo it had not delivered.
+- New ECONOMY research Heavy Lift Rigging: sling lift orders can hook vehicles the game normally refuses, up to 15 t, then 30 t, then any ground vehicle such as the Boltstrike or LADS. Ballistic missile launchers never.
+- New AIR research Lightweight Fuel: aircraft fuel weighs 10% less per level.
+- With the NO Infantry mod, ROPE DOWN in the TRANSPORT window has an Ibis or Tarantula hover low over your LZ while its squads slide down ropes.
+- New GC RTS SFX volume slider in SETTINGS > UI / HIDE for every sound the mod makes. It starts at 40%, and 0% is silent.
+
+### Changed
+
+- Launching aircraft and transport runs now plays the same sound as any other purchase.
+- Aircraft at 0% fuel no longer give a low fuel warning.
+- Battles with 30 or more aircraft run faster: AI aircraft far from the camera use the game's simpler flight model.
+- Big battles that drop below 30 fps now run physics 40 times a second instead of 60 while you are not flying, for a much better frame rate.
+- Construction sites far away or behind the camera are no longer drawn, for a better frame rate.
+- Team Duel and Team Duel PvE no longer have walls of shipping containers at the two starting bases.
+- Friendly AI Off is now on by default on every Ground Control map, so your side fields only what you spawn. You can turn it off in the GC RTS Settings.
+- The AI commander's strike waves now go at the enemy base nearest its own front instead of the enemy's starting base, so on big maps its aircraft no longer fly 100 km or more to every attack.
+- On Team Duel the AI commander builds a town of up to 10 gold mines at each base behind its front once its home income stands, on the side away from the enemy, and keeps one going up ahead of its other buildings.
+- Every C-75 Mercator, yours included and on transport runs too, now spawns with half tanks instead of full.
+- An enemy commander that falls behind your income now builds gas terminals to catch up instead of saving for one gold mine.
+- The enemy commander stops buying air defence once each base's ring is full, instead of overfilling its home base.
+- On normal difficulty the enemy commander buys one MSV LADS per base early, and more once it has a ground army.
+- Once you fly an aircraft with a radar, the enemy commander stops buying CI-22 Crickets as fighters and saves for a T/A-30 Compass or VT-7 Vagrant instead. Crickets still fly ground attack.
+- The enemy commander no longer stops buying an aircraft type after a few are shot down soon after launch.
+- The enemy commander launches up to two aircraft every half minute (was one) and buys a ground attack aircraft for every fighter (was one for every two).
+- Enemy ground attack aircraft wait to go in two or more at a time, and every aircraft in a strike wave goes for the same building, ammunition dumps and income buildings first.
+- Enemy CI-22 Crickets fire one missile at each missile fired at them.
+- The enemy commander stops striking a building for a while after losing two aircraft on it.
+- The enemy commander puts air defence beside its income buildings, not only around its airfield.
+- Helicopters and tiltwings on a mission still attack what is inside their circle first, but with nothing there they shoot at anything within their weapons' range outside it while staying in the circle.
+- Helicopters and tiltwings on a mission keep their gunship orbit at range instead of slowly circling closer until they are right over the target.
+- The enemy commander's C-75s take off on half tanks, fly radar watch at 7 km and drop runs between 3 and 6 km.
+- The enemy commander no longer loads glide bombs on its Brawlers, which carry missiles instead.
+- Grey UI text (prices, captions, the income figure, toggle labels) is lighter and easier to read.
+- The Q-4D Hammerhead's DOGFIGHT preset carries as many Scythes as it can take, with IRM-S2s on the remaining pylons.
+- The HLT CEV costs 40.
+- Every mission now has all RTS features, Cold Front included: the tactical map, building, buying, Air Command and supply are no longer kept to the Ground Control and large strategic missions.
+- The C-75 costs the commander 425.
+- The HLT TBM launchers now cost, rank and research like the MSV ballistic launchers: 250 at depot level 2, the nuclear one 500 at level 3, both behind Ballistic Missiles.
+- The BUILD menu no longer lists the Baftan Dam or the two underground hangars.
+- The aircraft you have selected are highlighted in the AIR MISSIONS window, and opening it opens the first one's mission settings.
+- The tactical map now zooms out about three times further, far enough to see the whole map at once.
+- The AI commander keeps more Jackknifes (8 to 24, was 5 to 16) and puts up to five on each building, so its buildings go up faster.
+- AREA STRIKE missions now take and fire nuclear stores such as the Piledriver on the buildings and ships they lock on to.
+- In Team Duel Ignus, Boscali now starts on Cliffline Airbase in the north-east instead of Opal Airport.
+- Works with the Unity 6 update of Nuclear Option and needs it.
+- Works with the December 18 Nuclear Option update.
+- Naval supply runs now carry a naval supply crate in the cargo bay and drop it beside the ship, and any helicopter that can carry the crate can fly one.
+- Holding a unit in place from the mod now also shows as Hold in the game's own unit panel.
+- With the mod's economy on, or for the AI commander, every vehicle a depot builds rolls out instead of the game keeping some in reserve.
+- New trucks from the update are sold to their own side when depots only sell factory vehicles.
+- The C-75's JATO and JAL rocket rows in the selection bar now say which one pushes forward and which backward.
+- In Champions the AI commander spends its head start on its opening factories first, building them straight away instead of saving up for them out of income.
+- The AI commander upgrades two vehicle depots, on two different bases, instead of every depot it holds, and only once its own income buildings are up.
+- The AI commander no longer spends the money it is saving for an income building or its opening factories on air defence vehicles.
+- Research bonuses now reach a unit as it spawns or changes sides and the moment a tech or ability changes, instead of being reapplied to every unit every few seconds, which removes a regular stutter late in big matches.
+- AI Crickets now carry air-to-ground missiles with one pair of heat seekers, instead of heat seekers only.
+- AI-flown aircraft now leave to refuel at 5% fuel (was 20 to 25%).
+- The TRANSPORT window no longer has the "use another friendly airfield" option: a run always takes off from another of your airfields when the chosen one is busy.
+- AI aircraft landing at an airfield with more than one runway now land on a free runway instead of circling for the busy one.
+- Large Aircraft Hangars cost 1000 (was 25).
+- Ibis transport runs to an LZ and sling lifts fly faster: they accelerate straight to top speed, brake late and no longer crawl the last 500 m.
+- An Ibis carries a vehicle on its hook at up to 216 km/h over open ground (was 115 km/h).
+- With the NO Infantry mod, the TRANSPORT window lists each squad type once with minus and plus buttons instead of one button per seat.
+- With the NO Infantry mod, a squad and its version with parachutes are one entry in the TRANSPORT window: AIRDROP takes the parachutes, landing and ROPE DOWN take the full ammunition.
+- With the NO Infantry mod, infantry walks beside roads instead of on them, and a squad left standing on a road steps off it.
+- With the NO Infantry mod, the TRANSPORT window marks each squad [Airdrop], [ROPE] or [LAND], and AIRDROP needs parachutes for every squad aboard.
+- With the NO Infantry mod, a cargo aeroplane carrying only infantry can use LAND AT AIRFIELD.
+- Vehicle depots and naval docks no longer cost upkeep.
 
 ### Fixed
 
 - Slow aircraft such as the Compass now climb to the altitude you set instead of levelling off at a few hundred metres.
+- An Eyeball Mk.II flown over a base you have not found now marks it CAPTURABLE, from the same 12 km as an aircraft.
+- AI aeroplanes landing over rising ground keep clear of the terrain until they are close to the runway, instead of coming down in a field short of it.
+- Cargo helicopters and the Tarantula no longer roll over right after an airdrop: they fly straight on through the drop instead of turning back to the zone.
+- Cargo aeroplanes in one flight no longer spawn side by side at the same airfield and crash into each other while taxiing out: the next one waits until the first has taken off, or uses another field.
+- An aircraft that flies just wide of a travel point now counts it as reached instead of turning back for it.
+- A cargo aeroplane now flies over its drop point instead of turning away short of it, and comes round for another pass if it misses.
+- FIRE on an aircraft's cargo bay or drop bay drones releases them at once instead of saying no target is in range.
+- Nuclear ballistic launchers no longer fire before their side reaches strategic nuclear clearance, whether by area fire, free fire, the FIRE button or the AI's strike site.
+- Ballistic missile launchers keep the attack marker on their target while selected, queue extra targets with shift-click, and FIRE launches at the targets you picked instead of the nearest enemy.
+- The AI commander builds its opening income buildings before saving for a research lab, so it no longer sits idle with its builders parked for the first 10 to 20 minutes.
+- An AI commander whose only land bases are islands no longer buys tanks and APCs it can never deploy. It spends that money on aircraft instead.
+- AI aeroplanes steer more gently on the takeoff roll, so a heavy transport no longer weaves from side to side of the runway once its boosters light.
+- New vehicles drive straight down the depot ramp before turning, so they no longer get stuck against its walls.
+- Group FIRE with several targets now spreads Piledriver and nuclear launchers across the targets instead of sending every missile at the first one.
+- StratoLances and other air defence now always try to shoot down an incoming nuke, even when it is aimed at a cheap unit or lands far from them.
+- Large matches no longer hitch every five seconds on the host while research bonuses are applied.
+- Aircraft on missions waiting for a target, or looking for one, take far less of the host's time in large battles.
+- Finishing a building, placing a blueprint or sending builders no longer freezes the host for a moment in large matches.
+- Turrets in big battles take less of the host's time each frame.
+- In multiplayer, a unit's HOLD FIRE or HOLD POSITION, set by hand or by a depot, now shows the same for every player on the team.
+- Enemy bombers that cannot climb high enough for their run, such as a loaded A-19 Brawler, no longer circle their target forever and go in from the height they reached.
+- AI pilots no longer eject from a taxiing or departing aircraft after a light bump, such as a vehicle driving into it. They carry on unless the aircraft is badly damaged.
+
 
 ## 1.0.0.5
 

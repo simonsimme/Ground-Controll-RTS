@@ -75,7 +75,7 @@ internal sealed class CommanderAlertUi
         }
 
         windowRect = CommanderWindowScale.Clamp(WindowId, windowRect);
-        windowRect = CommanderWindowScale.Window(WindowId, windowRect, DrawWindow, "ALERTS");
+        windowRect = CommanderWindowScale.Window(WindowId, windowRect, DrawWindow, "ALERTS", silent: true);
     }
 
     private static Color GetColor(CommanderAlertService.LogKind kind)

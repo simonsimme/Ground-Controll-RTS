@@ -259,10 +259,10 @@ internal sealed partial class CommanderAirCommandService
         GlobalPosition target,
         CommanderRecoveryService.RecoveryMode recovery)
     {
-        string[] keys = new string[loadout.weapons.Count];
+        string[] keys = new string[loadout.mounts.Count];
         for (int i = 0; i < keys.Length; i++)
         {
-            keys[i] = loadout.weapons[i]?.jsonKey ?? string.Empty;
+            keys[i] = loadout.WeaponAt(i)?.jsonKey ?? string.Empty;
         }
 
         if (CommanderNetwork.Forward(
@@ -281,6 +281,7 @@ internal sealed partial class CommanderAirCommandService
             && CommanderNetwork.HostHasMod)
         {
             SetStatus($"{GetModeLabel(option.Mode)}: {GetAircraftLabel(option.Definition)} launching.");
+            CommanderUiSounds.Say(CommanderUiSound.Buy);
         }
     }
 
@@ -318,7 +319,7 @@ internal sealed partial class CommanderAirCommandService
             Loadout loadout = new();
             for (int i = 0; i < sets.Length; i++)
             {
-                loadout.weapons.Add(FindMount(sets[i], i < keys.Length ? keys[i] : string.Empty)!);
+                loadout.AddWeapon(FindMount(sets[i], i < keys.Length ? keys[i] : string.Empty)!);
             }
 
             if (!ValidateMounts(loadout, sets, airbase, hq, out string error))

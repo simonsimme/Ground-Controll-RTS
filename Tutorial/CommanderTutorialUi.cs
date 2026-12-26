@@ -68,7 +68,7 @@ internal sealed class CommanderTutorialUi
         string title = tutorial.Finished
             ? "TUTORIAL"
             : $"TUTORIAL  {tutorial.StepIndex + 1} / {tutorial.StepCount}";
-        windowRect = CommanderWindowScale.Window(WindowId, windowRect, drawWindow, title);
+        windowRect = CommanderWindowScale.Window(WindowId, windowRect, drawWindow, title, silent: true);
 
         // Every window a step asks for can open over this corner, and a newer IMGUI window draws on
         // top. The card is what the player is following.

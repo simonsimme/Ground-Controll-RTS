@@ -75,7 +75,7 @@ internal sealed partial class CommanderEnemyCommanderService
                 continue;
             }
 
-            Vector3 velocity = jammer.Aircraft.rb != null ? jammer.Aircraft.rb.velocity : Vector3.zero;
+            Vector3 velocity = jammer.Aircraft.rb != null ? jammer.Aircraft.rb.linearVelocity : Vector3.zero;
             jammer.Pod.Fire(jammer.Aircraft, jammer.Target, velocity, jammer.Station, default);
         }
     }

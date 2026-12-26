@@ -121,14 +121,16 @@ internal static class CommanderBaseScope
         }
     }
 
-    /// <summary>The faction this base fights: whoever holds the airbase nearest it.</summary>
+    /// <summary>The faction this base fights: whoever holds the airbase nearest it, never an ally,
+    /// a pact partner or a knocked-out faction.</summary>
     internal static FactionHQ? FindOpponent(FactionHQ hq, GlobalPosition centre)
     {
         FactionHQ? best = null;
         float bestDistance = float.MaxValue;
         foreach (FactionHQ other in FactionRegistry.GetAllHQs())
         {
-            if (other == null || other.faction == null || ReferenceEquals(other, hq))
+            if (other == null || other.faction == null || ReferenceEquals(other, hq)
+                || CommanderFactionsBridge.AreFriends(hq, other) || CommanderFactionsBridge.IsEliminated(other))
             {
                 continue;
             }

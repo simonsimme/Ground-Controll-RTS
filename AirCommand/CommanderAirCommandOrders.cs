@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Globalization;
 using UnityEngine;
@@ -238,6 +238,30 @@ internal sealed partial class CommanderAirCommandService
         return true;
     }
 
+    /// <summary>An AI airframe's missile intercept, which replaces any other forced target: the
+    /// missile lives seconds, and the next review hands the old target back.</summary>
+    internal bool TrySetAiInterceptTarget(Aircraft aircraft, Missile missile)
+    {
+        if (!missions.TryGetValue(aircraft, out AirMission mission)
+            || mission.Returning
+            || CommanderGameAccess.IsFriendlyUnit(aircraft, CommanderGameAccess.GetLocalHq()))
+        {
+            return false;
+        }
+
+        mission.ForcedTarget = missile;
+        return true;
+    }
+
+    /// <summary>Drops a forced target, only if it is still <paramref name="target"/>.</summary>
+    internal void ClearAiForcedTarget(Aircraft aircraft, Unit target)
+    {
+        if (missions.TryGetValue(aircraft, out AirMission mission) && ReferenceEquals(mission.ForcedTarget, target))
+        {
+            mission.ForcedTarget = null;
+        }
+    }
+
     /// <summary>The live target a mission was given, or null.</summary>
     internal Unit? GetForcedTarget(Aircraft aircraft)
     {
@@ -344,7 +368,7 @@ internal sealed partial class CommanderAirCommandService
         }
 
         // Genuinely dry: leave it to the recovery it is already flying.
-        if (aircraft.GetFuelLevel() < 0.25f || CommanderSupplyStoreService.GetMissingAmmoKg(aircraft) > 0f)
+        if (aircraft.GetFuelLevel() < ResupplyFuelFloor || mission.Bingo || CommanderSupplyStoreService.GetMissingAmmoKg(aircraft) > 0f)
         {
             return false;
         }
@@ -489,7 +513,7 @@ internal sealed partial class CommanderAirCommandService
                 + (mission.QueuedTargets.Count > 0 ? $" (+{mission.QueuedTargets.Count} queued)." : ".")
             : $"{CommanderGameAccess.GetUnitLabel(aircraft)} travel point set.");
 
-        if (mission.IgnoreLowFuel)
+        if (mission.IgnoreLowFuel && !ReadsEmpty(fuel))
         {
             CommanderNotice.Fail(
                 $"{CommanderGameAccess.GetUnitLabel(aircraft)} is low on fuel ({fuel * 100f:0}%): "

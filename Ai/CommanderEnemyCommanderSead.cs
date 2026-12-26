@@ -112,9 +112,9 @@ internal sealed partial class CommanderEnemyCommanderService
 
     private static bool CarriesArad(Loadout? loadout)
     {
-        for (int i = 0; loadout?.weapons != null && i < loadout.weapons.Count; i++)
+        for (int i = 0; loadout?.mounts != null && i < loadout.mounts.Count; i++)
         {
-            WeaponInfo? info = loadout.weapons[i]?.info;
+            WeaponInfo? info = loadout.WeaponAt(i)?.info;
             if (info != null && CommanderAirCommandService.IsAradWeapon(info))
             {
                 return true;

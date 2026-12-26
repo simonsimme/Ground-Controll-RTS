@@ -8,8 +8,7 @@ namespace GroundControlRts;
 
 /// <summary>
 /// Putting a commanded aircraft down on a named airbase — to take that base, or to hand the
-/// airframe back for a fresh one.
-/// </summary>
+/// airframe back for a fresh one.</summary>
 /// <remarks>
 /// The base game has no "land there" order: <c>AIPilotLandingState</c> only picks fields the
 /// faction already holds. Three things make it land:
@@ -29,6 +28,9 @@ namespace GroundControlRts;
 /// </remarks>
 internal sealed partial class CommanderAirCommandService
 {
+    /// <summary>The base game's own low-fuel check, 20 % on every type until lowered here.</summary>
+    internal const float BaseGameLowFuelLevel = 0.04f;
+
     /// <summary>How close the aircraft has to be before the pilot is switched into the approach.</summary>
     private const float LandingHandoverMeters = 9000f;
 
@@ -40,8 +42,7 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary>
     /// How long a resupply landing may taxi toward a service stand before it is parked wherever it
-    /// got to. The base-game taxi ends in its own (blocked) ejection, which parks it much sooner.
-    /// </summary>
+    /// got to. The base-game taxi ends in its own (blocked) ejection, which parks it much sooner.</summary>
     private const float TaxiToStandTimeoutSeconds = 90f;
 
     /// <summary>A taxi to a stand stopped this long behind traffic is parked and serviced there.</summary>
@@ -89,13 +90,16 @@ internal sealed partial class CommanderAirCommandService
     /// <summary>
     /// A helicopter that has hovered "waiting to land" over an occupied pad for this long goes to
     /// reserve. The base game resets its stuck timer every frame it waits, so with something parked
-    /// on the only pad (a vehicle, a dead airframe) it would hover there for good.
-    /// </summary>
+    /// on the only pad (a vehicle, a dead airframe) it would hover there for good.</summary>
     private const float HeloPadWaitGiveUpSeconds = 90f;
 
     /// <summary>Fraction of an aircraft's parts detached or destroyed before it counts as a wreck. The
     /// base game's own figure, used by <c>AIPilotCombatModes</c> and <c>AIPilotLandingState</c> to give up.</summary>
     private const float WreckedDetachedRatio = 0.12f;
+
+    /// <summary>Fuselage hit points (100 when new) an aircraft on the ground must have left for its
+    /// pilot to shrug a hit off. A guess: a vehicle's bump costs a fraction of this.</summary>
+    private const float GroundBumpHitPoints = 50f;
 
     /// <summary>How close to a field a stuck aircraft has to be for the failure to count against it.</summary>
     private const float FailedTakeoffFieldMeters = 4000f;
@@ -112,9 +116,11 @@ internal sealed partial class CommanderAirCommandService
     /// Fields an airframe type has failed to take off from, for both sides. The AI taxi and takeoff
     /// states cannot be trusted on a highway strip, and every failure there ended in a rescue lift
     /// that the player saw as the aircraft vanishing a few metres out of its hangar. A type listed
-    /// here is launched airborne over that field and released airborne after a service stop.
-    /// </summary>
+    /// here is launched airborne over that field and released airborne after a service stop.</summary>
     private static readonly HashSet<(Airbase, AircraftDefinition)> FailedTakeoffs = new();
+
+    /// <summary>The hangar a type failed to taxi out of. See <see cref="PickWorkingHangar"/>.</summary>
+    private static readonly HashSet<(Hangar, AircraftDefinition)> FailedHangars = new();
 
     /// <summary>AI launches stuck before their first tasking, lined up on the next sweep
     /// (<see cref="TryHoldUntaskedLaunch"/>).</summary>
@@ -158,16 +164,15 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary>
     /// Aircraft that have run their racks dry, or are down to the fuel it takes to reach a field,
-    /// are sent for a top-up. Runs on the same 2 s sweep as the landing orders themselves.
-    /// </summary>
+    /// are sent for a top-up. Runs on the same 2 s sweep as the landing orders themselves.</summary>
     /// <summary>
-    /// The tank level that sends an aircraft for fuel. Never below the Basegame's own 20 % check:
-    /// that one switches the pilot straight into AIPilotLandingState with a field of its own
-    /// choosing, and this service would then be rescuing an aeroplane off the deck it just landed
-    /// on, over and over.
-    /// </summary>
+    /// The tank level that sends an aircraft for fuel. Always above the
+    /// base game's own low-fuel check, which <c>LowFuelThresholdPatch</c> lowers to
+    /// <c>BaseGameLowFuelLevel</c>: that check switches the pilot straight into AIPilotLandingState with
+    /// a field of its own choosing, and this service would then be rescuing an aeroplane off the deck
+    /// it just landed on, over and over.</summary>
     internal static float ResupplyFuelFloor =>
-        Mathf.Clamp(CommanderSettings.AircraftResupplyFuelPercent / 100f, 0.22f, 0.9f);
+        Mathf.Clamp(CommanderSettings.AircraftResupplyFuelPercent / 100f, BaseGameLowFuelLevel + 0.01f, 0.9f);
 
     /// <summary>Any mission flying a player order on a low tank, refreshed by the resupply sweep: the
     /// cheap early-out for the base-game fuel check patch.</summary>
@@ -176,8 +181,7 @@ internal sealed partial class CommanderAirCommandService
     /// <summary>
     /// Answers the base game's own 20 % fuel check (<c>PilotBaseState.FuelChecker</c>) for an
     /// aircraft flying a low-fuel player order, which would otherwise switch it into the landing
-    /// state no matter what the mission says.
-    /// </summary>
+    /// state no matter what the mission says.</summary>
     internal static bool IsFlyingLowFuelOrder(Aircraft? aircraft)
     {
         return aircraft != null
@@ -192,8 +196,59 @@ internal sealed partial class CommanderAirCommandService
     }
 
     /// <summary>
-    /// Called from the <c>Aircraft.StartEjectionSequence</c> prefix. True means "do not eject".
-    /// </summary>
+    /// The hangar an AI launch should name, or null to let the airbase pick as it always has. A stock
+    /// relaunch goes back out of the same hangar every time, and a hangar whose way out is blocked for a
+    /// type stays blocked: a Team Duel match sent 51 Crickets out of North Boscali's
+    /// hangar_large1, every one stopped 53 m out and went back to stock, while the field's other hangars
+    /// launched them fine. The containers in front of Boscali's bunkers there are deliberate,
+    /// so the hangar is avoided, never cleared. Only steps aside when the airbase's own pick is a hangar that failed and
+    /// another one will take the type.</summary>
+    /// <summary>
+    /// False once every hangar on the field that spawns the type has sent one out that never got
+    /// away. A Team Duel match relaunched a Q-4D Hammerhead out of stock every 30 s from
+    /// North Boscali, whose only hangar for it is the blocked hangar_large1: each stopped 54 m out
+    /// and went back to stock, and the type never flew. The field-level blacklist lets a failed
+    /// field through when it is the only one, which is right for a bad roll but not for a door
+    /// nothing can leave by.</summary>
+    internal static bool HasWorkingHangar(Airbase airbase, AircraftDefinition definition)
+    {
+        foreach (Hangar candidate in airbase.hangars)
+        {
+            if (candidate != null
+                && !candidate.Disabled
+                && candidate.CanSpawnAircraft(definition)
+                && !FailedHangars.Contains((candidate, definition)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    internal static Hangar? PickWorkingHangar(Airbase airbase, AircraftDefinition definition)
+    {
+        bool firstFailed = false;
+        foreach (Hangar candidate in airbase.hangars)
+        {
+            if (candidate == null || candidate.Disabled || !candidate.CanSpawnAircraft(definition))
+            {
+                continue;
+            }
+
+            if (!FailedHangars.Contains((candidate, definition)))
+            {
+                return firstFailed ? candidate : null;
+            }
+
+            firstFailed = true;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Called from the <c>Aircraft.StartEjectionSequence</c> prefix. True means "do not eject".</summary>
     /// <remarks>
     /// Every way the base-game AI gives up on the ground ends here — the taxi state's 30 s stuck
     /// timer, its wing-off-level check, a scrape on the way to the runway, the takeoff state's 12 s
@@ -285,16 +340,28 @@ internal sealed partial class CommanderAirCommandService
     /// they are hit (<c>UnitPart.TakeDamage</c> skips them), so a crash that shreds the whole aircraft
     /// can leave <c>PartDamageTracker.GetDetachedRatio</c> near zero; a part at zero hit points counts
     /// as gone too. That tracker also only re-counts once a second, so it can answer for the aircraft
-    /// as it was before the impact.
-    /// </summary>
+    /// as it was before the impact.</summary>
     internal static bool IsWrecked(Aircraft aircraft)
     {
         List<UnitPart> parts = aircraft.GetAllParts();
-        if (parts == null || parts.Count == 0)
-        {
-            return false;
-        }
+        return parts != null && CountLostParts(parts) > parts.Count * WreckedDetachedRatio;
+    }
 
+    /// <summary>
+    /// Whether a hit on a taxiing or departing aircraft is one its pilot carries on from: the fuselage
+    /// has at least half its hit points and no part is off or destroyed. The base game abandons the
+    /// aircraft on any damage at all, so a vehicle brushing past it was enough.</summary>
+    internal static bool IsGroundBump(Aircraft? aircraft, float hitPoints)
+    {
+        return aircraft != null
+            && !aircraft.disabled
+            && hitPoints >= GroundBumpHitPoints
+            && aircraft.GetAllParts() is List<UnitPart> parts
+            && CountLostParts(parts) == 0;
+    }
+
+    internal static int CountLostParts(List<UnitPart> parts)
+    {
         int gone = 0;
         for (int i = 0; i < parts.Count; i++)
         {
@@ -305,7 +372,13 @@ internal sealed partial class CommanderAirCommandService
             }
         }
 
-        return gone > parts.Count * WreckedDetachedRatio;
+        return gone;
+    }
+
+    /// <summary>The field has a runway this aeroplane can land on (any field, for a helicopter).</summary>
+    internal static bool CanLandOn(Aircraft aircraft, Airbase airbase)
+    {
+        return HasLandingRunway(aircraft, airbase);
     }
 
     /// <summary>Nearest airbase the aircraft's own faction holds; with <paramref name="mustFit"/>,
@@ -410,8 +483,7 @@ internal sealed partial class CommanderAirCommandService
     /// <summary>
     /// True when <paramref name="airbase"/> has a stand <paramref name="asker"/> could be given now,
     /// or has none the claims manage at all (fewer than two usable stands), in which case there is
-    /// nothing to wait for.
-    /// </summary>
+    /// nothing to wait for.</summary>
     internal static bool HasFreeStand(Airbase airbase, Aircraft asker)
     {
         Transform[]? stands = ServicePointsRef(airbase);
@@ -584,8 +656,7 @@ internal sealed partial class CommanderAirCommandService
     /// Prefix hook for <c>AIPilotLandingState.LandingState_SearchAirbase</c>: substitutes the
     /// commanded field for the one the Basegame would have found. Returns false — "run the original"
     /// — whenever there is no commanded field or that field will not take the aircraft, so a
-    /// rejected approach still lands somewhere rather than being abandoned in the circuit.
-    /// </summary>
+    /// rejected approach still lands somewhere rather than being abandoned in the circuit.</summary>
     internal static bool TryOverrideLandingAirbase(
         AIPilotLandingState state,
         FieldInfo? aircraftField,
@@ -647,8 +718,7 @@ internal sealed partial class CommanderAirCommandService
     /// told to take a neutral airfield flew to within the handover range of it, was handed to that
     /// state, and turned round and landed at home instead. Nothing about the landing point itself
     /// is ownership-gated (<c>TryRequestVerticalLanding</c> and <c>IsAvailable</c> both only ask
-    /// about geometry and occupancy), so substituting the commanded field is all it takes.
-    /// </summary>
+    /// about geometry and occupancy), so substituting the commanded field is all it takes.</summary>
     internal static void OverrideHeloLandingAirbase(
         AIHeloLandingState state,
         Pilot pilot,
@@ -700,8 +770,7 @@ internal sealed partial class CommanderAirCommandService
     /// <summary>
     /// Who did the damage, off the base game's own kill-credit ledger. Hits from a weapon are
     /// recorded against the shooter; hitting the ground records nothing, so "no weapon hits" on a
-    /// wreck means it crashed by itself. Seekers log 0.001 per lock, hence the threshold.
-    /// </summary>
+    /// wreck means it crashed by itself. Seekers log 0.001 per lock, hence the threshold.</summary>
     internal static string DescribeDamageTaken(Unit unit)
     {
         PersistentID worst = CommanderGameAccess.GetTopDealer(DamageCreditRef(unit));
@@ -718,8 +787,7 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary>
     /// Orders one aircraft to put itself down on <paramref name="airbase"/>. The route point is the
-    /// field itself, so the travel line drawn for the selection shows where it is going.
-    /// </summary>
+    /// field itself, so the travel line drawn for the selection shows where it is going.</summary>
     internal bool SetAircraftLandingOrder(Aircraft aircraft, Airbase airbase, LandingIntent intent, bool append, bool announce = true)
     {
         if (!IsTaskableAircraft(aircraft) || airbase == null || airbase.center == null || intent == LandingIntent.None)
@@ -777,8 +845,7 @@ internal sealed partial class CommanderAirCommandService
     /// <summary>
     /// Sends one of the enemy commander's airframes to land on a base and hold it, the same capture
     /// landing the player gives. The player's last base could otherwise only fall to ground units,
-    /// which is a long wait when the convoys are held up. Quiet: no status line, no toast.
-    /// </summary>
+    /// which is a long wait when the convoys are held up. Quiet: no status line, no toast.</summary>
     internal bool TrySetAiCaptureLanding(Aircraft aircraft, Airbase airbase)
     {
         if (aircraft == null
@@ -819,8 +886,7 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary>
     /// Sends an aircraft to the nearest field its faction holds, puts it on the deck, refuels and
-    /// rearms it out of a supply depot, and then launches it back onto the mission it was flying.
-    /// </summary>
+    /// rearms it out of a supply depot, and then launches it back onto the mission it was flying.</summary>
     /// <remarks>
     /// The base game does not refuel or rearm AI aircraft: <c>AIPilotTaxiState</c> parks it and ejects
     /// the pilot, which returns the airframe to inventory. Here the same aeroplane goes back out.
@@ -851,8 +917,7 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary>
     /// Sends an aircraft to the nearest field its faction holds, where the crew ejects and the
-    /// airframe goes back into stock. One already standing on that field does so where it is.
-    /// </summary>
+    /// airframe goes back into stock. One already standing on that field does so where it is.</summary>
     internal bool ReserveAircraft(Aircraft aircraft, bool announce = true)
     {
         if (ForwardAir("air.reserve", aircraft))
@@ -879,8 +944,7 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary>
     /// What the selection bar says about an aircraft's tank and servicing, or empty when there is
-    /// nothing to say, so a refuelling aeroplane does not look stuck.
-    /// </summary>
+    /// nothing to say, so a refuelling aeroplane does not look stuck.</summary>
     internal string GetServiceStatus(Aircraft aircraft)
     {
         if (missions.TryGetValue(aircraft, out AirMission reserving) && reserving.Intent == LandingIntent.Reserve)
@@ -905,7 +969,7 @@ internal sealed partial class CommanderAirCommandService
         }
 
         float fuel = aircraft.GetFuelLevel();
-        return fuel < ResupplyFuelFloor ? $"LOW FUEL {fuel * 100f:0}% - NEEDS REFUELLING" : string.Empty;
+        return fuel < ResupplyFuelFloor && !ReadsEmpty(fuel) ? $"LOW FUEL {fuel * 100f:0}% - NEEDS REFUELLING" : string.Empty;
     }
 
     /// <summary>The field this aircraft is parked on under a landing order, if it is.</summary>
@@ -934,8 +998,7 @@ internal sealed partial class CommanderAirCommandService
     /// A landing pad of the aircraft's own, on open ground inside the capture ring. A field's real pads
     /// are unreliable for a capture: a highway strip may have none, and enemy-held pads can be blocked
     /// by busy runways (<c>IsOccupied</c>) or a stale landing queue. A private pad is never occupied,
-    /// and <c>AIHeloLandingState</c> flies it like any other.
-    /// </summary>
+    /// and <c>AIHeloLandingState</c> flies it like any other.</summary>
     private static Airbase.VerticalLandingPoint CreateCaptureLandingPoint(Aircraft aircraft, AirMission mission)
     {
         Airbase airbase = mission.LandingBase!;
@@ -969,8 +1032,7 @@ internal sealed partial class CommanderAirCommandService
     /// A random spot inside the capture ring with room to land: on land, off the runways and
     /// taxiways, level, and with nothing standing on it. Wrecks and debris have no <c>Unit</c> and
     /// are not map structures, so anything solid that is not terrain counts, which also turns down
-    /// a road or an apron; open ground is what a capture needs and there is plenty inside a ring.
-    /// </summary>
+    /// a road or an apron; open ground is what a capture needs and there is plenty inside a ring.</summary>
     private static bool TryFindCaptureSpot(Aircraft aircraft, Airbase airbase, out GlobalPosition spot)
     {
         GlobalPosition center = airbase.center.GlobalPosition();
@@ -1107,6 +1169,13 @@ internal sealed partial class CommanderAirCommandService
             && FastMath.InRange(airbase.center.GlobalPosition(), aircraft.GlobalPosition(), OnFieldMeters);
     }
 
+    /// <summary>A tank the player sees as 0 %. No low-fuel warning is given for one;
+    /// the resupply sweep still acts on it.</summary>
+    private static bool ReadsEmpty(float fuel)
+    {
+        return fuel < 0.005f;
+    }
+
     /// <summary>A player order given on a low tank is still being flown: a travel point not yet
     /// reached, a live commanded target, or an escort.</summary>
     private static bool HoldsLowFuelOrder(AirMission mission)
@@ -1153,8 +1222,7 @@ internal sealed partial class CommanderAirCommandService
     /// <summary>
     /// An AI commander's new aeroplane, stuck on its way out before it has a mission: the enemy tasks
     /// a launch on its next review, up to a minute later, and the taxi gives up after 30 s. One
-    /// line-up each; a second failure marks the field for that type and lets the game return it to stock.
-    /// </summary>
+    /// line-up each; a second failure marks the field for that type and lets the game return it to stock.</summary>
     private static bool TryHoldUntaskedLaunch(Aircraft aircraft)
     {
         Pilot? pilot = aircraft.pilots != null && aircraft.pilots.Length > 0 ? aircraft.pilots[0] : null;
@@ -1179,6 +1247,11 @@ internal sealed partial class CommanderAirCommandService
     /// <summary>Remembers that this aeroplane could not get off the field it is standing on.</summary>
     private static void NoteFailedTakeoff(Aircraft aircraft)
     {
+        if (aircraft.NetworkspawningHangar is Hangar spawnedFrom && spawnedFrom != null)
+        {
+            FailedHangars.Add((spawnedFrom, aircraft.definition));
+        }
+
         Airbase? field = FindNearestOwnedAirbase(aircraft);
         if (field == null
             || field.center == null
@@ -1195,8 +1268,7 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary>
     /// An AI or player airframe's pilot is giving up on it. Logged so it can be told apart from a
-    /// shoot-down.
-    /// </summary>
+    /// shoot-down.</summary>
     private static void LogAbandon(Aircraft? aircraft)
     {
         if (aircraft == null
@@ -1232,8 +1304,7 @@ internal sealed partial class CommanderAirCommandService
     /// <summary>
     /// Remembers what the aircraft was doing so the trip to the pumps is an interruption rather than
     /// the end of the order. Only the first break-off is recorded: a second one while still parked
-    /// would overwrite the real route with the single point that leads to the field.
-    /// </summary>
+    /// would overwrite the real route with the single point that leads to the field.</summary>
     private static void SaveResumeState(AirMission mission)
     {
         if (mission.HasResumeState || mission.LandingBase != null)
@@ -1316,8 +1387,7 @@ internal sealed partial class CommanderAirCommandService
     /// True while a jet that landed to refuel is still taxiing off the runway, so it is not parked on
     /// the strip. The game taxi drives to the exit and a stand, then ejects;
     /// <see cref="TryBlockGroundEjection"/> blocks that for aircraft with a landing order and the taxi
-    /// parks it, at which point this returns false.
-    /// </summary>
+    /// parks it, at which point this returns false.</summary>
     private static bool IsTaxiingToStand(Aircraft aircraft, AirMission mission)
     {
         Pilot? pilot = aircraft.pilots != null && aircraft.pilots.Length > 0 ? aircraft.pilots[0] : null;
@@ -1361,8 +1431,7 @@ internal sealed partial class CommanderAirCommandService
     /// in front takes. Foxtrot's taxi to a stand at Dustbowl gave up
     /// on the runway facing a refuelled Compass taxiing out, was parked and refuelled 1.9 m off the
     /// centreline, and the one lined up behind it waited 90 s and went to stock. True while it is
-    /// still on the pavement, with its taxi kept going or given a new one if the last gave up.
-    /// </summary>
+    /// still on the pavement, with its taxi kept going or given a new one if the last gave up.</summary>
     private static bool TryTaxiOffRunway(Aircraft aircraft, AirMission mission, Airbase airbase)
     {
         Pilot? pilot = aircraft.pilots != null && aircraft.pilots.Length > 0 ? aircraft.pilots[0] : null;
@@ -1402,8 +1471,7 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary>
     /// Gets a parked aircraft flying again under its own power: a helicopter lifts off where it
-    /// stands, an aeroplane taxis out at a field its side holds and otherwise stays parked.
-    /// </summary>
+    /// stands, an aeroplane taxis out at a field its side holds and otherwise stays parked.</summary>
     private static void ReleaseFromGround(Aircraft aircraft, Airbase? airbase)
     {
         Pilot? pilot = null;
@@ -1485,8 +1553,7 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary>
     /// Drops a landing order, hands back any capture strength it granted, and gets the aircraft off
-    /// the ground again if it is sitting on one.
-    /// </summary>
+    /// the ground again if it is sitting on one.</summary>
     private static void ClearLandingOrder(Aircraft aircraft, AirMission mission, bool release)
     {
         if (mission.LandingBase == null)
@@ -1540,8 +1607,7 @@ internal sealed partial class CommanderAirCommandService
     /// <summary>
     /// Ejects the crew of a parked RESERVE landing. The ejection only stocks the airframe under
     /// 2 m/s on a held field and destroys it anywhere else, and a sailing carrier's deck never gets
-    /// that slow, so one that cannot pass the test in time is stocked without the ejection.
-    /// </summary>
+    /// that slow, so one that cannot pass the test in time is stocked without the ejection.</summary>
     private static void EjectIntoReserve(Aircraft aircraft, AirMission mission)
     {
         if (aircraft.HasEjected())
@@ -1561,14 +1627,18 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary>
     /// Stops the aircraft where it rolled out and, on a capture, makes it worth something to the
-    /// ring it is standing in.
-    /// </summary>
+    /// ring it is standing in.</summary>
     private static void ParkOnDeck(Aircraft aircraft, AirMission mission, Airbase airbase)
     {
         mission.Parked = true;
+
+        // Down is when the landing field counts as reached (GetActiveRoutePoint holds it till now).
+        mission.RouteIndex = mission.Route.Count;
+        float fromField = FastMath.Distance(airbase.center.GlobalPosition(), aircraft.GlobalPosition());
         CommanderPlugin.Log.LogInfo(
             $"{CommanderGameAccess.GetUnitLabel(aircraft)} down and parked at {CommanderCaptureService.GetAirbaseLabel(airbase)} "
-                + $"({mission.Intent}).");
+                + $"({mission.Intent}), {fromField:0} m from its centre, pilot was in "
+                + $"'{(aircraft.pilots != null && aircraft.pilots.Length > 0 ? aircraft.pilots[0]?.currentState?.GetType().Name : null)}'.");
 
         // A resupply landing is parked too, and that is the change that stops a bought aircraft
         // disappearing at the end of every sortie. Left to the Basegame the taxi state walks it to a
@@ -1625,6 +1695,22 @@ internal sealed partial class CommanderAirCommandService
             return;
         }
 
+        // Anything stopped on the ground after the approach starts is parked, so an aeroplane that came
+        // down in a field short of the airport was announced as holding it.
+        // Outside the ring it takes nothing: say so instead.
+        float ring = Mathf.Max(airbase.SavedAirbase?.CaptureRange ?? 0f, 100f);
+        if (fromField > ring)
+        {
+            CommanderPlugin.Log.LogWarning(
+                $"{CommanderGameAccess.GetUnitLabel(aircraft)} came down {fromField:0} m from "
+                    + $"{CommanderCaptureService.GetAirbaseLabel(airbase)}, outside its {ring:0} m capture ring; it captures nothing there.");
+            CommanderAlertService.Instance?.NotifyCaptureOrder(
+                $"{CommanderGameAccess.GetUnitLabel(aircraft).ToUpperInvariant()} LANDED SHORT OF "
+                    + CommanderCaptureService.GetAirbaseLabel(airbase).ToUpperInvariant(),
+                aircraft);
+            return;
+        }
+
         // Zero on the slider means "aircraft do not capture" — the order still lands them, they just
         // stop being worth anything to the ring, which is the honest way to switch this off.
         float strength = Mathf.Max(0f, CommanderSettings.AircraftCaptureStrength);
@@ -1643,8 +1729,7 @@ internal sealed partial class CommanderAirCommandService
     /// <summary>
     /// RESUPPLY or RESERVE with no field to go to. A banner, not just the status line: that only shows
     /// in the AIR COMMAND window, so with it closed the button looked dead. Says why the nearest field
-    /// this side holds was turned down.
-    /// </summary>
+    /// this side holds was turned down.</summary>
     private void RefuseNoField(Aircraft aircraft)
     {
         Airbase? closest = FindNearestOwnedAirbase(aircraft);
@@ -1789,7 +1874,13 @@ internal sealed partial class CommanderAirCommandService
             mission.IgnoreLowFuel = HoldsLowFuelOrder(mission);
             anyLowFuelOrder |= mission.IgnoreLowFuel;
 
-            if (mission.WantsResupply || (aircraft.GetFuelLevel() < fuelFloor && !mission.IgnoreLowFuel))
+            // A fresh airframe left with the fuel its type is given, and some types are given less
+            // than the floor: the C-75 spawns on 20 %, so it was ordered to land where it stood the
+            // moment its tanks filled, topped up to 100 % (120 t more to lift) and crawled off the
+            // runway. Low fuel only counts once it has flown.
+            bool hasFlown = aircraft.pilots?[0]?.flightInfo?.HasTakenOff == true;
+            bool aiBingo = hasFlown && !IsHumanLed(mission.Hq, localHq) && IsBingo(aircraft, mission);
+            if (mission.WantsResupply || aiBingo || (hasFlown && aircraft.GetFuelLevel() < fuelFloor && !mission.IgnoreLowFuel))
             {
                 landingSweep.Add(aircraft);
             }
@@ -1861,8 +1952,7 @@ internal sealed partial class CommanderAirCommandService
     /// <summary>
     /// Services a parked aircraft out of a supply depot and launches it back onto its mission. A
     /// depot with nothing on the shelf leaves it where it is and says so, once, which is the whole
-    /// point of the stores existing.
-    /// </summary>
+    /// point of the stores existing.</summary>
     private void ServiceParkedAircraft(Aircraft aircraft, AirMission mission, Airbase airbase)
     {
         // Parked on the strip (an order given to one already down there): off it first, and the
@@ -1941,8 +2031,7 @@ internal sealed partial class CommanderAirCommandService
     /// again, so an airframe destroyed after it was parked (or one the old detached-only test passed
     /// as intact) sat in a capture ring for the rest of the match, counted as a head and taking the
     /// base. Ejecting it now ends in <c>DisableUnit</c> away from a friendly field, exactly as the
-    /// base game would have done.
-    /// </summary>
+    /// base game would have done.</summary>
     private void ReleaseHeldWrecks()
     {
         landingSweep.Clear();
@@ -1973,8 +2062,7 @@ internal sealed partial class CommanderAirCommandService
     /// <see cref="GroundStillMeters"/> for <see cref="StuckOnRunwaySeconds"/> on a runway (or
     /// <see cref="StuckOnGroundSeconds"/> taxiing elsewhere) at a field its side holds ejects into
     /// reserve. Two that touch on the strip both brake for each other, and the game's taxi zeroes its
-    /// stuck timer while braking, so they stood there blocking every lander for the rest of the match.
-    /// </summary>
+    /// stuck timer while braking, so they stood there blocking every lander for the rest of the match.</summary>
     private void EjectStuckOnGround()
     {
         landingSweep.Clear();
@@ -2140,8 +2228,7 @@ internal sealed partial class CommanderAirCommandService
     }
 
     /// <summary>
-    /// Per persistent tick: fly the approach, park on touchdown, and let go once the base is taken.
-    /// </summary>
+    /// Per persistent tick: fly the approach, park on touchdown, and let go once the base is taken.</summary>
     private void TickLandingOrders()
     {
         TickDepartures();

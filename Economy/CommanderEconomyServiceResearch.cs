@@ -211,6 +211,15 @@ internal enum CommanderTech
 
     // ECONOMY: Fuel Efficiency's twin for ammunition.
     MunitionEfficiency,
+
+    // ECONOMY: what transport runs cost and what a hook can lift.
+    BulkFreightContracts,
+    LighterCargo,
+    InsurancePolicy,
+    HeavyLiftRigging,
+
+    // AIR: beside Lean-Burn Engines.
+    LightweightFuel,
 }
 
 /// <summary>
@@ -231,7 +240,7 @@ internal sealed partial class CommanderEconomyService
     internal const float ResearchLabBuildCost = 600f;
 
     /// <summary>Follows the enum's last member: add new techs at its end.</summary>
-    internal const int TechCount = (int)CommanderTech.MunitionEfficiency + 1;
+    internal const int TechCount = (int)CommanderTech.LightweightFuel + 1;
 
     internal static readonly string[] ResearchBranchNames = { "ARMY", "AIR DEFENCE", "AIR", "ECONOMY", "INTEL", "STRATEGIC", "NAVAL" };
 
@@ -310,7 +319,7 @@ internal sealed partial class CommanderEconomyService
         new("Enrichment Programme", "Starts the nuclear programme. The enrichment plant follows with Tactical Clearance.", 0f, 5, 1, 1, (int)CommanderTech.CivilDefence),
         new("Tactical Clearance", "Clears your side for tactical nuclear weapons and unlocks the nuclear enrichment plant.", 0f, 5, 2, 1, (int)CommanderTech.EnrichmentProgramme),
         new("Strategic Clearance", "Clears your side for strategic nuclear weapons.", 0f, 5, 3, 1, (int)CommanderTech.TacticalClearance),
-        new("Ballistic Missiles", "Unlocks the MSV Ballistic Missile Launcher and the MSV Nuclear Ballistic Missile Launcher.", 0f, 0, 2, 1, (int)CommanderTech.MobileArtillery),
+        new("Ballistic Missiles", "Unlocks the MSV and HLT ballistic missile launchers, high explosive and nuclear.", 0f, 0, 2, 1, (int)CommanderTech.MobileArtillery),
         new("Mobile Artillery", "Unlocks the HLT Mobile Artillery.", 0f, 0, 1, 1, (int)CommanderTech.FieldWorkshops),
         new("Rocket Artillery", "Unlocks the MSV MLRS.", 0f, 0, 2, 1, (int)CommanderTech.MobileArtillery),
         new("Fire Control Networks", "Unlocks the HLT Fire Control and the MSV Fire Control.", 0f, 1, 1, 1, (int)CommanderTech.EarlyWarningPickets),
@@ -502,6 +511,15 @@ internal sealed partial class CommanderEconomyService
 
         // ECONOMY: beside Fuel Efficiency.
         new("Munition Efficiency", "Ammunition bought for your bases costs {0}% less per level.", -0.13f, 3, 2, 3, (int)CommanderTech.RefineryOptimisation),
+
+        // ECONOMY: transport runs, their cargo and the sling hook.
+        new("Bulk Freight Contracts", "Transport runs cost {0}% less per level, aircraft and cargo together.", -0.05f, 3, 1, 3, (int)CommanderTech.QuartermasterLedgers),
+        new("Lighter Cargo", "Cargo and slung loads weigh {0}% less on your transports per level.", -0.05f, 3, 2, 3, (int)CommanderTech.BulkFreightContracts),
+        new("Insurance Policy", "A transport lost on a run pays back {0}% of its aircraft and undelivered cargo per level.", 0.05f, 3, 2, 3, (int)CommanderTech.BulkFreightContracts),
+        new("Heavy Lift Rigging", "Hook helicopters lift vehicles the game keeps off a hook: up to 15 t at level 1, 30 t at level 2, and any ground vehicle at level 3. Never ballistic missile launchers.", 0f, 3, 3, 3, (int)CommanderTech.LighterCargo),
+
+        // AIR: beside Lean-Burn Engines.
+        new("Lightweight Fuel", "Aircraft fuel weighs {0}% less per level.", -0.1f, 2, 3, 3, (int)CommanderTech.LeanBurnEngines),
     };
 
     private static readonly AccessTools.FieldRef<TargetDetector, float> VisualRangeRef = AccessTools.FieldRefAccess<TargetDetector, float>("visualRange");
@@ -591,6 +609,11 @@ internal sealed partial class CommanderEconomyService
         CommanderTech.LowObservableCoatings,
         CommanderTech.PalletisedMunitions,
         CommanderTech.FuelBladders,
+        CommanderTech.BulkFreightContracts,
+        CommanderTech.LighterCargo,
+        CommanderTech.InsurancePolicy,
+        CommanderTech.HeavyLiftRigging,
+        CommanderTech.LightweightFuel,
     };
 
     private readonly Dictionary<FactionHQ, ResearchState> research = new();
@@ -728,7 +751,8 @@ internal sealed partial class CommanderEconomyService
     {
         return definition.unitName switch
         {
-            "MSV Ballistic Missile Launcher" or "MSV Nuclear Ballistic Missile Launcher" => CommanderTech.BallisticMissiles,
+            "MSV Ballistic Missile Launcher" or "MSV Nuclear Ballistic Missile Launcher"
+                or "HLT TBM Launcher" or "HLT Nuclear TBM Launcher" => CommanderTech.BallisticMissiles,
             "HLT Mobile Artillery" => CommanderTech.MobileArtillery,
             "MSV MLRS" => CommanderTech.RocketArtillery,
             "HLT Fire Control" or "MSV Fire Control" => CommanderTech.FireControlNetworks,
@@ -942,17 +966,19 @@ internal sealed partial class CommanderEconomyService
         if (CommanderNetwork.Forward("research.start", CommanderNetwork.Num((int)tech), CommanderNetwork.Num(allLevels ? 1 : 0)))
         {
             StatusText = CommanderNetwork.HostHasMod ? $"Queuing {GetTechName(tech)}." : CommanderNetwork.HostMissingReason;
+            CommanderUiSounds.Say(CommanderUiSound.Produce);
             return;
         }
 
         if (CommanderGameAccess.GetLocalHq() is FactionHQ hq)
         {
-            TryStartResearch(hq, tech, allLevels);
+            CommanderUiSounds.Say(TryStartResearch(hq, tech, allLevels) ? CommanderUiSound.Produce : CommanderUiSound.Denied);
         }
     }
 
     internal void CancelResearch(CommanderTech tech)
     {
+        CommanderUiSounds.Say(CommanderUiSound.Cancel);
         if (CommanderNetwork.Forward("research.cancel", CommanderNetwork.Num((int)tech)))
         {
             StatusText = CommanderNetwork.HostHasMod ? "Cancelling research." : CommanderNetwork.HostMissingReason;
@@ -1239,21 +1265,9 @@ internal sealed partial class CommanderEconomyService
     private void TickResearch()
     {
         // Every peer: a guest flies its own aircraft, so its batteries are its own to grow.
-        if (ResearchEnabled && CommanderScheduler.IsDue(ref nextSignalsCheckAt, SignalsCheckSeconds))
+        if (ResearchEnabled)
         {
-            RefreshSensors();
-            RefreshMagazines();
-            RefreshAirframes();
-            RefreshAirTechs();
-            RefreshBuilderSpeeds();
-            RefreshShipSpeeds();
-            RefreshShipVisibility();
-            RefreshTransportLoads();
-            RepairTendedShips();
-            if (!CommanderNetwork.IsGuest)
-            {
-                RearmTendedShips();
-            }
+            TickTechEffects();
         }
 
         if (!CommanderNetwork.IsGuest)
@@ -1346,7 +1360,7 @@ internal sealed partial class CommanderEconomyService
     /// Engineer Vehicles on every repair vehicle, Gas Turbines on tanks and Uprated Engines on APCs: its top speeds, and the copy the game's drive job
     /// took of them when it spawned. Each one's own speeds are kept, so one that changes hands goes back.
     /// </summary>
-    private void RefreshBuilderSpeeds()
+    private void PruneBuilderSpeeds()
     {
         builderSpeedScratch.Clear();
         builderSpeedScratch.AddRange(boostedBuilders.Keys);
@@ -1357,40 +1371,40 @@ internal sealed partial class CommanderEconomyService
                 boostedBuilders.Remove(gone!);
             }
         }
+    }
 
-        foreach (GroundVehicle vehicle in Object.FindObjectsOfType<GroundVehicle>())
+    private void ApplyBuilderSpeed(GroundVehicle vehicle)
+    {
+        if (vehicle.disabled || SpeedFactor(vehicle) is not float factor)
         {
-            if (vehicle.disabled || SpeedFactor(vehicle) is not float factor)
+            return;
+        }
+
+        if (!boostedBuilders.TryGetValue(vehicle, out (float Onroad, float Offroad) own))
+        {
+            if (factor == 1f)
             {
-                continue;
+                return;
             }
 
-            if (!boostedBuilders.TryGetValue(vehicle, out (float Onroad, float Offroad) own))
-            {
-                if (factor == 1f)
-                {
-                    continue;
-                }
+            own = (TopSpeedOnroad(vehicle), TopSpeedOffroad(vehicle));
+            boostedBuilders[vehicle] = own;
+        }
 
-                own = (TopSpeedOnroad(vehicle), TopSpeedOffroad(vehicle));
-                boostedBuilders[vehicle] = own;
-            }
+        float onroad = own.Onroad * factor;
+        float offroad = own.Offroad * factor;
+        if (Mathf.Approximately(onroad, TopSpeedOnroad(vehicle)))
+        {
+            return;
+        }
 
-            float onroad = own.Onroad * factor;
-            float offroad = own.Offroad * factor;
-            if (Mathf.Approximately(onroad, TopSpeedOnroad(vehicle)))
-            {
-                continue;
-            }
-
-            TopSpeedOnroad(vehicle) = onroad;
-            TopSpeedOffroad(vehicle) = offroad;
-            if (BuilderJobFields(vehicle).IsCreated)
-            {
-                ref NuclearOption.Jobs.GroundVehicleFields fields = ref BuilderJobFields(vehicle).Ref();
-                fields.topSpeedOnroad = onroad;
-                fields.topSpeedOffroad = offroad;
-            }
+        TopSpeedOnroad(vehicle) = onroad;
+        TopSpeedOffroad(vehicle) = offroad;
+        if (BuilderJobFields(vehicle).IsCreated)
+        {
+            ref NuclearOption.Jobs.GroundVehicleFields fields = ref BuilderJobFields(vehicle).Ref();
+            fields.topSpeedOnroad = onroad;
+            fields.topSpeedOffroad = offroad;
         }
     }
 
@@ -1400,7 +1414,7 @@ internal sealed partial class CommanderEconomyService
     /// Cells. Each one's own figures are kept, so a unit that changes hands goes back to them. A
     /// radar's signal is linear in its <c>maxRange</c>, so that is all it takes.
     /// </summary>
-    private void RefreshSensors()
+    private void PruneSensors()
     {
         sensorScratch.Clear();
         sensorScratch.AddRange(boostedDetectors.Keys);
@@ -1416,8 +1430,12 @@ internal sealed partial class CommanderEconomyService
                 boostedBatteries.Remove(supply!);
             }
         }
+    }
 
-        foreach (TargetDetector detector in Object.FindObjectsOfType<TargetDetector>())
+    private void ApplySensors(Unit unit)
+    {
+        unit.GetComponentsInChildren(true, detectorParts);
+        foreach (TargetDetector detector in detectorParts)
         {
             Unit owner = detector.GetAttachedUnit();
             FactionHQ? hq = owner != null ? owner.NetworkHQ : null;
@@ -1443,7 +1461,8 @@ internal sealed partial class CommanderEconomyService
             MagnificationRef(detector) = own.Magnification * visual;
         }
 
-        foreach (PowerSupply supply in Object.FindObjectsOfType<PowerSupply>())
+        unit.GetComponentsInChildren(true, supplyParts);
+        foreach (PowerSupply supply in supplyParts)
         {
             Unit owner = supply.GetComponentInParent<Unit>();
             float factor = owner == null ? 1f : BatteryFactor(owner);
@@ -1527,7 +1546,7 @@ internal sealed partial class CommanderEconomyService
     {
         ResearchState state = GetResearchState(hq);
         CommanderEnemyCommanderService.EnemyPlan plan = CommanderEnemyCommanderService.GetPlan(hq);
-        foreach (CommanderTech need in AiPlanNeeds[plan])
+        foreach (CommanderTech need in GetAiNeeds(hq, plan))
         {
             if (state.Projects.Exists(p => p.Priority == PriorityWeights.Length - 1) || state.Projects.Count > AiQueuedTechs)
             {
@@ -1960,6 +1979,7 @@ internal sealed partial class CommanderEconomyService
         tunedLasers.Clear();
         ResetCarrierTechs();
         lastResearchTickAt = -1f;
+        ResetTechEffects();
     }
 
     private sealed class ResearchState

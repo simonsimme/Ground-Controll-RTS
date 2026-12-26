@@ -127,13 +127,29 @@ internal sealed class CommanderFactionVehicleService : ICommanderResetSession
             return false;
         }
 
-        if (VehicleFactions.TryGetValue(definition.jsonKey, out string allocation))
+        string allocation = GetAllocation(definition.jsonKey);
+        return allocation == "SHARED"
+            || string.Equals(allocation, hq.faction.factionTag, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// The table first; then the naming each side's trucks follow (BDF's are HLT, PALA's Truck2), so a
+    /// truck a game update adds (the HLT-CEV and HLT-TBM) is sold to its own side without an entry.
+    /// Anything else unlisted is shared rather than hidden from both.
+    /// </summary>
+    internal static string GetAllocation(string jsonKey)
+    {
+        if (VehicleFactions.TryGetValue(jsonKey, out string allocation))
         {
-            return allocation == "SHARED"
-                || string.Equals(allocation, hq.faction.factionTag, StringComparison.OrdinalIgnoreCase);
+            return allocation;
         }
 
-        return false;
+        if (jsonKey.StartsWith("HLT", StringComparison.OrdinalIgnoreCase))
+        {
+            return "BDF";
+        }
+
+        return jsonKey.StartsWith("Truck2", StringComparison.OrdinalIgnoreCase) ? "PALA" : "SHARED";
     }
 
     internal static bool CanAcquire(VehicleDefinition definition, FactionHQ? hq, out string reason)
@@ -205,7 +221,7 @@ internal sealed class CommanderFactionVehicleService : ICommanderResetSession
         VehicleDepot? depot, VehicleDefinition definition, out string reason)
     {
         reason = string.Empty;
-        FactionHQ? hq = depot == null ? null : depot.NetworkHQ;
+        FactionHQ? hq = depot == null ? null : depot.HQ;
         LogNuclearRosterOnce(hq);
 
         int cost = GetWarheadCost(definition);
@@ -313,7 +329,7 @@ internal sealed class CommanderFactionVehicleService : ICommanderResetSession
     internal bool ShouldBlockAutomaticDeployment(VehicleDepot depot, VehicleDefinition definition)
     {
         FactionHQ? deploymentHq = AutomaticDeploymentHq;
-        if (deploymentHq == null || depot.NetworkHQ != deploymentHq)
+        if (deploymentHq == null || depot.HQ != deploymentHq)
         {
             return false;
         }

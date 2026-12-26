@@ -95,6 +95,22 @@ internal sealed class CommanderSlingLiftService : ICommanderTickActive, ICommand
 
     private const float PickupTimeoutSeconds = 180f;
 
+    /// <summary>The flight to the pickup adds this much time a metre (25 m/s). Without it every pickup
+    /// more than about 15 km out ended "could not hook" with the helicopter still at full cruise.</summary>
+    private const float PickupSecondsPerMeter = 0.04f;
+
+    /// <summary>Speed, climb, braking and lean of a loaded helicopter: gentle enough that the load
+    /// trails on its rope instead of swinging.</summary>
+    private const float LoadedSpeed = 60f;
+    private const float LoadedClimb = 6f;
+    private const float LoadedBraking = 1.3f;
+    private const float LoadedSpeedError = 2.5f;
+
+    /// <summary>Settled this close over the vehicle it comes down to hook, and stays with it until it
+    /// drifts out of <see cref="PickupDescendMeters"/>.</summary>
+    private const float PickupSettleMeters = 8f;
+    private const float PickupSettleSpeed = 5f;
+
     /// <summary>How long a helicopter may try to get a hooked load off the ground before it puts it
     /// back: it is too heavy for this airframe, and the alternative is dragging it.</summary>
     private const float LiftOffTimeoutSeconds = 30f;
@@ -255,7 +271,7 @@ internal sealed class CommanderSlingLiftService : ICommanderTickActive, ICommand
             string? failure = null;
             if (job.Rescue && job.Helo != null && !job.Helo.disabled
                 && (job.Load == null || job.Load.disabled || (job.Carrying && !job.Load.IsSlung())
-                    || Time.time - job.StartedAt > PickupTimeoutSeconds))
+                    || Time.time - job.StartedAt > job.PickupSeconds))
             {
                 // A rescue ends when the winch has the pilot aboard (the game's own Capture destroys
                 // the load), or quietly on anything else: CommanderRecoveryService picks the next one.
@@ -275,7 +291,7 @@ internal sealed class CommanderSlingLiftService : ICommanderTickActive, ICommand
             {
                 failure = $"{CommanderGameAccess.GetUnitLabel(job.Helo)} lost its load.";
             }
-            else if (!job.Carrying && Time.time - job.StartedAt > PickupTimeoutSeconds)
+            else if (!job.Carrying && Time.time - job.StartedAt > job.PickupSeconds)
             {
                 failure = $"{CommanderGameAccess.GetUnitLabel(job.Helo)} could not hook "
                     + $"{CommanderGameAccess.GetUnitLabel(job.Load)}.";
@@ -420,6 +436,43 @@ internal sealed class CommanderSlingLiftService : ICommanderTickActive, ICommand
         return unit is Aircraft aircraft
             && CommanderAirCommandService.IsTaskableAircraft(aircraft)
             && GetHook(aircraft) != null;
+    }
+
+    /// <summary>
+    /// What <paramref name="hq"/>'s hooks may take: the game's own list, plus with Heavy Lift Rigging
+    /// any ground vehicle up to the level's mass, never a ballistic missile launcher. Only this
+    /// service's lifts get it: the game's <c>CanSlingLoad</c> is checked again by the hook's own
+    /// attach (a player flying the hook) and by the host on a guest pilot's attach, and the field is
+    /// shared by every faction, so it is not written.
+    /// </summary>
+    internal static bool CanHook(FactionHQ? hq, UnitDefinition? definition)
+    {
+        if (definition == null)
+        {
+            return false;
+        }
+
+        if (definition.CanSlingLoad)
+        {
+            return true;
+        }
+
+        if (definition is not VehicleDefinition || IsBallisticLauncher(definition))
+        {
+            return false;
+        }
+
+        // Heavy Lift Rigging's mass limit: 15 t at level 1, 30 t at level 2, none at level 3.
+        int level = CommanderEconomyService.GetTechLevel(hq, CommanderTech.HeavyLiftRigging);
+        return level >= 3 || (level > 0 && definition.mass <= (level == 1 ? 15000f : 30000f));
+    }
+
+    /// <summary>The MSV and HLT ballistic launchers, high explosive and nuclear, by their unit names.</summary>
+    internal static bool IsBallisticLauncher(UnitDefinition definition)
+    {
+        string name = definition.unitName ?? string.Empty;
+        return name.EndsWith("Ballistic Missile Launcher", System.StringComparison.Ordinal)
+            || name.EndsWith("TBM Launcher", System.StringComparison.Ordinal);
     }
 
     /// <summary>Per physics frame, from the prefix on <c>AIHeloCombatState.FixedUpdateState</c>. True
@@ -675,7 +728,7 @@ internal sealed class CommanderSlingLiftService : ICommanderTickActive, ICommand
             || load is not GroundVehicle
             || load.disabled
             || load.IsSlung()
-            || !load.definition.CanSlingLoad)
+            || !CanHook(helo.NetworkHQ, load.definition))
         {
             return false;
         }
@@ -722,7 +775,7 @@ internal sealed class CommanderSlingLiftService : ICommanderTickActive, ICommand
             || spawnLifts.ContainsKey(helo)
             || !helo.NetworkHQ.IsServer
             || definition.unitPrefab == null
-            || !definition.CanSlingLoad)
+            || !CanHook(helo.NetworkHQ, definition))
         {
             return false;
         }
@@ -829,7 +882,7 @@ internal sealed class CommanderSlingLiftService : ICommanderTickActive, ICommand
     private static bool IsStrainedTooLong(SlingJob job)
     {
         Aircraft helo = job.Helo!;
-        bool straining = helo.GetInputs().throttle >= 0.98f && helo.rb.velocity.y < 0.5f;
+        bool straining = helo.GetInputs().throttle >= 0.98f && helo.rb.linearVelocity.y < 0.5f;
         if (!straining)
         {
             job.StrainSince = -1f;
@@ -885,7 +938,7 @@ internal sealed class CommanderSlingLiftService : ICommanderTickActive, ICommand
         // Where the hook itself aims: halfway up the vehicle.
         Vector3 hookPoint = load.transform.position + (0.5f * load.definition.height * load.transform.up);
         if ((!job.SpawnedOnHook && Vector3.Distance(job.Hook.winch.position, hookPoint) > HookReachMeters)
-            || (job.Helo.rb.velocity - load.rb.velocity).sqrMagnitude > MatchedSpeedSquared)
+            || (job.Helo.rb.linearVelocity - load.rb.linearVelocity).sqrMagnitude > MatchedSpeedSquared)
         {
             return;
         }
@@ -1171,6 +1224,12 @@ internal sealed class CommanderSlingLiftService : ICommanderTickActive, ICommand
         offset.y = 0f;
         if (pending.HoverSince <= 0f && offset.magnitude > SpawnNearDropMeters)
         {
+            if (helo.autopilot is AutopilotHelo rotor)
+            {
+                CommanderHeloFlight.Fly(rotor, pending.Drop, CommanderHeloFlight.Leg.Transit(helo, EmptyCruiseHeight, pending.Drop.y, land: false, arriveMeters: SpawnNearDropMeters));
+                return;
+            }
+
             SetHover(helo, false);
             if (Time.time >= pending.NextScanAt)
             {
@@ -1190,7 +1249,7 @@ internal sealed class CommanderSlingLiftService : ICommanderTickActive, ICommand
         }
 
         helo.CheckRadarAlt();
-        if (helo.rb.velocity.sqrMagnitude < SpawnMaxSpeed * SpawnMaxSpeed && helo.radarAlt >= SpawnUnderHookMinAltitude)
+        if (helo.rb.linearVelocity.sqrMagnitude < SpawnMaxSpeed * SpawnMaxSpeed && helo.radarAlt >= SpawnUnderHookMinAltitude)
         {
             spawnLifts.Remove(helo);
             SpawnOnHook(helo, pending);
@@ -1219,7 +1278,7 @@ internal sealed class CommanderSlingLiftService : ICommanderTickActive, ICommand
             definition.unitPrefab,
             basePoint.ToGlobalPosition(),
             Quaternion.Euler(0f, helo.transform.eulerAngles.y, 0f),
-            helo.rb.velocity,
+            helo.rb.linearVelocity,
             helo.NetworkHQ,
             $"gc_airlift_{helo.NetworkHQ.faction.factionName}_{Time.frameCount}",
             1f,
@@ -1292,10 +1351,12 @@ internal sealed class CommanderSlingLiftService : ICommanderTickActive, ICommand
 
         string label = CommanderGameAccess.GetUnitLabel(unit);
 
-        // Asset data: the game decides per vehicle what a hook may take, and refuses the rest itself.
-        if (!unit.definition.CanSlingLoad)
+        // Asset data: the game decides per vehicle what a hook may take; Heavy Lift Rigging widens it.
+        if (!CanHook(unit.NetworkHQ, unit.definition))
         {
-            return $"The game does not allow {label} on a hook.";
+            return IsBallisticLauncher(unit.definition)
+                ? $"{label} cannot go on a hook."
+                : $"{label} needs more Heavy Lift Rigging research to go on a hook.";
         }
 
         foreach (SlingJob job in jobs.Values)
@@ -1431,6 +1492,23 @@ internal sealed class CommanderSlingLiftService : ICommanderTickActive, ICommand
         Vector3 offset = target - helo.GlobalPosition();
         offset.y = 0f;
         float distance = offset.magnitude;
+        if (helo.autopilot is AutopilotHelo rotor)
+        {
+            job.OverLoad = distance < (job.OverLoad ? PickupDescendMeters : PickupSettleMeters)
+                && (job.OverLoad || helo.speed < PickupSettleSpeed);
+            if (job.OverLoad)
+            {
+                SetHover(helo, true);
+                helo.autopilot.Hover(target, PickupHoverHeight, helo.cockpit.xform.forward);
+            }
+            else
+            {
+                CommanderHeloFlight.Fly(rotor, target, CommanderHeloFlight.Leg.Transit(helo, EmptyCruiseHeight, target.y, land: true));
+            }
+
+            return;
+        }
+
         if (distance >= HoverRadiusMeters)
         {
             SetHover(helo, false);
@@ -1462,6 +1540,15 @@ internal sealed class CommanderSlingLiftService : ICommanderTickActive, ICommand
     private void CarryTowards(SlingJob job, GlobalPosition target)
     {
         Aircraft helo = job.Helo;
+        if (helo.autopilot is AutopilotHelo rotor)
+        {
+            CommanderHeloFlight.Fly(
+                rotor,
+                target,
+                new CommanderHeloFlight.Leg(job.CarryHeight, LoadedSpeed, LoadedClimb, LoadedBraking, LoadedSpeedError, target.y, land: false));
+            return;
+        }
+
         GlobalPosition at = helo.GlobalPosition();
         Vector3 offset = target - at;
         offset.y = 0f;
@@ -1486,7 +1573,7 @@ internal sealed class CommanderSlingLiftService : ICommanderTickActive, ICommand
         }
         else
         {
-            Vector3 velocity = helo.rb.velocity;
+            Vector3 velocity = helo.rb.linearVelocity;
             velocity.y = 0f;
             Vector3 wanted = offset / distance * Mathf.Min(CarrySpeed * speedScale, distance * ApproachSlowdown);
             Vector3 lead = (wanted - velocity) * VelocityGainSeconds;
@@ -1709,6 +1796,8 @@ internal sealed class CommanderSlingLiftService : ICommanderTickActive, ICommand
             Resume = resume;
             StartedAt = startedAt;
             HoverHeight = PickupHoverHeight;
+            PickupSeconds = PickupTimeoutSeconds
+                + (HorizontalDistance(helo.GlobalPosition(), load.GlobalPosition()) * PickupSecondsPerMeter);
         }
 
         internal Aircraft Helo { get; }
@@ -1730,6 +1819,12 @@ internal sealed class CommanderSlingLiftService : ICommanderTickActive, ICommand
         internal GlobalPosition? Resume { get; }
 
         internal float StartedAt { get; }
+
+        /// <summary>How long it may take to hook the load, by how far away it was.</summary>
+        internal float PickupSeconds { get; }
+
+        /// <summary>Settled over the vehicle and coming down to hook it.</summary>
+        internal bool OverLoad { get; set; }
 
         /// <summary>Where the load goes, once the player has said: SET LZ, a right-click, or here.</summary>
         internal GlobalPosition Drop { get; set; }

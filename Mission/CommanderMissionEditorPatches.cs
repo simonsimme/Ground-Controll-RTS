@@ -98,7 +98,7 @@ internal static class CommanderMissionEditorPatches
         text.font = fontSource.font;
         text.text = "GC";
         text.fontSize = 26f;
-        text.enableWordWrapping = false;
+        text.textWrappingMode = TextWrappingModes.NoWrap;
         text.overflowMode = TextOverflowModes.Overflow;
         text.fontStyle = FontStyles.Bold;
         text.color = icon.color;
@@ -321,7 +321,7 @@ internal static class CommanderMissionEditorPatches
         Row("Enemy Difficulty", CommanderMapSettings.EnemyDifficultyPrefix, string.Empty, CommanderEnemyCommanderService.DifficultyChallenging + 1, i => i, CommanderEnemyCommanderService.GetDifficultyLabel, CommanderEnemyCommanderService.DifficultyNormal);
         Row("Enemy AI also runs teams with players", CommanderMapSettings.HumanTeamsPrefix, string.Empty, 2, i => i, OffOn, 0);
         Row(CommanderMissionSettingsPatches.FactionVehiclesOnlyLabel, CommanderMapSettings.FactoryVehiclesPrefix, string.Empty, 2, i => i, OffOn, 0);
-        Row("Friendly AI off: only units you spawn", CommanderMapSettings.FriendlyAiOffPrefix, string.Empty, 2, i => i, OffOn, 0);
+        Row("Friendly AI off: only units you spawn", CommanderMapSettings.FriendlyAiOffPrefix, string.Empty, 2, i => i, OffOn, 1);
         Row("Fog of war: enemies unseen are not drawn", CommanderMapSettings.FogOfWarPrefix, string.Empty, 2, i => i, OffOn, 0);
         Row("Capture off: bases never change hands", CommanderMapSettings.CaptureOffPrefix, string.Empty, 2, i => i, OffOn, 0);
         Row("Research: labs, techs, nukes cleared by research", CommanderMapSettings.ResearchPrefix, string.Empty, 2, i => i, OffOn, 1);
@@ -374,7 +374,7 @@ internal static class CommanderMissionEditorPatches
         text.fontSize = 24f;
         text.fontStyle = FontStyles.Bold;
         text.alignment = TextAlignmentOptions.Bottom;
-        text.enableWordWrapping = false;
+        text.textWrappingMode = TextWrappingModes.NoWrap;
         text.raycastTarget = false;
     }
 

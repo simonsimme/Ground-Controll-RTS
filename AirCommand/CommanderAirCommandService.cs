@@ -19,6 +19,9 @@ internal sealed partial class CommanderAirCommandService : ICommanderActivate, I
     private const float MissionPruneIntervalSeconds = 2f;
     private const float AircraftWaypointRadiusMeters = 1500f;
 
+    /// <summary>How long a hold point's stand-off and home field are reused; see <c>AirMission.HoldStandoff</c>.</summary>
+    private const float HoldPointCacheSeconds = 1f;
+
     /// <summary>The TARGET ALTITUDE sentinel for "hug the ground", below STANDARD (0).</summary>
     private const float LowLevelAltitude = -1f;
 
@@ -61,6 +64,9 @@ internal sealed partial class CommanderAirCommandService : ICommanderActivate, I
     private Rect areaSelectionSecondaryBlockingRect;
     private Aircraft? selectedMissionAircraft;
     private Airbase? preferredAirbase;
+
+    /// <summary>The airframe the player last clicked in the AIR window; it opens on it again.</summary>
+    private AircraftDefinition? lastAircraft;
 
     internal CommanderAirCommandService(CommanderTacticalMapService tacticalMapService)
     {
@@ -257,6 +263,7 @@ internal sealed partial class CommanderAirCommandService : ICommanderActivate, I
         CommanderHeloRoadRoute.ResetSession();
         launchLoadouts.Clear();
         FailedTakeoffs.Clear();
+        FailedHangars.Clear();
         UntaskedRescues.Clear();
         UntaskedRescued.Clear();
         AbandonLogged.Clear();
@@ -675,6 +682,7 @@ internal sealed partial class CommanderAirCommandService : ICommanderActivate, I
         string? primaryKey = SelectedPrimaryWeaponKey;
         string? secondaryKey = SelectedSecondaryWeaponKey;
         SelectedOptionIndex = index;
+        lastAircraft = options[index].Definition;
         RebuildWeaponSelection(primaryKey, secondaryKey);
         RefreshPresets();
         RefreshAirbases();
@@ -831,6 +839,27 @@ internal sealed partial class CommanderAirCommandService : ICommanderActivate, I
     {
         selectedMissionAircraft = ReferenceEquals(selectedMissionAircraft, aircraft) ? null : aircraft;
         RefreshMissionMapVisuals();
+    }
+
+    /// <summary>Opening AIR MISSIONS with aircraft selected opens the first of them that has a mission.</summary>
+    internal void SelectMissionAircraftFromUnitSelection()
+    {
+        CommanderSelectionService? selection = CommanderSelectionService.Instance;
+        if (selection == null)
+        {
+            return;
+        }
+
+        IReadOnlyList<Unit> units = selection.SelectedUnits;
+        for (int i = 0; i < units.Count; i++)
+        {
+            if (units[i] is Aircraft aircraft && missions.ContainsKey(aircraft))
+            {
+                selectedMissionAircraft = aircraft;
+                RefreshMissionMapVisuals();
+                return;
+            }
+        }
     }
 
     internal void ClearMissionAircraftSelection()

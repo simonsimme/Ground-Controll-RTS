@@ -111,13 +111,17 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
     /// <summary>Share of one review's budget set aside for airframes.</summary>
     private const float DuelAirframeBudgetShare = 0.6f;
 
+    /// <summary>Airframes NORMAL may launch a review, the air fund permitting. One a review left the
+    /// Duel match's sky empty for ten minutes (user: the match lacked aircraft).</summary>
+    private const int DuelAirframesPerReview = 2;
+
     /// <summary>Builders the commander keeps; more while its blueprints queue up with nobody on them.
     /// A building takes minutes with one truck on it and each truck on site shortens it, so the crew is big.</summary>
-    private const int MinEnemyBuilders = 5;
-    private const int MaxEnemyBuilders = 16;
-    private const int GodMinEnemyBuilders = 10;
-    private const int GodMaxEnemyBuilders = 24;
-    private const int BuildersPerBlueprint = 3;
+    private const int MinEnemyBuilders = 8;
+    private const int MaxEnemyBuilders = 24;
+    private const int GodMinEnemyBuilders = 14;
+    private const int GodMaxEnemyBuilders = 32;
+    private const int BuildersPerBlueprint = 5;
 
     /// <summary>Hard ceiling on the guns one AI faction fields at once, whatever its plan or balance:
     /// past it every buy path skips artillery, and the guns' upkeep stops growing with them.</summary>
@@ -149,6 +153,10 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
     /// <summary>Fighting vehicles owned before the SAM fund starts saving. A duel head start clears
     /// a launcher's price at once, so without this the StratoLance was the first thing bought.</summary>
     private const int SamSiteAfterCombatVehicles = 6;
+
+    /// <summary>Tanks, IFVs and guns (air defence left out) a NORMAL commander fields before its ring buys
+    /// a base's second and later LADS. The first at each base comes straight away.</summary>
+    private const int LadsAfterGroundVehicles = 10;
 
     /// <summary>GOD DIFFICULTY's ground and air buys per review, as a multiple of the wealth curve's.
     /// The curve reads a 30 B start as one tenfold (six vehicles a review), which on seven bases is
@@ -187,8 +195,8 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
     /// <summary>Airframes the enemy has in the air, and when each entered it. See ReportLostAircraft.</summary>
     private readonly Dictionary<Aircraft, (float Since, string Label)> airborneSince = new();
 
-    /// <summary>When each airframe type was last lost soon after launch. See IsBenched.</summary>
-    private readonly Dictionary<AircraftDefinition, List<float>> quickLosses = new();
+    /// <summary>The building each strike airframe was last sent at, read when it is shot down.</summary>
+    private readonly Dictionary<Aircraft, Unit> strikeTargets = new();
     private readonly List<Aircraft> lostAircraft = new();
 
     /// <summary>Airframes a buy could take, with the field that would launch each, before the price
@@ -389,6 +397,8 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
         IslandDepots.Clear();
         IslandBases.Clear();
         states.Clear();
+        mercatorStates.Clear();
+        LineGuards.Clear();
         builderBusyAt.Clear();
         jammers.Clear();
         nextJammerPickAt = 0f;
@@ -401,7 +411,8 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
         counterBuying = false;
         airborneSince.Clear();
         lostAircraft.Clear();
-        quickLosses.Clear();
+        strikeTargets.Clear();
+        CostlyTargets.Clear();
         lastLaunchTimes.Clear();
         playerHomeBase = null;
         staleHqs.Clear();
@@ -442,6 +453,18 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
     /// player's to command, unless the ENEMY AI ON TEAMS WITH PLAYERS setting hands it back to the
     /// AI for players who only want to fly. Every enemy review asks this one question.
     /// </summary>
+    /// <summary>
+    /// The faction this commander fights: the player, unless the two are allied or under a pact
+    /// (GC Factions diplomacy); then the enemy nearest its territory, the way a hired commander picks
+    /// one. Null with no enemy left: the commander sits the review out.
+    /// </summary>
+    internal static FactionHQ? GetFoe(FactionHQ hq, FactionHQ localHq)
+    {
+        return CommanderFactionsBridge.AreFriends(hq, localHq)
+            ? CommanderBaseScope.FindOpponent(hq, CommanderCaptureService.GetTerritoryCenter(hq))
+            : localHq;
+    }
+
     internal static bool IsAiFaction(FactionHQ? hq, FactionHQ? localHq)
     {
         // A hired base commander's turn: its own faction is the one AI faction there is.
@@ -957,6 +980,11 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
             if (unit is Aircraft)
             {
                 read.Aircraft++;
+                if (unit.definition is AircraftDefinition flown && GetRadarRange(flown) > 0f)
+                {
+                    read.RadarAircraft++;
+                }
+
                 continue;
             }
 
@@ -1080,9 +1108,9 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
     /// balance, not money moved; it is clamped to the balance and cleared once the mine is no longer
     /// the next rung.
     /// </summary>
-    private static float GetSavedBuildReserve(FactionHQ hq, CommanderState state, bool incomeOnly)
+    private static float GetSavedBuildReserve(FactionHQ hq, CommanderState state, bool incomeOnly, out bool income)
     {
-        float reserve = CommanderEconomyService.GetEnemyBuildReserve(hq, out bool goldMine, out bool income);
+        float reserve = CommanderEconomyService.GetEnemyBuildReserve(hq, out bool goldMine, out income);
         float now = Time.time;
         if (!goldMine)
         {
@@ -1116,10 +1144,20 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
             : 0f;
         state.WarFundAt = now;
 
-        // Holding its army back it still needs air defence and a capture squad before the income is up.
-        return CommanderEconomyService.HasEnemyHomeIncome(hq) || !CommanderCaptureService.HasForwardBase(hq)
+        // Holding its army back it still needs air defence and a capture squad before the income is up,
+        // and so does one with hostiles at its bases: a rich Duel match's Primeva (x1) stood
+        // in DEFENCE posture from minute 1, never had both income buildings up (Boscali bombed them),
+        // held every coin for the next one and fielded nothing for 20 minutes.
+        return CommanderEconomyService.HasEnemyHomeIncome(hq) || !CommanderCaptureService.HasForwardBase(hq) || state.Defending
             ? Mathf.Min(war, Mathf.Max(0f, hq.factionFunds))
             : 0f;
+    }
+
+    private static bool LadsWaitForArmy(FactionHQ hq, VehicleDefinition lads)
+    {
+        return !IsChallenging(hq)
+            && CountOwned(hq, lads) >= CommanderVictoryService.CountBases(hq)
+            && CountArmy(hq, groundOnly: true) < LadsAfterGroundVehicles;
     }
 
     private void Review(FactionHQ hq, FactionHQ localHq, in ForceRead playerForce)
@@ -1182,11 +1220,17 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
         // nothing held, 45% of the balance went every review, the balance sat near one minute's
         // income, and a 400-600 upgrade or mine was out of reach for most of the match.
         bool armyShort = !holdArmy && CountArmy(hq) < ArmyBeforeSaving && CommanderEconomyService.HasEnemyHomeIncome(hq);
-        float reserve = GetSavedBuildReserve(hq, state, incomeOnly: armyShort);
+        float reserve = GetSavedBuildReserve(hq, state, incomeOnly: armyShort, out bool incomeReserve);
 
         // The factory savings are held back whatever the army needs: they are a share of income,
         // not the whole price, so the convoys still get the rest.
-        float godPlants = godOpening ? CommanderEconomyService.GetGodOpeningReserve(hq) : 0f;
+        // Champions' opening holds its plants the same way, without holding the convoys.
+        float godPlants = CommanderEconomyService.GetGodOpeningReserve(hq);
+
+        // The air-defence ring's fund may not spend what is saved for income or the opening plants:
+        // on seven Champions bases a LADS and a CRAM each is 2100, and buying them out of the building
+        // savings kept a match's Boscali below a 400 income upgrade for 20 minutes.
+        state.EconomyHold = (incomeReserve ? reserve : 0f) + godPlants;
         reserve = Mathf.Min(hq.factionFunds, reserve + CommanderEconomyService.GetEnemyFactoryFund(hq) + godPlants);
         float pot = hq.factionFunds - reserve;
         float warFund = TakeWarFund(hq, state);
@@ -1203,6 +1247,7 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
             }
 
             ReviewRadarSamWhileBroke(hq, state);
+            TryBuyCaptureUnitWhileBroke(hq, state, holdArmy);
 
             // A factory's output costs nothing to send out, and the launches below this return were the only
             // way out of stock. Ground reserve rolls out through the base game either way.
@@ -1277,6 +1322,12 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
         // defence a weighted convoy roll will never reach for.
         spendable -= landless ? 0f : TryBuySamLauncher(hq, state, spendable);
 
+        // Everything below is the army, and an island depot fields none of it (HoldsAssaultAtIsland):
+        // a 4-faction match's Cindral, home on Vigil Cay, bought 50 APCs into a reserve that never
+        // rolled out. The builders, the SAM site and the home guard above still field there, so from
+        // here on it spends like a landless commander: the war share goes to the air.
+        landless |= IsIslandBound(hq);
+
         // The fund is only a claim on the balance, and spendable is a share of that balance: unguarded,
         // each review's convoys spent what the last one saved and a 700 launcher never added up.
         if (!landless)
@@ -1292,8 +1343,15 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
         spendable -= landless || holdArmy ? 0f : TryBuyConvoyAirDefence(hq, spendable);
         spendable -= landless || holdArmy ? 0f : TryBuyConvoySpaag(hq, spendable);
 
-        // Counter massed rocket artillery, one mount per player gun. Ahead of the plan, since SPEARHEAD
-        // does nothing for the base being shelled meanwhile.
+        // The C-75's jobs: radar watch, an air defence line, a convoy or Q-4Ds dropped where needed.
+        // A drop run is 425 and its load, beyond any review's share on a duel economy, so it may use the
+        // pot above the build reserve; its cooldowns bound how often.
+        float mercators = duel ? ReviewMercators(hq, localHq, Mathf.Max(spendable, hq.factionFunds - reserve - state.SamFund), playerForce, landless || holdArmy) : 0f;
+        spendable = Mathf.Max(0f, spendable - mercators);
+
+        // And the answer to massed rocket artillery, one mount per gun the player is fielding. Ahead
+        // of the plan because the plan's own counter to guns is SPEARHEAD, driving armour through
+        // the battery, which does nothing at all for the base being shelled meanwhile.
         spendable -= landless ? 0f : TryBuyCounterBattery(hq, spendable, playerForce.Guns);
 
         // Whatever the plan says, a commander with no air defence at all while the player is
@@ -1378,7 +1436,7 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
             // MaxStockLaunchesPerReview more while airframes wait in stock: a base full of aircraft
             // plants turns out more than one a review, and the airborne ceiling still holds.
             state.PendingAirBuys = godMultiplier * ScalePurchases(
-                (counterBuying ? ChallengingAirframesPerReview : 1) + (landless ? 1 : 0)
+                (counterBuying ? ChallengingAirframesPerReview : DuelAirframesPerReview) + (landless ? 1 : 0)
                     + Mathf.Min(CountAirStock(hq), MaxStockLaunchesPerReview),
                 AirPurchasesPerDecade,
                 wealthSteps);
@@ -1393,13 +1451,22 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
         // Holding back is not sitting still: the neutral bases are how it gets near enough to attack.
         bool needsCaptureUnit = CommanderCaptureService.Instance?.WantsCaptureUnit(hq) == true
             || (holdArmy && ownedCombat - CountOwnedAirDefence() < CaptureSquadWhileHolding);
-        for (int purchase = 0; purchase < purchases && spendable > 0f && !landless; purchase++)
+
+        // The capture vehicle is priced against the balance, not the review's slice, and may dip into
+        // the build reserve like a radar SAM. Holding its army back, the slice is only the war fund,
+        // about 4 a review on a 25/min income, under the 6 an APC costs: a Team Duel match's
+        // Boscali bought LCV25 AA instead until the AA share was full, then nothing, for 40 minutes.
+        // No capture squad means no forward base, and no forward base means the army stays held.
+        float captureBudget = Mathf.Max(spendable, hq.factionFunds - state.SamFund);
+        for (int purchase = 0;
+            purchase < purchases && (spendable > 0f || (purchase == 0 && needsCaptureUnit)) && !landless;
+            purchase++)
         {
             // Two overrides on the plan, both about a base rather than a front: no air defence at
             // all while the player flies, and a home-guard ring the commander cannot fill out of
             // what it already owns.
             bool forceAirDefence = (purchase == 0 && blindToAir)
-                || (purchase == 1 && (thinAirDefence || (state.AirGuardShort && !counterBuying)))
+                || (purchase == 1 && (thinAirDefence || (reviewAirShort && !counterBuying)))
                 || (purchase == 2 && thinAirDefence && counterBuying);
             forceAirDefence |= holdArmy && thinAirDefence;
             if (holdArmy && !forceAirDefence && !(purchase == 0 && needsCaptureUnit))
@@ -1415,7 +1482,7 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
             // every launcher a Champions commander bought was an AFV6 AA.
             float pickBudget = forceAirDefence ? Mathf.Max(spendable, hq.factionFunds - reserve - state.SamFund) : spendable;
             VehicleDefinition? choice = purchase == 0 && needsCaptureUnit
-                ? ChooseCaptureUnit(spendable) ?? Pick(pickBudget, buyPlan, forceAirDefence)
+                ? ChooseCaptureUnit(captureBudget) ?? Pick(pickBudget, buyPlan, forceAirDefence)
                 : state.WantsReconUnit && purchase == purchases - 1
                     ? ChooseReconUnit(spendable) ?? Pick(pickBudget, buyPlan, forceAirDefence)
                     : Pick(pickBudget, buyPlan, forceAirDefence);
@@ -1438,6 +1505,51 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
                 $"Enemy commander ({hq.faction.name}, {(counterBuying && !forceAirDefence ? "COUNTER" : GetPlanLabel(buyPlan))}) bought "
                     + $"{CommanderGameAccess.GetVehicleLabel(choice)} for {cost:0}.");
         }
+    }
+
+    /// <summary>
+    /// The capture purchase of <c>Review</c> for a review that returned early because everything is
+    /// held back for the next building. That return came before the purchase loop, so a
+    /// Duel match's Primeva bought one APC in its first review, saved for buildings after, and never
+    /// bought the rest of its capture squad: the one APC took no base, no forward base meant the
+    /// army stayed held, and it stood at home with 300-500 banked for twenty minutes.
+    /// </summary>
+    private void TryBuyCaptureUnitWhileBroke(FactionHQ hq, CommanderState state, bool holdArmy)
+    {
+        if (CommanderSettings.DisableCapture || IsLandless(hq) || IsIslandBound(hq) || CommanderUnitCap.IsFull(hq))
+        {
+            return;
+        }
+
+        // The catalogue is shared by every commander and rebuilt below the broke return in Review,
+        // so here it still held the other side's vehicles.
+        CollectCatalog(hq);
+        ReadOwnedVehicles(hq);
+        bool needsCaptureUnit = CommanderCaptureService.Instance?.WantsCaptureUnit(hq) == true
+            || (holdArmy && ownedCombat - CountOwnedAirDefence() < CaptureSquadWhileHolding);
+        if (!needsCaptureUnit)
+        {
+            return;
+        }
+
+        VehicleDefinition? choice = ChooseCaptureUnit(hq.factionFunds - state.SamFund);
+        if (choice == null)
+        {
+            return;
+        }
+
+        float cost = Mathf.Max(0f, choice.value);
+        if (!CommanderGameAccess.TrySpend(hq, cost))
+        {
+            return;
+        }
+
+        hq.ModifyUnitSupply(choice, 1);
+        NoteOwned(choice);
+        TotalPurchases++;
+        CommanderPlugin.Log.LogInfo(
+            $"Enemy commander ({hq.faction.name}) bought {CommanderGameAccess.GetVehicleLabel(choice)} for {cost:0} "
+                + "to take ground while saving for a building.");
     }
 
     /// <summary>
@@ -1482,7 +1594,7 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
         int minBuilders = GetBuilderBound(hq, min: true);
         int maxBuilders = GetBuilderBound(hq, min: false);
 
-        // A blueprint takes a while with one truck on it, so keep two per blueprint, plus one more
+        // Build time divides by the trucks on site, so keep a full crew per blueprint, plus one more
         // while any wait with nobody on them.
         bool waiting = (CommanderEconomyService.Instance?.CountBlueprintsWithoutBuilders(hq) ?? 0) > reserve;
         int perBlueprint = (CommanderEconomyService.CountBlueprints(hq) * BuildersPerBlueprint) + (waiting ? 1 : 0);
@@ -1688,6 +1800,7 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
         // Not while air defence already waits in the reserve: it is on its way to that base's door,
         // and buying more past the cap would only pile up there.
         reviewAirShort = states.TryGetValue(hq, out CommanderState airState) && airState.AirGuardShort && !HasAirDefenceInReserve(hq);
+        reviewAirDeficit = reviewAirShort ? airState!.AirGuardDeficit : 0;
         reviewSamWanted = airState != null && airState.WantsSamSite;
         reviewLadsWanted = airState != null && LadsWanted(hq, airState);
 
@@ -1749,6 +1862,12 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
         if (IsBallisticLauncherType(definition))
         {
             ownedBallistic++;
+        }
+
+        // Each ring mount bought counts off this review's shortfall, so the rings stop at their quota.
+        if (IsAirDefence(definition) && !IsConvoyAirDefence(definition) && !IsSamSiteLauncher(definition) && --reviewAirDeficit <= 0)
+        {
+            reviewAirShort = false;
         }
 
         if (IsConvoyAirDefence(definition))
@@ -1931,8 +2050,9 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
         state.SamFundAt = Time.time;
 
         // Buildings spend the same balance, so the fund can claim more than is left. Never the mine
-        // savings: this fund spends past the build reserve.
-        state.SamFund = Mathf.Min(state.SamFund, Mathf.Max(0f, hq.factionFunds - state.MineFund));
+        // savings: this fund spends past the build reserve, and it bought StratoLances with them.
+        // Nor any other income rung or the Champions opening plants (EconomyHold, set by Review).
+        state.SamFund = Mathf.Min(state.SamFund, Mathf.Max(0f, hq.factionFunds - state.EconomyHold));
 
         // No timer: money is the only limit. The pass bound only keeps one review finite.
         float share = spendable * SamSiteBudgetShare;
@@ -1950,13 +2070,13 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
             // The fund is for the whole ring: while it is short, every radar SAM is followed by a launcher
             // from the plan's air-defence roll.
             VehicleDefinition? launcher = ChooseRingGun(hq);
-            if (launcher == null && state.SamFundRingTurn && state.AirGuardShort)
+            if (launcher == null && state.SamFundRingTurn && reviewAirShort)
             {
                 launcher = Choose(available, EnemyPlan.AirDefence, airDefenceOnly: true);
             }
 
             launcher ??= ChooseRadarSam(hq, state);
-            if (launcher == null && state.AirGuardShort)
+            if (launcher == null && reviewAirShort)
             {
                 launcher = Choose(available, EnemyPlan.AirDefence, airDefenceOnly: true);
             }
@@ -2020,7 +2140,15 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
             return null;
         }
 
+        // NORMAL's first LADS a base comes at once, the rest wait for an army to cover: a Duel
+        // match's Primeva bought four (800) with eleven tanks and IFVs out, on 250/min; gating all
+        // of them had the match's first LADS at minute 35 (user: one early is a great start).
         VehicleDefinition? lads = FindInCatalog(LadsName);
+        if (lads != null && LadsWaitForArmy(hq, lads))
+        {
+            lads = null;
+        }
+
         VehicleDefinition? cram = FindInCatalog(CramName);
         VehicleDefinition? gun = lads != null && BaseLacks(hq, state, lads, LadsPerBase) ? lads
             : cram != null && BaseLacks(hq, state, cram, 1) ? cram
@@ -2035,6 +2163,7 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
     {
         VehicleDefinition? lads = FindInCatalog(LadsName);
         return lads != null && !CommanderUnitCap.Enabled
+            && !LadsWaitForArmy(hq, lads)
             && (state.DefencePosts.Count == 0
                 ? CountOwned(hq, lads) < ownedBases * LadsPerBase
                 : BaseLacks(hq, state, lads, LadsPerBase));
@@ -2325,6 +2454,7 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
         }
 
         DriveJammers(localHq);
+        PickMissileIntercepts(localHq);
 
         // The home guard runs on its own, faster clock. An attack the commander can see coming has
         // to move units before it lands, and the buy review is half a minute wide.
@@ -2351,17 +2481,17 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
         if (defenceQueue.Count > 0 && CommanderScheduler.TryClaimHeavyFrame())
         {
             FactionHQ hq = defenceQueue.Dequeue();
-            if (hq != null && IsAiFaction(hq, localHq))
+            if (hq != null && IsAiFaction(hq, localHq) && GetFoe(hq, localHq) is { } foe)
             {
-                ReviewDefences(hq, localHq);
+                ReviewDefences(hq, foe);
             }
         }
         else if (reviewQueue.Count > 0 && CommanderScheduler.TryClaimHeavyFrame())
         {
             FactionHQ hq = reviewQueue.Dequeue();
-            if (hq != null && IsAiFaction(hq, localHq))
+            if (hq != null && IsAiFaction(hq, localHq) && GetFoe(hq, localHq) is { } foe)
             {
-                Review(hq, localHq, queuedPlayerForce);
+                Review(hq, foe, ReferenceEquals(foe, localHq) ? queuedPlayerForce : ReadForce(foe));
             }
 
             if (reviewQueue.Count == 0)
@@ -2459,6 +2589,9 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
     private struct ForceRead
     {
         internal int Aircraft;
+
+        /// <summary>Of <see cref="Aircraft"/>, those carrying a radar: what a Cricket cannot jam or see.</summary>
+        internal int RadarAircraft;
         internal int Armour;
         internal int Guns;
         internal int AirDefence;
@@ -2565,6 +2698,10 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
 
         internal float MineFundAt { get; set; } = -1f;
 
+        /// <summary>What the last review saved for income (the mine fund included) and the Champions
+        /// opening plants: the radar SAM fund never spends it.</summary>
+        internal float EconomyHold { get; set; }
+
         internal float WarFundAt { get; set; } = -1f;
 
         /// <summary>Hulls bought and waiting at the rally point for their wave, and since when.</summary>
@@ -2637,8 +2774,16 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
         /// it left waits at the staging base for the next one instead of flying in alone.</summary>
         internal HashSet<Aircraft> WaveMembers { get; } = new();
 
+        /// <summary>The opponent has flown a radar aircraft this match: no more Crickets from then on.</summary>
+        internal bool FacesRadarAir { get; set; }
+
         /// <summary>The ring is short of air defence.</summary>
         internal bool AirGuardShort { get; set; }
+
+        /// <summary>Mounts the rings are short in all, summed over the bases. A review buys no more than
+        /// this: with only the flag, every buy path in one review saw "short" and the Duel
+        /// match's home ring stood at 27 of 16.</summary>
+        internal int AirGuardDeficit { get; set; }
 
         /// <summary>Funds a CHALLENGING commander has saved toward its next gun.</summary>
         internal float ArtilleryFund { get; set; }
@@ -2696,6 +2841,9 @@ internal sealed partial class CommanderEnemyCommanderService : ICommanderTickPer
 
         /// <summary>When the next neutral capture landing may go (see the expansion partial).</summary>
         internal float NextNeutralAirCaptureAt { get; set; }
+
+        /// <summary>When the next airframe bought only to land on a neutral base may go up.</summary>
+        internal float NextCaptureLanderBuyAt { get; set; }
 
         /// <summary>The helicopter flying the current builder airlift, if one is.</summary>
         internal Aircraft? AirliftHelo { get; set; }

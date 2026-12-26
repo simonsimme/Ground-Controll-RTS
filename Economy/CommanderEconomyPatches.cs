@@ -11,6 +11,12 @@ internal static class CommanderEconomyPatches
     private static readonly AccessTools.FieldRef<FactionHQ, float> BonusIncome =
         AccessTools.FieldRefAccess<FactionHQ, float>("bonusIncome");
 
+    private static readonly AccessTools.FieldRef<Factory, float> FactoryProgress =
+        AccessTools.FieldRefAccess<Factory, float>("cumulatedProduction");
+
+    private static readonly AccessTools.FieldRef<Factory, bool> FactoryProducing =
+        AccessTools.FieldRefAccess<Factory, bool>("isProducing");
+
     private static readonly AccessTools.FieldRef<Building, List<GameObject>?> WreckageSpawn =
         AccessTools.FieldRefAccess<Building, List<GameObject>?>("wreckageSpawn");
 
@@ -23,45 +29,59 @@ internal static class CommanderEconomyPatches
     /// <summary>Wrecks whose building the game removed early, cleared once their time is up.</summary>
     private static readonly List<(List<GameObject> Wreck, float ClearAt)> ParkedWrecks = new();
 
+    /// <summary>Set while a guest handles the host's despawn message, not its own teardown.</summary>
+    private static bool inDestroyMessage;
+
     /// <summary>Set while a per-base count is wanted: the faction's own sums and splits.</summary>
     private static int rawWarheadCount;
 
     /// <summary>
-    /// A factory's production cadence is a <c>SlowUpdate</c> registered once with the interval it
-    /// was authored with, so raising <c>productionInterval</c> later reschedules nothing. The only
-    /// lever that moves is the batch size, so an upgraded factory tops up the reserve here, right
-    /// after the Basegame added its single unit.
-    /// </summary>
-    /// <summary>
+    /// <c>Factory.Produce</c> runs once a second and counts seconds up to <c>productionInterval</c>;
+    /// the prefix works out whether this tick is the one that delivers, so the postfix can add an
+    /// upgraded factory's extra units on top of the base game's single one.
     /// Ground Control Draft has no production: what a side drafted is everything it gets. A mission
     /// factory (or one a map update adds) keeps its schedule and simply produces nothing.
     /// </summary>
     /// <remarks>
     /// A ship plant's hull goes to the NAVAL window's reserve instead: <c>FactionHQ.AddSupplyUnit</c>
-    /// throws for a <c>ShipDefinition</c>, so the original would fail every cycle.
+    /// throws for a <c>ShipDefinition</c>, and the base game never sets a factory type for one, so it
+    /// would never count at all.
     /// </remarks>
-    [HarmonyPatch(typeof(Factory), "ProduceUnit")]
+    [HarmonyPatch(typeof(Factory), "Produce")]
     [HarmonyPrefix]
-    internal static bool ProduceUnitPrefix(Factory __instance)
+    internal static bool ProducePrefix(Factory __instance, out bool __state)
     {
+        __state = false;
         if (CommanderDraftService.IsDraftMission)
         {
             return false;
         }
 
+        FactionHQ? hq = __instance.attachedUnit != null ? __instance.attachedUnit.NetworkHQ : null;
+        bool delivers = hq != null
+            && FactoryProducing(__instance)
+            && FactoryProgress(__instance) + 1f >= __instance.ProductionInterval;
         if (__instance.ProductionUnit is not ShipDefinition ship)
         {
+            __state = delivers && __instance.factoryType != Factory.FactoryType.None;
             return true;
         }
 
-        FactionHQ? hq = __instance.attachedUnit != null ? __instance.attachedUnit.NetworkHQ : null;
         MissionManager? mission = NetworkSceneSingleton<MissionManager>.i;
-        if (hq != null && hq.IsServer && mission != null)
+        if (hq == null || !hq.IsServer || mission == null || !FactoryProducing(__instance))
         {
-            CommanderNavalPurchaseService.AddReserve(hq, ship, CommanderEconomyService.GetFactoryOutput(__instance.attachedUnit));
-            __instance.NetworklastProductionTime = mission.MissionTime;
+            return false;
         }
 
+        if (!delivers)
+        {
+            FactoryProgress(__instance) += 1f;
+            return false;
+        }
+
+        FactoryProgress(__instance) = 0f;
+        CommanderNavalPurchaseService.AddReserve(hq, ship, CommanderEconomyService.GetFactoryOutput(__instance.attachedUnit));
+        __instance.NetworklastProductionTime = mission.MissionTime;
         return false;
     }
 
@@ -83,13 +103,6 @@ internal static class CommanderEconomyPatches
         {
             BonusIncome(__instance) = 0f;
         }
-    }
-
-    [HarmonyPatch(typeof(Factory), "ProduceWarhead")]
-    [HarmonyPrefix]
-    internal static bool ProduceWarheadPrefix()
-    {
-        return !CommanderDraftService.IsDraftMission;
     }
 
     /// <summary>
@@ -234,17 +247,19 @@ internal static class CommanderEconomyPatches
         string? name = CommanderEconomyService.GetSpawnName(__instance);
         if (name != null)
         {
-            __instance.NetworkunitName = name;
+            __instance.unitName = name;
         }
     }
 
-    [HarmonyPatch(typeof(Factory), "ProduceUnit")]
+    [HarmonyPatch(typeof(Factory), "Produce")]
     [HarmonyPostfix]
-    internal static void ProduceUnitPostfix(Factory __instance)
+    internal static void ProducePostfix(Factory __instance, bool __state)
     {
-        // Harmony runs a postfix even when a prefix skipped the original.
+        // Harmony runs a postfix even when a prefix skipped the original; __state is only set
+        // when the original ran and delivered this tick.
         Unit attached = __instance.attachedUnit;
-        if (attached == null
+        if (!__state
+            || attached == null
             || __instance.ProductionUnit == null
             || __instance.ProductionUnit is ShipDefinition
             || CommanderDraftService.IsDraftMission)
@@ -435,5 +450,36 @@ internal static class CommanderEconomyPatches
     private static bool WarheadsInReach(GlobalPosition _, GlobalPosition __, float ___)
     {
         return true;
+    }
+
+    /// <summary>
+    /// A guest's copy of a despawned scene unit (the map depot the duel removes) is only deactivated,
+    /// like the host's: forget it, or it stays a selectable, invisible unit on the guest. Only inside
+    /// the host's despawn message: a guest leaving the match unspawns every scene object the same way.
+    /// </summary>
+    [HarmonyPatch(typeof(Mirage.ClientObjectManager), "OnObjectDestroy")]
+    private static class SceneUnitDestroyMessage
+    {
+        internal static void Prefix()
+        {
+            inDestroyMessage = true;
+        }
+
+        internal static void Finalizer()
+        {
+            inDestroyMessage = false;
+        }
+    }
+
+    [HarmonyPatch(typeof(Mirage.ClientObjectManager), "UnSpawn")]
+    private static class SceneUnitUnspawn
+    {
+        internal static void Postfix(Mirage.NetworkIdentity identity)
+        {
+            if (inDestroyMessage && identity != null && identity.IsSceneObject && identity.TryGetComponent(out Unit unit))
+            {
+                CommanderGameAccess.ForgetDeactivatedUnit(unit);
+            }
+        }
     }
 }

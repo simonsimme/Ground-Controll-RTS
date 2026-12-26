@@ -166,8 +166,14 @@ internal static class CommanderWindowScale
     }
 
     /// <summary>Drop-in for <c>GUI.Window(id, rect, draw, title, CommanderUiTheme.Window)</c>.</summary>
-    internal static Rect Window(int id, Rect rect, GUI.WindowFunction draw, string title)
+    /// <remarks><c>silent</c> is for a window that comes and goes by itself (alerts, a unit's systems): no open and close sound.</remarks>
+    internal static Rect Window(int id, Rect rect, GUI.WindowFunction draw, string title, bool silent = false)
     {
+        if (!silent)
+        {
+            CommanderUiSounds.NoteWindow(id);
+        }
+
         TickExtent();
         TickPointer(id, rect);
         float scale = Get(id);
@@ -400,6 +406,7 @@ internal static class CommanderWindowScale
                 }
             }
 
+            CommanderUiSounds.CoverHover(size);
             Current = windowId;
             try
             {

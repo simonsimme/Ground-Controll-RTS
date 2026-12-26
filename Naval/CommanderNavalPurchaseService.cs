@@ -1,7 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
-using NuclearOption.Networking;
 using RoadPathfinding;
 using UnityEngine;
 
@@ -269,7 +268,7 @@ internal sealed class CommanderNavalPurchaseService : ICommanderActivate, IComma
     {
         lanePoint = default;
         RoadNetwork? seaLanes = NetworkSceneSingleton<LevelInfo>.i?.seaLanes;
-        return seaLanes != null && seaLanes.Exists() && seaLanes.TryGetNearestPoint(position, out lanePoint, out _);
+        return seaLanes != null && seaLanes.Exists() && seaLanes.TryGetNearestPoint(position, out lanePoint, out _, out _);
     }
 
     internal void SelectDefinition(int index)
@@ -328,6 +327,7 @@ internal sealed class CommanderNavalPurchaseService : ICommanderActivate, IComma
             dockQueues.Remove(queue);
         }
 
+        CommanderUiSounds.Say(CommanderUiSound.Cancel);
         SetStatus("Naval build queue cleared and refunded.");
     }
 
@@ -352,6 +352,7 @@ internal sealed class CommanderNavalPurchaseService : ICommanderActivate, IComma
         }
 
         Refund(CommanderGameAccess.GetLocalHq(), refund);
+        CommanderUiSounds.Say(CommanderUiSound.Cancel);
         SetStatus(refund > 0f
             ? $"Cancelled {name}. Refunded {CommanderEconomyService.FundsLabel(refund)}."
             : $"Cancelled {name}.");
@@ -460,7 +461,7 @@ internal sealed class CommanderNavalPurchaseService : ICommanderActivate, IComma
 
         try
         {
-            ship = spawner.SpawnShip(definition.unitPrefab, spawnPosition, rotation, hq, NewShipName(definition), 1f, holdPosition: false);
+            ship = CommanderGameAccess.SpawnShip(spawner, definition, spawnPosition, rotation, hq, NewShipName(definition), holdPosition: false);
         }
         catch (Exception exception)
         {
@@ -625,7 +626,7 @@ internal sealed class CommanderNavalPurchaseService : ICommanderActivate, IComma
         RoadNetwork? seaLanes = NetworkSceneSingleton<LevelInfo>.i?.seaLanes;
         return seaLanes != null
             && seaLanes.Exists()
-            && seaLanes.TryGetNearestPoint(requested, out rally, out _)
+            && seaLanes.TryGetNearestPoint(requested, out rally, out _, out _)
             && FastMath.Distance(requested, rally) <= MaximumRallySnapMeters;
     }
 
@@ -1010,7 +1011,7 @@ internal sealed class CommanderNavalPurchaseService : ICommanderActivate, IComma
         }
 
         Spawner? spawner = NetworkSceneSingleton<Spawner>.i;
-        if (spawner == null || NetworkManagerNuclearOption.i == null || !NetworkManagerNuclearOption.i.Server.Active)
+        if (spawner == null || CommanderGameAccess.NetworkManager == null || !CommanderGameAccess.NetworkManager.Server.Active)
         {
             SetStatus("Ship purchasing is only available to the host.");
             return true;
@@ -1019,14 +1020,7 @@ internal sealed class CommanderNavalPurchaseService : ICommanderActivate, IComma
         Ship? ship;
         try
         {
-            ship = spawner.SpawnShip(
-                definition.unitPrefab,
-                spawnPosition,
-                rotation,
-                hq,
-                NewShipName(definition),
-                1f,
-                holdPosition: false);
+            ship = CommanderGameAccess.SpawnShip(spawner, definition, spawnPosition, rotation, hq, NewShipName(definition), holdPosition: false);
         }
         catch (Exception exception)
         {
@@ -1384,6 +1378,7 @@ internal sealed class CommanderNavalPurchaseService : ICommanderActivate, IComma
             dockQueues.Add(queue);
         }
 
+        CommanderUiSounds.Say(queue.Ships.Count == 0 ? CommanderUiSound.Produce : CommanderUiSound.Buy);
         queue.Ships.Add(definition);
         queue.Paid.Add(paid);
         SetStatus($"{definition.unitName} queued at the naval dock.");

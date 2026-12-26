@@ -138,7 +138,7 @@ internal sealed partial class CommanderEnemyCommanderService
         for (int d = 0; d < depots.Count; d++)
         {
             VehicleDepot depot = depots[d].Depot;
-            if (depot == null || depot.disabled)
+            if (depot == null || depot.Disabled)
             {
                 continue;
             }

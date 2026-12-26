@@ -107,13 +107,15 @@ These install into your mission list the first time the mod loads.
 | Ground Control Tutorial | Start here: the duel's map, played as a lesson |
 | Ground Control Duel | 1v1, base against base |
 | Ground Control Team Duel | Team battle with neutral airbases to capture |
+| Ground Control Team Duel Ignus | Team Duel on the Ignus Archipelago |
+| Ground Control Team Duel Inverno | Team Duel on Inverno Highlands |
 | Ground Control Team Duel PvE | All players against the AI commander |
 | Ground Control Champions | You hold one airbase, the AI holds the rest |
 | Ground Control Draft | [IN DEV] No economy: draft your army and fight |
 
 ## Requirements
 
-- Nuclear Option
+- Nuclear Option, the Unity 6 update with the new cargo system or later
 - BepInEx 5
 
 ## Installation

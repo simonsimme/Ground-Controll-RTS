@@ -14,10 +14,9 @@ namespace GroundControlRts;
 internal static class CommanderCaptureSpoils
 {
     /// <summary>
-    /// <c>FactionHQ.AddDepot</c> is only called on spawn and on repair, never on an owner change,
-    /// so a captured depot stays on the loser's spawn list: <c>DeployVehicles</c> would keep rolling
-    /// the loser's reserve out of it, spawned with the depot's new faction, i.e. free units for the
-    /// winner, and the winner's own reserve could never use it.
+    /// A faction's depots, nearest its HQ first. Since the game's depot capture update, a building's
+    /// owner change (<c>Building.HQChanged</c>) moves its depot between these lists itself, so the
+    /// handover below only has to set <c>NetworkHQ</c>.
     /// </summary>
     internal static readonly AccessTools.FieldRef<FactionHQ, List<(VehicleDepot, float)>> DepotsRef =
         AccessTools.FieldRefAccess<FactionHQ, List<(VehicleDepot, float)>>("depotSorted");
@@ -77,7 +76,7 @@ internal static class CommanderCaptureSpoils
             if (owner == winner)
             {
                 // Already flipped by the base game (Airbase.buildings); only its depot list is left.
-                if (building is VehicleDepot)
+                if (building.TryGetComponent<VehicleDepot>(out _))
                 {
                     Taken.Add(building);
                 }
@@ -93,14 +92,6 @@ internal static class CommanderCaptureSpoils
             Losers.Add(owner);
             building.NetworkHQ = winner;
             Taken.Add(building);
-        }
-
-        foreach (Building building in Taken)
-        {
-            if (building is VehicleDepot depot)
-            {
-                MoveDepot(depot, winner);
-            }
         }
 
         if (Taken.Count > 0)
@@ -158,35 +149,6 @@ internal static class CommanderCaptureSpoils
             {
                 old.NotifyRepaired(building);
             }
-        }
-    }
-
-    private static void MoveDepot(VehicleDepot depot, FactionHQ winner)
-    {
-        foreach (FactionHQ loser in Losers)
-        {
-            List<(VehicleDepot, float)> list = DepotsRef(loser);
-            for (int i = list.Count - 1; i >= 0; i--)
-            {
-                if (list[i].Item1 == depot)
-                {
-                    list.RemoveAt(i);
-                }
-            }
-        }
-
-        List<(VehicleDepot, float)> own = DepotsRef(winner);
-        for (int i = 0; i < own.Count; i++)
-        {
-            if (own[i].Item1 == depot)
-            {
-                return;
-            }
-        }
-
-        if (!depot.disabled)
-        {
-            winner.AddDepot(depot);
         }
     }
 }

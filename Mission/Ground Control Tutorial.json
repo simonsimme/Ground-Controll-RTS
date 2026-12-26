@@ -328,6 +328,7 @@
       "factionName": "Boscali",
       "preventJoin": false,
       "preventDonation": false,
+      "ignoreCargoSupply": true,
       "supplies": [
         {
           "UnitType": "COIN",
@@ -426,6 +427,7 @@
       "factionName": "Primeva",
       "preventJoin": true,
       "preventDonation": false,
+      "ignoreCargoSupply": true,
       "supplies": [
         {
           "UnitType": "COIN",

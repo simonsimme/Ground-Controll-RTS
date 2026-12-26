@@ -524,9 +524,9 @@ internal sealed class CommanderSupplyStoreService : ICommanderTickPersistent, IC
     internal static void ChargeArtilleryRefill(Rearmer rearmer, Unit rearmed, float capacityBefore)
     {
         float drawn = capacityBefore - rearmer.Capacity;
-        if (drawn > 0f && rearmer.Unit != null && IsArtillery(rearmed.definition))
+        if (drawn > 0f && rearmer.attachedUnit != null && IsArtillery(rearmed.definition))
         {
-            SetAmmoKg(rearmer.Unit, rearmer, rearmer.Capacity - (drawn * (ArtilleryAmmoMultiplier - 1f)));
+            SetAmmoKg(rearmer.attachedUnit, rearmer, rearmer.Capacity - (drawn * (ArtilleryAmmoMultiplier - 1f)));
         }
     }
 
@@ -539,7 +539,7 @@ internal sealed class CommanderSupplyStoreService : ICommanderTickPersistent, IC
     /// </summary>
     internal static int TopUpWeapons(Rearmer rearmer, Unit unit)
     {
-        Unit? store = rearmer.Unit;
+        Unit? store = rearmer.attachedUnit;
         if (store == null || unit is Aircraft || unit.disabled || !store.IsServer || unit.weaponStations == null)
         {
             return 0;
@@ -892,6 +892,11 @@ internal sealed class CommanderSupplyStoreService : ICommanderTickPersistent, IC
         // Full tanks are what ran it off the end of this runway before: a refuelled A-19 Brawler
         // left Dustbowl's 889 m strip on its wheels at 59 m/s. Fill to the type's standard load.
         float safeLevel = CommanderAirCommandService.GetSafeFuelLevel(airbase, aircraft.definition);
+        if (CommanderEnemyCommanderService.IsAiFaction(hq, CommanderGameAccess.GetLocalHq()))
+        {
+            safeLevel = CommanderAirCommandService.CapMercatorFuel(aircraft.definition, safeLevel);
+        }
+
         if (safeLevel < 1f)
         {
             float capacity = 0f;
@@ -1731,10 +1736,10 @@ internal sealed class CommanderSupplyStoreService : ICommanderTickPersistent, IC
     /// </summary>
     private static void Rearm(Aircraft aircraft, Airbase? airbase, Loadout? preferred)
     {
-        Loadout replacement = new();
-        if (preferred != null && preferred.weapons.Count > 0)
+        Loadout replacement;
+        if (preferred != null && preferred.mounts.Count > 0)
         {
-            replacement.weapons.AddRange(preferred.weapons);
+            replacement = preferred.Clone();
         }
         else
         {
@@ -1752,7 +1757,7 @@ internal sealed class CommanderSupplyStoreService : ICommanderTickPersistent, IC
                 return;
             }
 
-            replacement.weapons.AddRange(chosen.weapons);
+            replacement = chosen.Clone();
         }
 
         aircraft.Networkloadout = replacement;

@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using HarmonyLib;
 using NuclearOption.SavedMission;
-using NuclearOption.SceneLoading;
 using UnityEngine;
 
 namespace GroundControlRts;
@@ -35,7 +34,7 @@ internal static class CommanderMissionPickerPatches
     /// filter counted none and drew dark. Only the picker's light copy of the mission gets it: the
     /// tag in the mission itself would make them <see cref="CommanderFeatureGate.IsTaggedMission"/>.
     /// </summary>
-    [HarmonyPatch(typeof(MissionTag), nameof(MissionTag.AddAutoTags), new[] { typeof(MissionQuickLoad), typeof(MapLoader) })]
+    [HarmonyPatch(typeof(MissionTag), nameof(MissionTag.AddAutoTags), new[] { typeof(MissionQuickLoad) })]
     [HarmonyPostfix]
     [System.Diagnostics.CodeAnalysis.SuppressMessage("CodeQuality", "IDE0051:Remove unused private members", Justification = "Harmony calls it.")]
     private static void AddAutoTagsPostfix(MissionQuickLoad mission)

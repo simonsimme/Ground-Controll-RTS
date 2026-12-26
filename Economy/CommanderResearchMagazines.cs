@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using HarmonyLib;
 using UnityEngine;
 
@@ -73,7 +73,7 @@ internal sealed partial class CommanderEconomyService
         return rounds;
     }
 
-    private void RefreshMagazines()
+    private void PruneMagazines()
     {
         weaponScratch.Clear();
         weaponScratch.AddRange(deepWeapons.Keys);
@@ -87,7 +87,12 @@ internal sealed partial class CommanderEconomyService
 
         PruneArmyWeapons();
         PruneCooledGuns();
-        foreach (Weapon weapon in Object.FindObjectsOfType<Weapon>())
+    }
+
+    private void ApplyMagazines(Unit owner)
+    {
+        owner.GetComponentsInChildren(true, weaponParts);
+        foreach (Weapon weapon in weaponParts)
         {
             Unit unit = weapon.attachedUnit;
             if (weapon is Laser laser && unit != null)
@@ -133,8 +138,7 @@ internal sealed partial class CommanderEconomyService
         }
     }
 
-    /// <summary>Composite Airframes: each part's own structural mass, less the tech's cut. Fuel and stores keep their weight.</summary>
-    private void RefreshAirframes()
+    private void PruneAirframes()
     {
         aircraftScratch.Clear();
         aircraftScratch.AddRange(lightAircraft.Keys);
@@ -145,42 +149,43 @@ internal sealed partial class CommanderEconomyService
                 lightAircraft.Remove(gone!);
             }
         }
+    }
 
-        foreach (Aircraft aircraft in UnitRegistry.allAircraft)
+    /// <summary>Composite Airframes: each part's own structural mass, less the tech's cut. Fuel and stores keep their weight.</summary>
+    private void ApplyAirframe(Aircraft aircraft)
+    {
+        if (aircraft.partLookup == null)
         {
-            if (aircraft == null || aircraft.partLookup == null)
+            return;
+        }
+
+        float factor = GetResearchFactor(aircraft.NetworkHQ, CommanderTech.CompositeAirframes);
+        float was = AirframeFactor(aircraft);
+        if (Mathf.Approximately(factor, was))
+        {
+            return;
+        }
+
+        lightAircraft[aircraft] = factor;
+        foreach (UnitPart part in aircraft.partLookup)
+        {
+            if (part == null)
             {
                 continue;
             }
 
-            float factor = GetResearchFactor(aircraft.NetworkHQ, CommanderTech.CompositeAirframes);
-            float was = AirframeFactor(aircraft);
-            if (Mathf.Approximately(factor, was))
+            part.mass += BaseMassRef(part) * (factor - was);
+
+            // Full physics: every part its own body, the root on the aircraft's.
+            if (!aircraft.simplePhysics && part.rb != null)
             {
-                continue;
+                part.rb.mass = part.mass;
             }
+        }
 
-            lightAircraft[aircraft] = factor;
-            foreach (UnitPart part in aircraft.partLookup)
-            {
-                if (part == null)
-                {
-                    continue;
-                }
-
-                part.mass += BaseMassRef(part) * (factor - was);
-
-                // Full physics: every part its own body, the root on the aircraft's.
-                if (!aircraft.simplePhysics && part.rb != null)
-                {
-                    part.rb.mass = part.mass;
-                }
-            }
-
-            if (aircraft.simplePhysics && aircraft.rb != null)
-            {
-                aircraft.rb.mass = aircraft.definition.mass * factor;
-            }
+        if (aircraft.simplePhysics && aircraft.rb != null)
+        {
+            aircraft.rb.mass = aircraft.definition.mass * factor;
         }
     }
 }

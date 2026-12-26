@@ -24,12 +24,12 @@ internal static class CommanderSupplyStorePatches
     [HarmonyPostfix]
     private static void AwakePostfix(Rearmer __instance, ref float ___maxCapacity, bool ___singleUse)
     {
-        if (___singleUse && __instance.Unit is Building)
+        if (___singleUse && __instance.attachedUnit is Building)
         {
             CommanderSupplyStoreService.DumpRearmers.Add(__instance);
         }
 
-        if (__instance.Unit is GroundVehicle)
+        if (__instance.attachedUnit is GroundVehicle)
         {
             ___maxCapacity = CommanderSupplyStoreService.MunitionsTruckAmmoKg;
             __instance.Capacity = CommanderSupplyStoreService.MunitionsTruckAmmoKg;
@@ -95,13 +95,13 @@ internal static class CommanderSupplyStorePatches
             }
         }
 
-        if (shortfall <= 0 || unitToRearm == null || __instance.Unit == null)
+        if (shortfall <= 0 || unitToRearm == null || __instance.attachedUnit == null)
         {
             return;
         }
 
         CommanderAlertService.Instance?.NotifySupply(
-            $"{CommanderGameAccess.GetUnitLabel(__instance.Unit).ToUpperInvariant()} OUT OF AMMUNITION - "
+            $"{CommanderGameAccess.GetUnitLabel(__instance.attachedUnit).ToUpperInvariant()} OUT OF AMMUNITION - "
                 + $"{CommanderGameAccess.GetUnitLabel(unitToRearm).ToUpperInvariant()} HELD AT BASE",
             unitToRearm);
     }

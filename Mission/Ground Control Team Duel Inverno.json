@@ -1,0 +1,814 @@
+{
+  "JsonVersion": 6,
+  "MapKey": {
+    "Type": "GameWorldPrefab",
+    "Path": "Inland"
+  },
+  "missionSettings": {
+    "description": "Team commander battle on Inverno Highlands. Boscali holds Larix Airbase in the north-west, Primeva holds Pathara Airport in the south-east, and every other airbase on the map is neutral and capturable.\n\nEach side starts with one home base, a vehicle depot and two dozers. Take the enemy's home base to win.",
+    "allowEventContent": false,
+    "Tags": [],
+    "playerMode": "SingleAndMultiplayer",
+    "allowRespawn": true,
+    "playerStartingRank": 0,
+    "rankMultiplier": 0.5,
+    "successfulSortieBonus": 0.5,
+    "nuclearEscalationThreshold": 500.0,
+    "strategicEscalationThreshold": 1200.0,
+    "minRankTacticalWarhead": 0,
+    "minRankStrategicWarhead": 0,
+    "cameraStartPosition": {
+      "IsOverride": false,
+      "Value": {
+        "Position": {
+          "x": -36117.0,
+          "y": 1500.0,
+          "z": 58000.0
+        },
+        "Rotation": {
+          "x": 0.0,
+          "y": 0.0,
+          "z": 0.0,
+          "w": 1.0
+        }
+      }
+    },
+    "missionRoads": {
+      "roads": []
+    },
+    "missionSeaLanes": {
+      "roads": []
+    },
+    "wrecksMaxNumber": 10,
+    "wrecksDecayTime": 1.0
+  },
+  "environment": {
+    "timeOfDay": 9.5,
+    "timeFactor": 1.0,
+    "weatherIntensity": 0.1,
+    "cloudAltitude": 2400.0,
+    "windSpeed": 3.0,
+    "windTurbulence": 0.0,
+    "windHeading": 90.0,
+    "windRandomHeading": 0.0,
+    "moonPhase": 14.0
+  },
+  "aircraft": [],
+  "vehicles": [],
+  "ships": [],
+  "buildings": [
+    {
+      "type": "VehicleDepot1",
+      "faction": "Boscali",
+      "UniqueName": "boscali_VehicleDepot1_0",
+      "globalPosition": {
+        "x": -35811.35,
+        "y": 111.188354,
+        "z": 61258.73
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 0.6590849,
+        "z": 0.0,
+        "w": -0.7520685
+      },
+      "CaptureStrength": {
+        "IsOverride": false,
+        "Value": 0.0
+      },
+      "CaptureDefense": {
+        "IsOverride": false,
+        "Value": 0.0
+      },
+      "capturable": true,
+      "factoryOptions": {
+        "productionType": "",
+        "productionTime": 900.0
+      }
+    },
+    {
+      "type": "VehicleDepot1",
+      "faction": "Primeva",
+      "UniqueName": "primeva_VehicleDepot1_0",
+      "globalPosition": {
+        "x": 51753.7148,
+        "y": 608.1998,
+        "z": -51263.8359
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 0.6697788,
+        "z": 0.0,
+        "w": 0.7425606
+      },
+      "CaptureStrength": {
+        "IsOverride": false,
+        "Value": 0.0
+      },
+      "CaptureDefense": {
+        "IsOverride": false,
+        "Value": 0.0
+      },
+      "capturable": true,
+      "factoryOptions": {
+        "productionType": "",
+        "productionTime": 900.0
+      }
+    }
+  ],
+  "scenery": [],
+  "containers": [],
+  "missiles": [],
+  "pilots": [],
+  "factions": [
+    {
+      "factionName": "Boscali",
+      "preventJoin": false,
+      "preventDonation": true,
+      "ignoreCargoSupply": true,
+      "supplies": [
+        {
+          "UnitType": "COIN",
+          "Count": 0
+        },
+        {
+          "UnitType": "trainer",
+          "Count": 0
+        },
+        {
+          "UnitType": "VTOLTrainer1",
+          "Count": 0
+        },
+        {
+          "UnitType": "SmallFighter1",
+          "Count": 0
+        },
+        {
+          "UnitType": "Fighter1",
+          "Count": 0
+        },
+        {
+          "UnitType": "Multirole1",
+          "Count": 0
+        },
+        {
+          "UnitType": "CAS1",
+          "Count": 0
+        },
+        {
+          "UnitType": "FastBomber1",
+          "Count": 0
+        },
+        {
+          "UnitType": "AttackHelo1",
+          "Count": 0
+        },
+        {
+          "UnitType": "UtilityHelo1",
+          "Count": 0
+        },
+        {
+          "UnitType": "QuadVTOL1",
+          "Count": 0
+        },
+        {
+          "UnitType": "EW1",
+          "Count": 0
+        },
+        {
+          "UnitType": "Darkreach",
+          "Count": 0
+        }
+      ],
+      "startingBalance": 500.0,
+      "playerJoinAllowance": 9.931189,
+      "playerTaxRate": 0.25,
+      "regularIncome": 3.0,
+      "excessFundsDistributePercent": 0.0,
+      "killReward": 1.98705685,
+      "airSkillMultiplier": 2.0,
+      "surfaceSkillMultiplier": 2.0,
+      "startingWarheads": 0,
+      "reserveWarheads": 0,
+      "reserveAirframes": 0,
+      "extraReservesPerPlayer": 0,
+      "AIAircraftLimit": 0,
+      "reduceAIPerFriendlyPlayer": 0.0,
+      "addAIPerEnemyPlayer": 0.0,
+      "restrictions": {
+        "aircraft": [
+          "UFO"
+        ],
+        "weapons": [
+          "AIR-2_Genie_single"
+        ]
+      },
+      "cameraStartPosition": {
+        "IsOverride": true,
+        "Value": {
+          "Position": {
+            "x": 42140.1,
+            "y": 1040.0,
+            "z": -213.2
+          },
+          "Rotation": {
+            "x": 0.0,
+            "y": 0.9986,
+            "z": 0.0,
+            "w": 0.0523
+          }
+        }
+      }
+    },
+    {
+      "factionName": "Primeva",
+      "preventJoin": false,
+      "preventDonation": true,
+      "ignoreCargoSupply": true,
+      "supplies": [
+        {
+          "UnitType": "COIN",
+          "Count": 0
+        },
+        {
+          "UnitType": "trainer",
+          "Count": 0
+        },
+        {
+          "UnitType": "VTOLTrainer1",
+          "Count": 0
+        },
+        {
+          "UnitType": "SmallFighter1",
+          "Count": 0
+        },
+        {
+          "UnitType": "Fighter1",
+          "Count": 0
+        },
+        {
+          "UnitType": "Multirole1",
+          "Count": 0
+        },
+        {
+          "UnitType": "CAS1",
+          "Count": 0
+        },
+        {
+          "UnitType": "FastBomber1",
+          "Count": 0
+        },
+        {
+          "UnitType": "AttackHelo1",
+          "Count": 0
+        },
+        {
+          "UnitType": "UtilityHelo1",
+          "Count": 0
+        },
+        {
+          "UnitType": "QuadVTOL1",
+          "Count": 0
+        },
+        {
+          "UnitType": "EW1",
+          "Count": 0
+        },
+        {
+          "UnitType": "Darkreach",
+          "Count": 0
+        }
+      ],
+      "startingBalance": 500.0,
+      "playerJoinAllowance": 9.931189,
+      "playerTaxRate": 0.25,
+      "regularIncome": 3.0,
+      "excessFundsDistributePercent": 0.0,
+      "killReward": 1.98705685,
+      "airSkillMultiplier": 2.0,
+      "surfaceSkillMultiplier": 2.0,
+      "startingWarheads": 0,
+      "reserveWarheads": 0,
+      "reserveAirframes": 0,
+      "extraReservesPerPlayer": 0,
+      "AIAircraftLimit": 0,
+      "reduceAIPerFriendlyPlayer": 0.0,
+      "addAIPerEnemyPlayer": 0.0,
+      "restrictions": {
+        "aircraft": [
+          "UFO"
+        ],
+        "weapons": [
+          "AIR-2_Genie_single"
+        ]
+      },
+      "cameraStartPosition": {
+        "IsOverride": true,
+        "Value": {
+          "Position": {
+            "x": -74591.8,
+            "y": 1040.0,
+            "z": -28639.36
+          },
+          "Rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      }
+    }
+  ],
+  "airbases": [
+    {
+      "IsOverride": true,
+      "faction": "Boscali",
+      "UniqueName": "Airbase12",
+      "DisplayName": "Larix Airbase",
+      "Disabled": false,
+      "Capturable": true,
+      "CaptureDefense": 10.0,
+      "CaptureRange": 1300.0,
+      "Center": {
+        "x": -36117.0,
+        "y": 112.0,
+        "z": 62250.0
+      },
+      "SelectionPosition": {
+        "x": -35827.98,
+        "y": 110.66,
+        "z": 62619.65
+      },
+      "Tower": "<MAP_UNIT>++controlTower1_7",
+      "VerticalLandingPoints": [],
+      "ServicePoints": [],
+      "roads": {
+        "roads": []
+      },
+      "runways": []
+    },
+    {
+      "IsOverride": true,
+      "faction": "None",
+      "UniqueName": "Airport2",
+      "DisplayName": "Borealis International Airport",
+      "Disabled": false,
+      "Capturable": true,
+      "CaptureDefense": 10.0,
+      "CaptureRange": 2500.0,
+      "Center": {
+        "x": -15673.0,
+        "y": 99.0,
+        "z": 50629.0
+      },
+      "SelectionPosition": {
+        "x": -14680.0,
+        "y": 97.7,
+        "z": 51216.2
+      },
+      "Tower": "",
+      "VerticalLandingPoints": [],
+      "ServicePoints": [],
+      "roads": {
+        "roads": []
+      },
+      "runways": []
+    },
+    {
+      "IsOverride": true,
+      "faction": "None",
+      "UniqueName": "Airbase11",
+      "DisplayName": "Lahar Airbase",
+      "Disabled": false,
+      "Capturable": true,
+      "CaptureDefense": 10.0,
+      "CaptureRange": 2000.0,
+      "Center": {
+        "x": 57441.0,
+        "y": 512.0,
+        "z": 63596.0
+      },
+      "SelectionPosition": {
+        "x": 58308.5,
+        "y": 494.330017,
+        "z": 63714.0
+      },
+      "Tower": "",
+      "VerticalLandingPoints": [],
+      "ServicePoints": [],
+      "roads": {
+        "roads": []
+      },
+      "runways": []
+    },
+    {
+      "IsOverride": true,
+      "faction": "None",
+      "UniqueName": "Airbase2",
+      "DisplayName": "Karst Airbase",
+      "Disabled": false,
+      "Capturable": true,
+      "CaptureDefense": 10.0,
+      "CaptureRange": 1250.0,
+      "Center": {
+        "x": -37870.8,
+        "y": 337.7,
+        "z": 17986.0
+      },
+      "SelectionPosition": {
+        "x": -37753.0,
+        "y": 337.87,
+        "z": 18560.0
+      },
+      "Tower": "",
+      "VerticalLandingPoints": [],
+      "ServicePoints": [],
+      "roads": {
+        "roads": []
+      },
+      "runways": []
+    },
+    {
+      "IsOverride": true,
+      "faction": "None",
+      "UniqueName": "Airbase6",
+      "DisplayName": "Murani Airbase",
+      "Disabled": false,
+      "Capturable": true,
+      "CaptureDefense": 10.0,
+      "CaptureRange": 1500.0,
+      "Center": {
+        "x": -48724.0,
+        "y": 1683.0,
+        "z": 5622.0
+      },
+      "SelectionPosition": {
+        "x": -48673.88,
+        "y": 1684.88,
+        "z": 5882.76953
+      },
+      "Tower": "",
+      "VerticalLandingPoints": [],
+      "ServicePoints": [],
+      "roads": {
+        "roads": []
+      },
+      "runways": []
+    },
+    {
+      "IsOverride": true,
+      "faction": "None",
+      "UniqueName": "Airbase8",
+      "DisplayName": "Tyrzo Airbase",
+      "Disabled": false,
+      "Capturable": true,
+      "CaptureDefense": 10.0,
+      "CaptureRange": 1500.0,
+      "Center": {
+        "x": -3029.0,
+        "y": 1251.1,
+        "z": 6879.0
+      },
+      "SelectionPosition": {
+        "x": -3209.32031,
+        "y": 1252.80994,
+        "z": 7372.79
+      },
+      "Tower": "",
+      "VerticalLandingPoints": [],
+      "ServicePoints": [],
+      "roads": {
+        "roads": []
+      },
+      "runways": []
+    },
+    {
+      "IsOverride": true,
+      "faction": "None",
+      "UniqueName": "Airbase9",
+      "DisplayName": "Bayer Airbase",
+      "Disabled": false,
+      "Capturable": true,
+      "CaptureDefense": 10.0,
+      "CaptureRange": 1000.0,
+      "Center": {
+        "x": 23083.0,
+        "y": 341.8,
+        "z": 11047.0
+      },
+      "SelectionPosition": {
+        "x": 23369.2,
+        "y": 337.86,
+        "z": 11614.7
+      },
+      "Tower": "",
+      "VerticalLandingPoints": [],
+      "ServicePoints": [],
+      "roads": {
+        "roads": []
+      },
+      "runways": []
+    },
+    {
+      "IsOverride": true,
+      "faction": "None",
+      "UniqueName": "Airbase10",
+      "DisplayName": "Turowicz Spaceport",
+      "Disabled": false,
+      "Capturable": true,
+      "CaptureDefense": 10.0,
+      "CaptureRange": 2500.0,
+      "Center": {
+        "x": -52089.0,
+        "y": 697.9,
+        "z": -64254.0
+      },
+      "SelectionPosition": {
+        "x": -52396.37,
+        "y": 698.19,
+        "z": -64195.21
+      },
+      "Tower": "<MAP_UNIT>++controlTower1_6",
+      "VerticalLandingPoints": [],
+      "ServicePoints": [],
+      "roads": {
+        "roads": []
+      },
+      "runways": []
+    },
+    {
+      "IsOverride": true,
+      "faction": "None",
+      "UniqueName": "Airbase3",
+      "DisplayName": "Red Belt Airstrip",
+      "Disabled": false,
+      "Capturable": true,
+      "CaptureDefense": 10.0,
+      "CaptureRange": 1000.0,
+      "Center": {
+        "x": -29634.0,
+        "y": 1355.0,
+        "z": -27806.0
+      },
+      "SelectionPosition": {
+        "x": -29748.3,
+        "y": 1354.64,
+        "z": -27643.6
+      },
+      "Tower": "",
+      "VerticalLandingPoints": [],
+      "ServicePoints": [],
+      "roads": {
+        "roads": []
+      },
+      "runways": []
+    },
+    {
+      "IsOverride": true,
+      "faction": "None",
+      "UniqueName": "Airbase1",
+      "DisplayName": "Baftan Airbase",
+      "Disabled": false,
+      "Capturable": true,
+      "CaptureDefense": 10.0,
+      "CaptureRange": 1500.0,
+      "Center": {
+        "x": -11267.0,
+        "y": 583.5,
+        "z": -30358.0
+      },
+      "SelectionPosition": {
+        "x": -11248.9,
+        "y": 583.65,
+        "z": -30197.2
+      },
+      "Tower": "",
+      "VerticalLandingPoints": [],
+      "ServicePoints": [],
+      "roads": {
+        "roads": []
+      },
+      "runways": []
+    },
+    {
+      "IsOverride": true,
+      "faction": "Primeva",
+      "UniqueName": "Airport1",
+      "DisplayName": "Pathara Airport",
+      "Disabled": false,
+      "Capturable": true,
+      "CaptureDefense": 10.0,
+      "CaptureRange": 1500.0,
+      "Center": {
+        "x": 50994.0,
+        "y": 601.5,
+        "z": -51544.0
+      },
+      "SelectionPosition": {
+        "x": 50510.37,
+        "y": 604.547,
+        "z": -51994.72
+      },
+      "Tower": "<MAP_UNIT>++controlTower1",
+      "VerticalLandingPoints": [],
+      "ServicePoints": [],
+      "roads": {
+        "roads": []
+      },
+      "runways": []
+    },
+    {
+      "IsOverride": true,
+      "faction": "None",
+      "UniqueName": "Airbase4",
+      "DisplayName": "Kuria Airbase",
+      "Disabled": false,
+      "Capturable": true,
+      "CaptureDefense": 10.0,
+      "CaptureRange": 2000.0,
+      "Center": {
+        "x": 66087.0,
+        "y": 548.2,
+        "z": -22457.0
+      },
+      "SelectionPosition": {
+        "x": 66491.0,
+        "y": 543.92,
+        "z": -22544.0
+      },
+      "Tower": "<MAP_UNIT>++controlTower1_4",
+      "VerticalLandingPoints": [],
+      "ServicePoints": [],
+      "roads": {
+        "roads": []
+      },
+      "runways": []
+    },
+    {
+      "IsOverride": true,
+      "faction": "None",
+      "UniqueName": "Airport3",
+      "DisplayName": "Kramenka Airport",
+      "Disabled": false,
+      "Capturable": true,
+      "CaptureDefense": 10.0,
+      "CaptureRange": 2000.0,
+      "Center": {
+        "x": 2853.0,
+        "y": 634.8,
+        "z": -50393.0
+      },
+      "SelectionPosition": {
+        "x": 3414.0,
+        "y": 637.62,
+        "z": -50396.0
+      },
+      "Tower": "<MAP_UNIT>++controlTower1_5",
+      "VerticalLandingPoints": [],
+      "ServicePoints": [],
+      "roads": {
+        "roads": []
+      },
+      "runways": []
+    },
+    {
+      "IsOverride": true,
+      "faction": "None",
+      "UniqueName": "Airbase13",
+      "DisplayName": "Olis airbase",
+      "Disabled": false,
+      "Capturable": true,
+      "CaptureDefense": 10.0,
+      "CaptureRange": 800.0,
+      "Center": {
+        "x": 49574.0,
+        "y": 385.24,
+        "z": 2830.0
+      },
+      "SelectionPosition": {
+        "x": 49922.2,
+        "y": 384.63,
+        "z": 2545.19922
+      },
+      "Tower": "",
+      "VerticalLandingPoints": [],
+      "ServicePoints": [],
+      "roads": {
+        "roads": []
+      },
+      "runways": []
+    },
+    {
+      "IsOverride": true,
+      "faction": "None",
+      "UniqueName": "Airbase5",
+      "DisplayName": "Durgha Mountain Complex",
+      "Disabled": false,
+      "Capturable": true,
+      "CaptureDefense": 10.0,
+      "CaptureRange": 1500.0,
+      "Center": {
+        "x": 40392.0,
+        "y": 1085.0,
+        "z": -66836.0
+      },
+      "SelectionPosition": {
+        "x": 40264.0,
+        "y": 1082.76,
+        "z": -66474.0
+      },
+      "Tower": "",
+      "VerticalLandingPoints": [],
+      "ServicePoints": [],
+      "roads": {
+        "roads": []
+      },
+      "runways": []
+    },
+    {
+      "IsOverride": true,
+      "faction": "None",
+      "UniqueName": "Airbase7",
+      "DisplayName": "Badlands Airbase",
+      "Disabled": false,
+      "Capturable": true,
+      "CaptureDefense": 10.0,
+      "CaptureRange": 1200.0,
+      "Center": {
+        "x": 15374.0,
+        "y": 849.7,
+        "z": -15775.0
+      },
+      "SelectionPosition": {
+        "x": 15548.0605,
+        "y": 849.39,
+        "z": -16036.73
+      },
+      "Tower": "",
+      "VerticalLandingPoints": [],
+      "ServicePoints": [],
+      "roads": {
+        "roads": []
+      },
+      "runways": []
+    }
+  ],
+  "objectives": [
+    {
+      "Type": "None",
+      "UniqueName": "Mission Start",
+      "Faction": "",
+      "DisplayName": "",
+      "Hidden": true,
+      "Outcomes": []
+    },
+    {
+      "Type": "CaptureAirbase",
+      "UniqueName": "BDF_Capture_Enemy_Strip",
+      "Faction": "Boscali",
+      "DisplayName": "Capture Pathara Airport",
+      "Hidden": false,
+      "Outcomes": [
+        "Duel_Victory",
+        "Duel_Victory_Message"
+      ],
+      "completeOrder": "CompleteAll",
+      "completeSomePercent": 0.5,
+      "targetAirbases": [
+        "Airport1"
+      ]
+    },
+    {
+      "Type": "CaptureAirbase",
+      "UniqueName": "PALA_Capture_Enemy_Strip",
+      "Faction": "Primeva",
+      "DisplayName": "Capture Larix Airbase",
+      "Hidden": false,
+      "Outcomes": [
+        "Duel_Victory",
+        "Duel_Victory_Message"
+      ],
+      "completeOrder": "CompleteAll",
+      "completeSomePercent": 0.5,
+      "targetAirbases": [
+        "Airbase12"
+      ]
+    }
+  ],
+  "outcomes": [
+    {
+      "Type": "EndGame",
+      "UniqueName": "Duel_Victory",
+      "endType": "Victory",
+      "endDelay": 5.0
+    },
+    {
+      "Type": "ShowMessage",
+      "UniqueName": "Duel_Victory_Message",
+      "Message": "The enemy home base has fallen.",
+      "PlaySound": true,
+      "ObjectiveFactionOnly": true
+    }
+  ]
+}

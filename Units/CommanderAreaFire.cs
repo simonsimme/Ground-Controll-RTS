@@ -32,6 +32,8 @@ internal static class CommanderAreaFire
     private const float RadiusSendIntervalSeconds = 0.25f;
     private const float TickIntervalSeconds = 1f;
     private const float RaiseRetrySeconds = 30f;
+    private const float FreeFireScanSeconds = 5f;
+    private const float ClaimSeconds = 120f;
 
     /// <summary>Smallest the ring is drawn on screen. A 500 m circle on a whole-map view is a few
     /// pixels; a CAS ring is kilometres across, which is why that one is always visible.</summary>
@@ -60,6 +62,18 @@ internal static class CommanderAreaFire
     private static readonly MethodInfo? DeployableTryDeploy = AccessTools.Method(AccessTools.Inner(typeof(FireControl), "Deployable"), "TryDeploy");
     private static readonly MethodInfo? DeployableTryStow = AccessTools.Method(AccessTools.Inner(typeof(FireControl), "Deployable"), "TryStow");
     private static readonly Dictionary<FireControl, Coroutine> ErectorMoves = new();
+    private static readonly AccessTools.FieldRef<GroundVehicle, bool> VehicleMobile = AccessTools.FieldRefAccess<GroundVehicle, bool>("mobile");
+
+    /// <summary>Every ballistic launcher seen spawn, for the free-fire scan; dead ones pruned there.</summary>
+    private static readonly HashSet<Unit> Launchers = new();
+
+    /// <summary>Nuclear ballistic launchers: fired empty, they stay empty.</summary>
+    private static readonly HashSet<Unit> NoReload = new();
+
+    /// <summary>Targets a free-firing launcher has sent a round at, to the time the claim runs out,
+    /// so two launchers do not spend their missiles on the same one.</summary>
+    private static readonly Dictionary<Unit, float> Claims = new();
+    private static readonly List<Unit> ExpiredClaims = new();
     private static readonly Action<Turret, Vector3> AimTurret =
         AccessTools.MethodDelegate<Action<Turret, Vector3>>(AccessTools.Method(typeof(Turret), "AimTurret", new[] { typeof(Vector3) }));
 
@@ -76,6 +90,7 @@ internal static class CommanderAreaFire
     private static GameObject? preview;
     private static bool radiusSendPending;
     private static float nextRadiusSendAt;
+    private static float nextFreeFireAt;
 
     /// <summary>True while the AREA FIRE button is waiting for the click that places the area.</summary>
     internal static bool AwaitingTarget { get; private set; }
@@ -355,7 +370,7 @@ internal static class CommanderAreaFire
 
     /// <summary>An attack order on ballistic launchers: they stop where they are, raise and fire at
     /// the target instead of driving at it. Same host/guest split as <see cref="Place"/>.</summary>
-    internal static void PlaceTargeted(IReadOnlyList<Unit> launchers, Unit target)
+    internal static void PlaceTargeted(IReadOnlyList<Unit> launchers, Unit target, bool append)
     {
         List<string> args = new() { CommanderNetwork.Id(target) };
         for (int i = 0; i < launchers.Count; i++)
@@ -363,14 +378,47 @@ internal static class CommanderAreaFire
             args.Add(CommanderNetwork.Id(launchers[i]));
         }
 
-        CommanderNetwork.Forward("areafire.target", args.ToArray());
-        BeginTargeted(CommanderGameAccess.GetLocalHq(), args.ToArray(), 0);
+        CommanderNetwork.Forward(append ? "areafire.queue" : "areafire.target", args.ToArray());
+        BeginTargeted(CommanderGameAccess.GetLocalHq(), args.ToArray(), 0, append);
     }
 
     /// <summary>A guest's targeted launch, ownership-checked inside <see cref="Begin"/>.</summary>
     internal static void HostTargetedFire(FactionHQ hq, string[] args)
     {
-        BeginTargeted(hq, args, 1);
+        BeginTargeted(hq, args, 1, append: false);
+    }
+
+    /// <summary>A guest's shift-clicked target, queued behind the one each launcher is on.</summary>
+    internal static void HostQueuedFire(FactionHQ hq, string[] args)
+    {
+        BeginTargeted(hq, args, 1, append: true);
+    }
+
+    /// <summary>
+    /// The targets a launcher's attack order is on, the current one first. These orders live here
+    /// rather than in the move service, so the attack bracket and FIRE ask for them through it.
+    /// </summary>
+    internal static void CollectTargets(Unit unit, List<Unit> into)
+    {
+        if (!TryGetOrder(unit, out AreaOrder order) || order.Target is null || order.TargetLost())
+        {
+            return;
+        }
+
+        into.Add(order.Target);
+        for (int i = 0; i < order.Queued.Count; i++)
+        {
+            if (!order.IsLost(order.Queued[i]))
+            {
+                into.Add(order.Queued[i]);
+            }
+        }
+    }
+
+    /// <summary>The target a launcher's attack order is on now, or null.</summary>
+    internal static Unit? GetTarget(Unit? unit)
+    {
+        return TryGetOrder(unit, out AreaOrder order) && order.Target is not null && !order.TargetLost() ? order.Target : null;
     }
 
     /// <summary>A guest's slider, ownership-checked.</summary>
@@ -436,6 +484,11 @@ internal static class CommanderAreaFire
     /// <summary>Host upkeep, from the move service's persistent tick.</summary>
     internal static void Tick(CommanderMoveService moves)
     {
+        if (Launchers.Count > 0 && CommanderScheduler.IsDue(ref nextFreeFireAt, FreeFireScanSeconds))
+        {
+            TickFreeFire(moves);
+        }
+
         if (Orders.Count == 0 || !CommanderScheduler.IsDue(ref nextTickAt, TickIntervalSeconds))
         {
             return;
@@ -447,7 +500,7 @@ internal static class CommanderAreaFire
             Unit unit = entry.Key;
 
             // A move, attack, guard or retreat order is "another order", and ends the shelling.
-            if (unit == null || unit.disabled || moves.HasOrder(unit) || entry.Value.TargetLost)
+            if (unit == null || unit.disabled || moves.HasOrder(unit) || entry.Value.TargetLost())
             {
                 Stale.Add(unit!);
                 continue;
@@ -545,6 +598,13 @@ internal static class CommanderAreaFire
             return true;
         }
 
+        // A ground-launched nuke waits for strategic clearance.
+        if (!CommanderEscalationPatches.IsNuclearCleared(unit.NetworkHQ, station.WeaponInfo, strategic: true))
+        {
+            order.Report(unit, "waiting for strategic nuclear clearance");
+            return false;
+        }
+
         TargetRequirements reach = station.WeaponInfo.targetRequirements;
         float range = FastMath.Distance(unit.GlobalPosition(), order.AimPoint);
         if (range > reach.maxRange || range < reach.minRange)
@@ -597,6 +657,26 @@ internal static class CommanderAreaFire
                 : BallisticStores.Contains(station.WeaponInfo) ? FindKnownTargetInArea(order) : null;
             station.Fire(unit, lockOn!);
             order.Report(unit, lockOn != null ? "firing at " + CommanderGameAccess.GetUnitLabel(lockOn) : "firing");
+
+            // One round per lock, in turn: the next round goes to the next target, and a free-fire
+            // pick moves on to another unclaimed target, or ends once there is none.
+            if (order.Auto && lockOn != null)
+            {
+                Claims[lockOn] = Time.time + ClaimSeconds;
+                Unit? next = station.Ammo > 0 ? PickFreeFireTarget(unit, station, order.Hq) : null;
+                if (next == null)
+                {
+                    Clear(unit);
+                    return false;
+                }
+
+                order.Retarget(next);
+            }
+            else
+            {
+                order.NextLock();
+            }
+
             order.PickAimPoint();
         }
 
@@ -675,7 +755,9 @@ internal static class CommanderAreaFire
     /// <c>BallisticMissileGuidance.Initialize</c> aims 100 km straight ahead of the launcher and
     /// every later step flies at that <c>knownPos</c> (it only refreshes it from a live target), so
     /// writing the area point there, with the launch angle recomputed the way Initialize does, is
-    /// the whole of it. A live target inside the area is left alone, as for the shells.
+    /// the whole of it. A round fired at a live target keeps it: unlike the shells, a ballistic
+    /// launcher has no stale proximity-fuse target, so a live one is always a deliberate pick, and
+    /// GROUP CONTROL's FIRE spreads launchers over several targets that are outside this order's area.
     /// </summary>
     internal static void BallisticInitializePostfix(BallisticMissileGuidance seeker)
     {
@@ -692,14 +774,9 @@ internal static class CommanderAreaFire
 
         FactionHQ? hq = missile.owner.NetworkHQ;
         Unit live = SeekerTargetUnit(seeker);
-        if (live != null
-            && !live.disabled
-            && hq != null
-            && hq.TryGetKnownPosition(live, out GlobalPosition known)
-            && (ReferenceEquals(live, order.Target)
-                || CommanderGameAccess.HorizontalDistance(known.ToLocalPosition(), order.Center.ToLocalPosition()) <= order.Area.Radius))
+        if (live != null && !live.disabled)
         {
-            TrackRound(missile, known);
+            TrackRound(missile, hq != null && hq.TryGetKnownPosition(live, out GlobalPosition known) ? known : live.GlobalPosition());
             return;
         }
 
@@ -723,9 +800,19 @@ internal static class CommanderAreaFire
     /// a locked round only counts near the unit it is locked on. An area round threatens whatever
     /// stands where it lands, so it is rated the way the base game rates a locked round: full
     /// priority within <paramref name="minRange"/> of the impact point, falling off with distance.
+    /// A nuclear round is always full priority: the base game rates a locked one by its target's value
+    /// against the interceptor's cost and by that target's distance from the defender, so a nuke on a
+    /// truck, or one landing 10 km from the StratoLance, was let through to flatten everything round it.
+    /// An unlocked one already rates 1; range and intercept geometry are still judged by the caller.
     /// </summary>
     internal static void InterceptPriorityPostfix(Missile missile, Unit toUnit, float minRange, ref float result)
     {
+        if (result < 1f && missile.GetWeaponInfo()?.nuclear == true)
+        {
+            result = 1f;
+            return;
+        }
+
         if (RoundsInFlight.Count == 0 || toUnit == null || !RoundsInFlight.TryGetValue(missile, out GlobalPosition aim))
         {
             return;
@@ -788,13 +875,57 @@ internal static class CommanderAreaFire
         return exception != null && SeekerTargetUnit(seeker) == null ? null : exception;
     }
 
+    /// <summary>
+    /// Off <c>GroundVehicle.Awake</c>, every peer. A ballistic launcher's stabiliser legs are authored
+    /// to stay down once deployed (the base game parks its launchers for good), so one driven off
+    /// after a stop dragged them along: cleared on a vehicle that drives itself, they fold whenever it
+    /// moves and come down when it stops. Trailers keep theirs; the hitch handles them.
+    /// </summary>
+    internal static void VehicleAwakePostfix(GroundVehicle vehicle)
+    {
+        if (!CarriesBallisticMissile(vehicle))
+        {
+            return;
+        }
+
+        Launchers.Add(vehicle);
+        if (VehicleMobile(vehicle))
+        {
+            CommanderMobileEmplacementService.SetPartsStayDeployed(vehicle, null);
+        }
+
+        // A nuclear launcher fires what it was bought with and no more: the HLT
+        // Nuclear TBM is held to it the way the MSV nuclear launcher is.
+        foreach (Weapon weapon in vehicle.GetComponentsInChildren<Weapon>(true))
+        {
+            if (weapon.info != null && weapon.info.nuclear)
+            {
+                weapon.Rearmable = false;
+                NoReload.Add(vehicle);
+            }
+        }
+    }
+
+    /// <summary>Prefix on <c>Rearmer.ProcessRearmRequest</c>: a nuclear ballistic launcher is never reloaded.</summary>
+    internal static bool RearmPrefix(Unit unitToRearm, ref bool result, ref int shortfall)
+    {
+        if (unitToRearm == null || !NoReload.Contains(unitToRearm))
+        {
+            return true;
+        }
+
+        result = false;
+        shortfall = 0;
+        return false;
+    }
+
     /// <summary>The AREA FIRE button's units: ballistic launchers take an attack order instead.</summary>
     private static bool CanPlayerAreaFire(Unit? unit)
     {
         return CanAreaFire(unit) && !IsBallisticLauncher(unit);
     }
 
-    private static void BeginTargeted(FactionHQ? hq, string[] args, int first)
+    private static void BeginTargeted(FactionHQ? hq, string[] args, int first, bool append)
     {
         if (hq == null || !CommanderNetwork.TryUnit(args[first], out Unit target) || target.disabled
             || CommanderFactionsBridge.AreFriends(hq, target.NetworkHQ))
@@ -807,7 +938,32 @@ internal static class CommanderAreaFire
         int given = 0;
         for (int i = first + 1; i < args.Length; i++)
         {
-            if (CommanderNetwork.TryUnit(args[i], out Unit unit) && IsBallisticLauncher(unit) && Begin(unit, hq, area, target))
+            if (!CommanderNetwork.TryUnit(args[i], out Unit unit) || !IsBallisticLauncher(unit))
+            {
+                continue;
+            }
+
+            // Shift-click: behind the target this launcher is already on, as a ground unit's queue.
+            if (append
+                && TryGetOrder(unit, out AreaOrder existing)
+                && existing.Target is not null
+                && !existing.TargetLost()
+                && ReferenceEquals(unit.NetworkHQ, hq))
+            {
+                if (ReferenceEquals(existing.Target, target) || existing.Queued.Contains(target))
+                {
+                    given++;
+                }
+                else if (InReachOfAnyStation(unit, center, 0f))
+                {
+                    existing.Queued.Add(target);
+                    given++;
+                }
+
+                continue;
+            }
+
+            if (Begin(unit, hq, area, target))
             {
                 given++;
             }
@@ -952,6 +1108,133 @@ internal static class CommanderAreaFire
 
         FireControlDeployed(fireControl) = deploying;
         ErectorMoves.Remove(fireControl);
+    }
+
+    private static bool CarriesBallisticMissile(GroundVehicle vehicle)
+    {
+        foreach (MissileLauncher launcher in vehicle.GetComponentsInChildren<MissileLauncher>(true))
+        {
+            if (launcher.missile?.unitPrefab != null
+                && launcher.missile.unitPrefab.GetComponentInChildren<MissileSeeker>(true) is BallisticMissileGuidance)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Host, every <see cref="FreeFireScanSeconds"/>. The base game's launcher fire control waits for
+    /// strategic escalation, so a player's launcher on free fire stood idle. One that is stopped with
+    /// no order of any kind and a round loaded now takes the most valuable hostile target in reach
+    /// that no other launcher has claimed. AI factions are left out: their strike site runs them.
+    /// </summary>
+    private static void TickFreeFire(CommanderMoveService moves)
+    {
+        ExpiredClaims.Clear();
+        foreach (KeyValuePair<Unit, float> claim in Claims)
+        {
+            if (claim.Key == null || claim.Key.disabled || Time.time > claim.Value)
+            {
+                ExpiredClaims.Add(claim.Key!);
+            }
+        }
+
+        for (int i = 0; i < ExpiredClaims.Count; i++)
+        {
+            Claims.Remove(ExpiredClaims[i]);
+        }
+
+        Launchers.RemoveWhere(unit => unit == null || unit.disabled);
+        NoReload.RemoveWhere(unit => unit == null || unit.disabled);
+        FactionHQ? localHq = CommanderGameAccess.GetLocalHq();
+        foreach (Unit unit in Launchers)
+        {
+            FactionHQ? hq = unit.NetworkHQ;
+            if (!unit.IsServer
+                || hq == null
+                || Orders.ContainsKey(unit)
+                || moves.HasOrder(unit)
+                || Mathf.Abs(unit.speed) >= 1f
+                || CommanderMoveService.IsHoldingFire(unit)
+                || CommanderEnemyCommanderService.IsAiFaction(hq, localHq))
+            {
+                continue;
+            }
+
+            for (int i = 0; i < unit.weaponStations.Count; i++)
+            {
+                WeaponStation station = unit.weaponStations[i];
+                if (station?.WeaponInfo == null || station.Ammo <= 0 || !IsAreaStation(unit, station) || !BallisticStores.Contains(station.WeaponInfo)
+                    || !CommanderEscalationPatches.IsNuclearCleared(hq, station.WeaponInfo, strategic: true))
+                {
+                    continue;
+                }
+
+                Unit? target = PickFreeFireTarget(unit, station, hq);
+                GlobalPosition center = target != null && hq.TryGetKnownPosition(target, out GlobalPosition known) ? known : default;
+                if (target != null && Begin(unit, hq, new MapArea(center, MinDiameterMeters * 0.5f), target))
+                {
+                    Orders[unit].Auto = true;
+                    Claims[target] = Time.time + ClaimSeconds;
+                    CommanderPlugin.Log.LogInfo($"FREE FIRE: {CommanderGameAccess.GetUnitLabel(unit)} picked {CommanderGameAccess.GetUnitLabel(target)}.");
+                }
+
+                break;
+            }
+        }
+    }
+
+    /// <summary>The most valuable hostile ground unit, ship or building known in the station's reach
+    /// that no launcher has claimed or been ordered at.</summary>
+    private static Unit? PickFreeFireTarget(Unit unit, WeaponStation station, FactionHQ hq)
+    {
+        TargetRequirements reach = station.WeaponInfo.targetRequirements;
+        GlobalPosition from = unit.GlobalPosition();
+        Unit? best = null;
+        float bestValue = 0f;
+        foreach (TrackingInfo info in hq.trackingDatabase.Values)
+        {
+            if (info == null
+                || !info.TryGetUnit(out Unit candidate)
+                || candidate == null
+                || candidate.disabled
+                || candidate is Aircraft or Missile
+                || candidate.NetworkHQ == null
+                || ReferenceEquals(candidate.NetworkHQ, hq)
+                || CommanderFactionsBridge.AreFriends(hq, candidate.NetworkHQ)
+                || candidate.definition == null
+                || candidate.definition.value <= bestValue
+                || Claims.ContainsKey(candidate)
+                || IsOrderedTarget(candidate)
+                || !hq.TryGetKnownPosition(candidate, out GlobalPosition known))
+            {
+                continue;
+            }
+
+            float range = FastMath.Distance(from, known);
+            if (range <= reach.maxRange && range >= reach.minRange)
+            {
+                best = candidate;
+                bestValue = candidate.definition.value;
+            }
+        }
+
+        return best;
+    }
+
+    private static bool IsOrderedTarget(Unit target)
+    {
+        foreach (AreaOrder order in Orders.Values)
+        {
+            if (ReferenceEquals(order.Target, target))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>The hostile ground unit or ship known nearest the area's centre and inside it.</summary>
@@ -1225,14 +1508,17 @@ internal static class CommanderAreaFire
             PickAimPoint();
         }
 
-        /// <summary>Set for a launcher's attack order: every round goes at this unit's last known spot.</summary>
-        internal Unit? Target { get; }
+        /// <summary>Set for a launcher's attack order: the next round goes at this unit's last known spot.</summary>
+        internal Unit? Target { get; private set; }
+
+        /// <summary>Targets shift-clicked behind <see cref="Target"/>: one round each in turn, the
+        /// launcher's rounds running out before the list does leaves the rest unshot.</summary>
+        internal List<Unit> Queued { get; } = new();
+
+        /// <summary>A free-fire pick rather than a player's order: one round, then the next unclaimed target.</summary>
+        internal bool Auto { get; set; }
 
         internal FactionHQ Hq { get; }
-
-        // An alliance or pact signed mid-order ends it too.
-        internal bool TargetLost => Target is not null
-            && (Target == null || Target.disabled || CommanderFactionsBridge.AreFriends(Hq, Target.NetworkHQ));
 
         internal MapArea Area { get; }
 
@@ -1243,8 +1529,50 @@ internal static class CommanderAreaFire
         /// <summary><see cref="Time.time"/> this order last asked the erector up; 0 if never.</summary>
         internal float RaiseRequestedAt { get; set; }
 
-        /// <summary>Logs what the gun is doing whenever that changes, so it is clear why an area order is
-        /// not firing.</summary>
+        /// <summary>After a round: the current target goes to the back of the queue.</summary>
+        internal void NextLock()
+        {
+            if (Target is null || Queued.Count == 0)
+            {
+                return;
+            }
+
+            Queued.Add(Target);
+            Target = Queued[0];
+            Queued.RemoveAt(0);
+        }
+
+        internal void Retarget(Unit target)
+        {
+            Target = target;
+        }
+
+        /// <summary>The ordered target is gone (an alliance or pact signed mid-order counts): steps to
+        /// the next queued one, and is true only once none is left.</summary>
+        internal bool TargetLost()
+        {
+            while (Target is not null && IsLost(Target))
+            {
+                if (Queued.Count == 0)
+                {
+                    return true;
+                }
+
+                Target = Queued[0];
+                Queued.RemoveAt(0);
+                PickAimPoint();
+            }
+
+            return false;
+        }
+
+        internal bool IsLost(Unit? target)
+        {
+            return target == null || target.disabled || CommanderFactionsBridge.AreFriends(Hq, target.NetworkHQ);
+        }
+
+        /// <summary>Logs what the gun is doing whenever that changes, so a match log says why
+        /// an area order is not firing.</summary>
         internal void Report(Unit unit, string state)
         {
             if (state != lastReport)

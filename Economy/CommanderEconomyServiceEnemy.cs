@@ -6,8 +6,7 @@ namespace GroundControlRts;
 /// <summary>
 /// The enemy commander's half of the economy: it builds and upgrades the same mines and factories
 /// the player does, at the same prices, out of its own faction funds. One purchase per review, and
-/// never below a reserve multiple, so it does not starve the unit spender it shares the pot with.
-/// </summary>
+/// never below a reserve multiple, so it does not starve the unit spender it shares the pot with.</summary>
 internal sealed partial class CommanderEconomyService
 {
     /// <summary>Sites tried per enemy build before it gives up and waits for the next review.</summary>
@@ -17,8 +16,7 @@ internal sealed partial class CommanderEconomyService
     /// The dock search: bearings marched out from each base, the march step (each step is one
     /// terrain probe, so this is the cost knob), bisections to pin the water's edge, and how many
     /// spots stepping back inland from it are offered to the site rule. The search only runs until a
-    /// dock is placed or the commander gives up for its current set of bases.
-    /// </summary>
+    /// dock is placed or the commander gives up for its current set of bases.</summary>
     private const int ShoreBearings = 12;
     private const float ShoreMarchStepMeters = 250f;
 
@@ -113,6 +111,18 @@ internal sealed partial class CommanderEconomyService
     private const float MineRingMaxShare = 0.55f;
     private const float MineSpacingShare = 0.28f;
 
+    /// <summary>Gold mines a captured base may hold once the commander builds only gold mines.</summary>
+    private const int MinesPerRearBase = 10;
+
+    /// <summary>Gold mines the base nearest the foe holds while the commander has another base.</summary>
+    private const int FrontBaseMines = 3;
+
+    /// <summary>Gold mines past what the ring holds go into a town: a grid of blocks this far apart,
+    /// started this share of the build radius out on the side of the base away from the front.</summary>
+    private const float MineTownBlockMeters = 170f;
+    private const float MineTownStartShare = 0.45f;
+    private const int MineTownSide = 5;
+
     /// <summary>The Fuel Exchange and Gas Terminal go on a ring inside the gold mines', at half their
     /// spacing, so they stay close to the base.</summary>
     private const float StarterRingMinShare = 0.08f;
@@ -172,8 +182,7 @@ internal sealed partial class CommanderEconomyService
     /// start and then bought convoys with everything for the rest of the match. The unit spender
     /// now subtracts this from the pot it may touch, which is the same "save for it" fix
     /// <c>AccrueFund</c> is for airframes and hulls, and the build gates below ask for the plain
-    /// price instead of a multiple of it, because a reserved price is already protected.
-    /// </summary>
+    /// price instead of a multiple of it, because a reserved price is already protected.</summary>
     /// <summary>The home income is up: the rest of the ladder is depots, factories and docks.</summary>
     internal static bool HasEnemyHomeIncome(FactionHQ hq)
     {
@@ -186,8 +195,7 @@ internal sealed partial class CommanderEconomyService
     /// <see cref="GodOpeningMaxSeconds"/> pass, so a map with no room for them cannot stall it), the money
     /// goes to plants, gold mines, the air push and air defence, and the attack convoys wait. Plants
     /// out-earn bought airframes over a match; bought outright, the bank went on aircraft and convoys
-    /// and the first plant stood at minute seven.
-    /// </summary>
+    /// and the first plant stood at minute seven.</summary>
     internal static bool IsGodOpening(FactionHQ hq)
     {
         // Built plants: the six blueprints go down in the first seconds, and counting those ended the
@@ -197,14 +205,32 @@ internal sealed partial class CommanderEconomyService
             && CountBuiltFactories(hq) < GodEnemyFactoryTarget;
     }
 
+    /// <summary>
+    /// Champions' opening: the AI starts on three times the mission's balance, and it is to invest
+    /// that in itself. A match's Boscali spent its 3000 in the first review on seven depot
+    /// upgrades and a C-75, then sat on one free gold mine and no factory for 20 minutes. Until its
+    /// opening plants stand (or <see cref="ChampionsOpeningMaxSeconds"/> pass) the plants are held back
+    /// from the unit spender and built out of the balance, not out of the factory fund.
+    /// The convoys are not held, unlike GOD's opening.</summary>
+    internal static bool IsChampionsOpening(FactionHQ hq)
+    {
+        return CommanderEnemyCommanderService.IsChampionsMission
+            && !IsGodEconomy(hq)
+            && Time.timeSinceLevelLoad < ChampionsOpeningMaxSeconds
+            && CountBuiltFactories(hq) < GetEnemyFactoryTarget(hq, CommanderEnemyCommanderService.IsDuelMission);
+    }
+
     /// <summary>What the opening plants still to come cost, held back from the unit spender.</summary>
     internal static float GetGodOpeningReserve(FactionHQ hq)
     {
         // Placed plants are paid for, so only the ones not yet placed are held.
         // Priced as the next plant times the plants left; the next is the dearest new line,
         // so this over-holds a little, never under.
-        return Instance != null && IsGodOpening(hq)
-            ? Mathf.Max(0, GodEnemyFactoryTarget - CountFactories(hq)) * Instance.GetEnemyFactoryReserve(hq)
+        int target = IsGodOpening(hq)
+            ? GodEnemyFactoryTarget
+            : IsChampionsOpening(hq) ? GetEnemyFactoryTarget(hq, CommanderEnemyCommanderService.IsDuelMission) : 0;
+        return Instance != null && target > 0
+            ? Mathf.Max(0, target - CountFactories(hq)) * Instance.GetEnemyFactoryReserve(hq)
             : 0f;
     }
 
@@ -257,8 +283,20 @@ internal sealed partial class CommanderEconomyService
         // guard and convoys.
         // FactionHQ.DeployVehicles rolls the reserve out of the depot nearest the front first, so a
         // forward depot is also what moves the convoys' start forward.
+        // Not before the home income, though: capture Crickets took seven bases by minute 17 of a Team
+        // Duel Inverno match and Boscali spent the next 20 minutes on seven depot blueprints
+        // and their builders, on one 25/min gas terminal, while Primeva reached 700/min.
+        // A gold mine town comes before the depots at every base, one mine at a
+        // time: while one stands as a blueprint the depots below are saved for.
+        if (service.IsMineTownDue(hq))
+        {
+            income = true;
+            return GetEnemyMineReserve(service, hq, out goldMine);
+        }
+
         BuildingDefinition? depot = service.ResolveCategoryDefinition(BuildingType.DEP, preferDearest: false);
         if (depot != null
+            && HasEnemyHomeIncome(hq)
             && service.GetDepotSiteFailures(hq) < EnemyDepotSiteGiveUp
             && TryGetUncoveredBase(hq, BuildingType.DEP, DepotCoverageMeters, out _, EnemyDepotsPerBase))
         {
@@ -288,7 +326,11 @@ internal sealed partial class CommanderEconomyService
 
         // The first lab once the home base can see, fuel and arm: radar SAMs, guns and launchers all
         // wait on research. Further down the ladder it never came, behind rungs every capture reopens.
-        float firstLab = CountResearchLabs(hq) + CountBlueprints(hq, CommanderBuildKind.ResearchLab) > 0 ? 0f : service.GetEnemyLabCost(hq, out _, out _);
+        // Not before the home income, though: at 600 on one gas terminal's 25/min it held every
+        // commander in a 4-faction match for 10-17 minutes, builders idle, army frozen.
+        float firstLab = !HasEnemyHomeIncome(hq) || CountResearchLabs(hq) + CountBlueprints(hq, CommanderBuildKind.ResearchLab) > 0
+            ? 0f
+            : service.GetEnemyLabCost(hq, out _, out _);
         if (firstLab > 0f)
         {
             return firstLab;
@@ -416,8 +458,7 @@ internal sealed partial class CommanderEconomyService
     /// <summary>
     /// An ammo dump at the enemy commander's ballistic strike site, so its launchers reload where
     /// they stand and its munitions truck has somewhere to unload. One per site: true while a dump
-    /// or its blueprint already stands within <see cref="StrikeDumpCoverMeters"/>, or one was queued.
-    /// </summary>
+    /// or its blueprint already stands within <see cref="StrikeDumpCoverMeters"/>, or one was queued.</summary>
     internal bool EnsureEnemyStrikeDump(FactionHQ hq, GlobalPosition site)
     {
         BuildingDefinition? dump = FindDumpDefinition();
@@ -478,8 +519,7 @@ internal sealed partial class CommanderEconomyService
     /// <summary>
     /// A munitions bunker beside a manned SAM site, so its launchers and guard truck restock there
     /// instead of a base's bunker kilometres back. Placement keeps it inside the build radius. Unlike
-    /// a dump it has a BUY, so the AI top-up keeps it stocked.
-    /// </summary>
+    /// a dump it has a BUY, so the AI top-up keeps it stocked.</summary>
     internal void EnsureEnemySiteBunker(FactionHQ hq, GlobalPosition site)
     {
         BuildingDefinition? bunker = ResolveCategoryDefinition(BuildingType.AMMO, preferDearest: true);
@@ -506,8 +546,7 @@ internal sealed partial class CommanderEconomyService
     /// <summary>
     /// Mines the enemy aims for. In Champions it is one per base it holds (at least the duel's
     /// four): an enemy holding the whole map should out-earn the player, and every base the player
-    /// takes away lowers the target it rebuilds toward.
-    /// </summary>
+    /// takes away lowers the target it rebuilds toward.</summary>
     /// <summary>The price of the next income building, or of the AA post a new mine waits for.</summary>
     private static float GetEnemyMineReserve(CommanderEconomyService service, FactionHQ hq, out bool goldMine)
     {
@@ -534,8 +573,7 @@ internal sealed partial class CommanderEconomyService
     /// <summary>
     /// Room for another blueprint at the base nearest <paramref name="at"/>: one per builder of that
     /// base, at least one so a base with none still queues the blueprint that gets it one. Per base,
-    /// so blueprints stuck at one base cannot hold every slot.
-    /// </summary>
+    /// so blueprints stuck at one base cannot hold every slot.</summary>
     private static bool HasBlueprintRoomAt(FactionHQ hq, GlobalPosition at)
     {
         Airbase? airbase = FindNearestHeldBase(hq, at, float.MaxValue);
@@ -554,6 +592,31 @@ internal sealed partial class CommanderEconomyService
         }
 
         return false;
+    }
+
+    /// <summary>The foe's base nearest <paramref name="from"/>, and how far it is.</summary>
+    private static bool TryGetNearestFoeBase(FactionHQ hq, GlobalPosition from, out GlobalPosition at, out float distance)
+    {
+        at = default;
+        distance = float.MaxValue;
+        FactionHQ? localHq = CommanderGameAccess.GetLocalHq();
+        FactionHQ? foe = localHq != null ? CommanderEnemyCommanderService.GetFoe(hq, localHq) : null;
+        if (foe == null)
+        {
+            return false;
+        }
+
+        foreach (Airbase airbase in foe.GetAirbases())
+        {
+            if (airbase != null && airbase.center != null
+                && FastMath.Distance(airbase.center.GlobalPosition(), from) is float d && d < distance)
+            {
+                distance = d;
+                at = airbase.center.GlobalPosition();
+            }
+        }
+
+        return distance < float.MaxValue;
     }
 
     private static bool HasBlueprintRoom(FactionHQ hq, Airbase airbase)
@@ -613,8 +676,7 @@ internal sealed partial class CommanderEconomyService
 
     /// <summary>
     /// How many blueprints one economy review may queue: one per builder within the build radius of
-    /// a base it holds, at least one. Whether a given base has room is <see cref="HasBlueprintRoomAt"/>.
-    /// </summary>
+    /// a base it holds, at least one. Whether a given base has room is <see cref="HasBlueprintRoomAt"/>.</summary>
     private static int GetEnemyBlueprintLimit(FactionHQ hq)
     {
         if (CommanderBaseScope.UnitsOf(hq) == null)
@@ -689,18 +751,30 @@ internal sealed partial class CommanderEconomyService
         return bases;
     }
 
-    /// <summary>The duel mine count, rolled once per commander per mission, mostly three.</summary>
+    /// <summary>The duel mine count, rolled once per mission, mostly three. Every commander builds
+    /// the same count: with GC Factions a per-commander roll had one AI on 2 and its neighbour on 4,
+    /// and the one on 4 bought no army for most of the match.</summary>
     private static int RollEnemyMines(FactionHQ hq)
     {
         if (!EnemyMineRolls.TryGetValue(hq, out int mines))
         {
-            mines = DuelEnemyMineRolls[MineDice.Next(DuelEnemyMineRolls.Length)];
+            mines = SharedMineRoll();
             EnemyMineRolls[hq] = mines;
             CommanderPlugin.Log.LogInfo(
                 $"Enemy commander ({hq.faction.name}) will build {mines} income buildings before its factories and depot upgrade.");
         }
 
         return mines;
+    }
+
+    private static int SharedMineRoll()
+    {
+        foreach (int rolled in EnemyMineRolls.Values)
+        {
+            return rolled;
+        }
+
+        return DuelEnemyMineRolls[MineDice.Next(DuelEnemyMineRolls.Length)];
     }
 
     private static int GetEnemyMineTarget(FactionHQ hq)
@@ -716,9 +790,13 @@ internal sealed partial class CommanderEconomyService
         // On the duel every base it captures is worth one more gold mine, which the sparsest-base
         // rule then puts on that base. The rolled count was the whole target, so a captured base got
         // none and every mine sat round the home strip.
+        // Once it builds nothing but gold mines, a captured base takes a town of them:
+        // a Team Duel Inverno commander on 7000/min stopped at 33 income buildings across
+        // seven bases with 150 000 banked, because one more per base was the whole target.
+        int perBase = (Instance?.GetIncomePerMinute(hq) ?? 0f) >= MinesOnlyIncome(hq) ? MinesPerRearBase : 1;
         return CommanderEnemyCommanderService.IsChampionsMission
             ? Mathf.Max(rolled, bases)
-            : rolled + Mathf.Max(0, bases - 1);
+            : rolled + (Mathf.Max(0, bases - 1) * perBase);
     }
 
     /// <summary>The first base this faction holds with no building of that category near it.</summary>
@@ -918,8 +996,7 @@ internal sealed partial class CommanderEconomyService
     /// Floods out over the water from <paramref name="start"/> (a wet probe) on a coarse grid and
     /// says whether it gets <see cref="SeaReachMeters"/> away: a pond or lake runs out of water
     /// first, the sea does not. The water may bend round a headland, which a straight probe misses.
-    /// Only runs when a dock site is searched for, which is rare, so the allocation is fine.
-    /// </summary>
+    /// Only runs when a dock site is searched for, which is rare, so the allocation is fine.</summary>
     private static bool ReachesSea(GlobalPosition start)
     {
         int radius = Mathf.CeilToInt(SeaReachMeters / SeaFloodStepMeters);
@@ -1002,8 +1079,7 @@ internal sealed partial class CommanderEconomyService
     /// <summary>
     /// A gold mine this commander had is gone (bombed, or its base lost) and it is still under its
     /// target: rebuilding it goes ahead of every other rung. Blueprints count, so once the
-    /// replacement is queued the ladder moves on.
-    /// </summary>
+    /// replacement is queued the ladder moves on.</summary>
     private bool IsRebuildingIncome(FactionHQ hq)
     {
         int mines = CountMines(hq, CommanderBuildKind.Mine);
@@ -1049,8 +1125,7 @@ internal sealed partial class CommanderEconomyService
 
     /// <summary>
     /// The round's AI factions, reviewed one a heavy frame by <see cref="ReviewNextEnemy"/>. All of
-    /// them in one frame was a 170-220 ms stall every review with seven AI factions (Ground Control Factions).
-    /// </summary>
+    /// them in one frame was a 170-220 ms stall every review with seven AI factions (Ground Control Factions).</summary>
     private void QueueEnemyReviews()
     {
         FactionHQ? localHq = CommanderGameAccess.GetLocalHq();
@@ -1126,7 +1201,7 @@ internal sealed partial class CommanderEconomyService
 
     private void TryUpgradeEnemyFactory(FactionHQ hq)
     {
-        Factory[] factories = Object.FindObjectsOfType<Factory>();
+        Factory[] factories = GetFactories();
         for (int i = 0; i < factories.Length; i++)
         {
             Factory factory = factories[i];
@@ -1184,8 +1259,14 @@ internal sealed partial class CommanderEconomyService
             return true;
         }
 
+        // The gold mine town before the depots at every base, as in GetEnemyBuildReserve.
+        if (IsMineTownDue(hq) && TryBuildEnemyMine(hq))
+        {
+            return true;
+        }
+
         // Depots at every base next, as in GetEnemyBuildReserve.
-        if (GetDepotSiteFailures(hq) < EnemyDepotSiteGiveUp && TryBuildEnemyDepot(hq, EnemyDepotsPerBase))
+        if (HasEnemyHomeIncome(hq) && GetDepotSiteFailures(hq) < EnemyDepotSiteGiveUp && TryBuildEnemyDepot(hq, EnemyDepotsPerBase))
         {
             return true;
         }
@@ -1202,7 +1283,7 @@ internal sealed partial class CommanderEconomyService
         }
 
         // The first lab after the supply rung, as in GetEnemyBuildReserve.
-        if (CountResearchLabs(hq) + CountBlueprints(hq, CommanderBuildKind.ResearchLab) == 0 && TryBuildEnemyLab(hq))
+        if (HasEnemyHomeIncome(hq) && CountResearchLabs(hq) + CountBlueprints(hq, CommanderBuildKind.ResearchLab) == 0 && TryBuildEnemyLab(hq))
         {
             return true;
         }
@@ -1306,8 +1387,7 @@ internal sealed partial class CommanderEconomyService
     /// <summary>
     /// One radar building per base, rebuilt when the last one is bombed. Sited beside the base it
     /// covers rather than wherever a dart lands: the thing being answered is "this base has no
-    /// radar", and a second mast next to the first one answers nothing.
-    /// </summary>
+    /// radar", and a second mast next to the first one answers nothing.</summary>
     private bool TryBuildEnemyRadar(FactionHQ hq)
     {
         BuildingDefinition? radar = ResolveCategoryDefinition(BuildingType.RDR, preferDearest: true);
@@ -1327,8 +1407,7 @@ internal sealed partial class CommanderEconomyService
     /// One vehicle depot per base, so every base the commander holds can deploy what it buys.
     /// Sited beside a road with its door facing it, the same rule the player's Champions kit uses,
     /// because a depot is the one building whose exit has to lead somewhere; a dart near the base
-    /// is the fallback for a base with no road.
-    /// </summary>
+    /// is the fallback for a base with no road.</summary>
     private bool TryBuildEnemyDepot(FactionHQ hq, int perBase = 1)
     {
         // Short of money is not a bad site.
@@ -1422,8 +1501,7 @@ internal sealed partial class CommanderEconomyService
     /// Puts a munitions bunker beside a base that has none. Same shape as the radar rule and for the
     /// same reason: the question is "can this base arm what it launches", and a second bunker next
     /// to the first does not answer it. <paramref name="target"/> is <see cref="EnemySupplyBuildingTarget"/>,
-    /// so it only ever runs for a commander that owns no bunker at all.
-    /// </summary>
+    /// so it only ever runs for a commander that owns no bunker at all.</summary>
     private bool TryBuildEnemySupply(FactionHQ hq, int target)
     {
         BuildingDefinition? supply = ResolveCategoryDefinition(BuildingType.AMMO, preferDearest: true);
@@ -1474,8 +1552,7 @@ internal sealed partial class CommanderEconomyService
     /// encyclopedia rather than a name table: <c>BuildingType</c> is authored in the game's own
     /// assets, so a patch that adds a radar mast files itself and a patch that removes one degrades
     /// to "no radar" instead of to a null prefab. Logged once, because a choice a game patch can
-    /// invalidate should not be a silent one.
-    /// </summary>
+    /// invalidate should not be a silent one.</summary>
     private BuildingDefinition? ResolveCategoryDefinition(BuildingType type, bool preferDearest)
     {
         if (categoryDefinitions.TryGetValue(type, out BuildingDefinition? cached))
@@ -1555,8 +1632,24 @@ internal sealed partial class CommanderEconomyService
     /// metres beside the home base: a player who knew that flew one air-to-ground sortie there and
     /// ended the match. Income is the one thing worth a sortie, so each mine now costs its own trip
     /// to find and kill. The old dart stays as the fallback, because a commander that silently
-    /// stops building its income is worse than a predictable one.
-    /// </summary>
+    /// stops building its income is worse than a predictable one.</summary>
+    /// <summary>
+    /// A Team Duel commander with its home income up and more than one base builds gold mine towns
+    /// ahead of the depot at every base, the depot upgrade and the plants, one income blueprint at a
+    /// time. Behind them, an Inverno match's two commanders held six bases each at game minute
+    /// 23 on three income buildings (150-250/min): every capture added a depot rung ahead of the mines.</summary>
+    private bool IsMineTownDue(FactionHQ hq)
+    {
+        return CommanderEnemyCommanderService.IsDuelMission
+            && !CommanderEnemyCommanderService.IsChampionsMission
+            && CountLandBases(hq) > 1
+            && HasEnemyHomeIncome(hq)
+            && IsBelowEnemyIncomeTarget(hq)
+            && CountBlueprints(hq, CommanderBuildKind.FuelExchange)
+                + CountBlueprints(hq, CommanderBuildKind.GasTerminal)
+                + CountBlueprints(hq, CommanderBuildKind.Mine) == 0;
+    }
+
     private bool TryBuildEnemyMine(FactionHQ hq)
     {
         // One at a time: an upgrade pays back in 4-5 minutes and a new building in over 6, so holding here
@@ -1613,8 +1706,7 @@ internal sealed partial class CommanderEconomyService
     /// A legal income site on the ring round the chosen base, kept clear of the income buildings
     /// already there. Gold mines take the outer ring, starters the inner one. Sizes are shares of
     /// <c>CommanderSettings.BuildRadiusKm</c>, which is what the site rule itself measures against,
-    /// so lowering that setting shrinks the ring instead of refusing every site in it.
-    /// </summary>
+    /// so lowering that setting shrinks the ring instead of refusing every site in it.</summary>
     private bool TryFindSpreadMineSite(FactionHQ hq, CommanderBuildKind kind, BuildingDefinition? definition, out GlobalPosition site)
     {
         site = default;
@@ -1626,9 +1718,9 @@ internal sealed partial class CommanderEconomyService
         bool goldMine = kind == CommanderBuildKind.Mine;
         float radius = Mathf.Max(CommanderSettings.BuildRadiusKm, 0.1f) * 1000f;
 
-        // Half the darts beside the depot, where the builders stand. Gold mines stay on their ring, so
-        // one sortie cannot kill the economy.
-        if (!goldMine && hq.TryGetNearestDepot(anchor.ToLocalPosition(), radius, out VehicleDepot depot))
+        // Half the darts beside the depot, where the builders already stand. Gold mines stay on
+        // their ring: spreading them is what stops one sortie killing the economy.
+        if (!goldMine && hq.TryGetNearestDepot(anchor.ToLocalPosition(), out VehicleDepot depot, radius))
         {
             GlobalPosition door = depot.transform.GlobalPosition();
             for (int attempt = 0; attempt < EnemyMineSiteAttempts / 2; attempt++)
@@ -1664,6 +1756,42 @@ internal sealed partial class CommanderEconomyService
             }
         }
 
+        return goldMine && TryFindMineTownSite(hq, definition, anchor, radius, out site);
+    }
+
+    /// <summary>
+    /// The ring holds about six gold mines at its spacing; the rest of a base's ten go into a town
+    /// behind it: a grid of blocks on the side away from the foe's nearest base, filled nearest first.</summary>
+    private bool TryFindMineTownSite(FactionHQ hq, BuildingDefinition definition, GlobalPosition anchor, float radius, out GlobalPosition site)
+    {
+        site = default;
+        Vector3 back = TryGetNearestFoeBase(hq, anchor, out GlobalPosition foeBase, out _) ? anchor - foeBase : Vector3.zero;
+        back.y = 0f;
+        back = back.sqrMagnitude < 1f ? Vector3.back : back.normalized;
+        Vector3 side = Vector3.Cross(Vector3.up, back);
+        GlobalPosition origin = anchor + (back * (radius * MineTownStartShare));
+        for (int ring = 0; ring < MineTownSide; ring++)
+        {
+            for (int row = 0; row <= ring; row++)
+            {
+                for (int col = -ring; col <= ring; col++)
+                {
+                    if (row != ring && Mathf.Abs(col) != ring)
+                    {
+                        continue;
+                    }
+
+                    GlobalPosition candidate = origin + (back * (row * MineTownBlockMeters)) + (side * (col * MineTownBlockMeters));
+                    if (CountMinesNear(hq, candidate, MineTownBlockMeters * 0.8f) == 0
+                        && preview.IsSiteAllowed(definition, candidate, hq, out _))
+                    {
+                        site = candidate;
+                        return true;
+                    }
+                }
+            }
+        }
+
         return false;
     }
 
@@ -1682,6 +1810,26 @@ internal sealed partial class CommanderEconomyService
         GlobalPosition playerCenter = rear ? CommanderCaptureService.GetTerritoryCenter(localHq!) : default;
         GlobalPosition rearCenter = default;
         float deepest = -1f;
+
+        // The town goes behind the front, not on it: the base nearest the
+        // foe keeps the ring's few while it is not the only one.
+        Airbase? front = null;
+        float frontDistance = float.MaxValue;
+        int landBases = 0;
+        foreach (Airbase airbase in hq.GetAirbases())
+        {
+            if (CommanderGameAccess.IsLandBase(airbase))
+            {
+                landBases++;
+                if (goldMine && TryGetNearestFoeBase(hq, airbase.center.GlobalPosition(), out _, out float toFoe) && toFoe < frontDistance)
+                {
+                    frontDistance = toFoe;
+                    front = airbase;
+                }
+            }
+        }
+
+        front = landBases > 1 ? front : null;
         foreach (Airbase airbase in hq.GetAirbases())
         {
             if (!CommanderGameAccess.IsLandBase(airbase) || CommanderCaptureService.IsBeingCaptured(airbase))
@@ -1691,6 +1839,10 @@ internal sealed partial class CommanderEconomyService
 
             GlobalPosition candidate = airbase.center.GlobalPosition();
             int mines = CountMinesNear(hq, candidate, radius, goldMine ? CommanderBuildKind.Mine : null);
+            if (goldMine && mines >= (ReferenceEquals(airbase, front) ? FrontBaseMines : MinesPerRearBase))
+            {
+                continue;
+            }
 
             // Champions: gold mines go to the back line (the base furthest from the player with room).
             if (rear && mines < ChampionsMinesPerRearBase)
@@ -1764,8 +1916,7 @@ internal sealed partial class CommanderEconomyService
     /// own sea lanes rather than throwing darts at the ground: a sea lane point is water by
     /// definition, so walking inland from one until the terrain climbs above the sea plane finds the
     /// shoreline in a handful of probes. Darts would have to sample the whole build radius to find
-    /// the coast at all, and most maps are mostly land.
-    /// </summary>
+    /// the coast at all, and most maps are mostly land.</summary>
     private bool HasGivenUpOnDock(FactionHQ hq)
     {
         return shoreSearchFailed.TryGetValue(hq, out int bases) && bases == CommanderVictoryService.CountBases(hq);
@@ -1775,8 +1926,7 @@ internal sealed partial class CommanderEconomyService
     /// What the dock rung wants next: the dock itself, then each level up to
     /// <paramref name="upToLevel"/>, else 0. A commander whose map gave it no coast hands the money
     /// back rather than reserving for a dock it can never site, the same reason AccrueFund caps the
-    /// air and naval funds.
-    /// </summary>
+    /// air and naval funds.</summary>
     private float GetEnemyDockCost(FactionHQ hq, int upToLevel)
     {
         // No navy before the first gold mine and the income of a fully upgraded Gas Export Terminal,
@@ -1868,8 +2018,7 @@ internal sealed partial class CommanderEconomyService
     /// <summary>
     /// Marches out from every held base along <see cref="ShoreBearings"/> bearings until the ground
     /// drops below the sea plane, finds the water's edge between the last dry and first wet probe, then
-    /// tries a few spots stepping back inland. Starting from sea lanes fails since they run far offshore.
-    /// </summary>
+    /// tries a few spots stepping back inland. Starting from sea lanes fails since they run far offshore.</summary>
     private bool TryFindShoreSite(FactionHQ hq, BuildingDefinition dock, out GlobalPosition site)
     {
         site = default;
@@ -1950,8 +2099,7 @@ internal sealed partial class CommanderEconomyService
     /// candidate is put through the same <see cref="CommanderBuildPreview.IsSiteAllowed"/> the
     /// player's ghost uses, so the enemy cannot drop a factory across the highway or inside
     /// another building — which is what left its own convoys stuck and its aircraft taxiing into
-    /// walls. Several tries, because one throw of the dart lands on a road often enough.
-    /// </summary>
+    /// walls. Several tries, because one throw of the dart lands on a road often enough.</summary>
     private bool TryFindEnemyBuildSite(FactionHQ hq, BuildingDefinition? definition, ref GlobalPosition site)
     {
         for (int attempt = 0; attempt < EnemySiteAttempts; attempt++)

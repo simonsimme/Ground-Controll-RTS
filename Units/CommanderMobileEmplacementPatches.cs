@@ -9,8 +9,11 @@ internal static class CommanderMobileEmplacementPatches
     {
         private static bool Prefix(UnitCommand __instance)
         {
-            return !CommanderMobileEmplacementService.ShouldBlockDestination(__instance)
-                && !CommanderSamSiteService.ShouldBlockConstructionDestination(__instance);
+            // RearmVehicleAI.LeaveDepot fires from an async delay, after the truck can already be
+            // destroyed: nothing is left to block, so the base game's own call is left to run.
+            return __instance == null
+                || (!CommanderMobileEmplacementService.ShouldBlockDestination(__instance)
+                    && !CommanderSamSiteService.ShouldBlockConstructionDestination(__instance));
         }
     }
 }

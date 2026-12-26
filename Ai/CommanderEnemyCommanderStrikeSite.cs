@@ -66,7 +66,7 @@ internal sealed partial class CommanderEnemyCommanderService
         post = default;
         if (state.StrikeSite == null)
         {
-            GlobalPosition from = state.ArtilleryDepot != null ? state.ArtilleryDepot.GlobalPosition() : unit.GlobalPosition();
+            GlobalPosition from = state.ArtilleryDepot != null ? state.ArtilleryDepot.attachedUnit.GlobalPosition() : unit.GlobalPosition();
             Vector3 away = from - target;
             away.y = 0f;
             float reach = unit.GetMaxRange() * BatteryRangeShare;

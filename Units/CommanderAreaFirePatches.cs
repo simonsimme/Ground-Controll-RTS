@@ -13,6 +13,24 @@ internal static class CommanderAreaFirePatches
         }
     }
 
+    [HarmonyPatch(typeof(GroundVehicle), nameof(GroundVehicle.Awake))]
+    internal static class VehicleAwakePatch
+    {
+        internal static void Postfix(GroundVehicle __instance)
+        {
+            CommanderAreaFire.VehicleAwakePostfix(__instance);
+        }
+    }
+
+    [HarmonyPatch(typeof(Rearmer), nameof(Rearmer.ProcessRearmRequest))]
+    internal static class RearmPatch
+    {
+        internal static bool Prefix(Unit unitToRearm, ref bool __result, ref int shortfall)
+        {
+            return CommanderAreaFire.RearmPrefix(unitToRearm, ref __result, ref shortfall);
+        }
+    }
+
     [HarmonyPatch(typeof(Turret), "AssessTargetPriority")]
     internal static class FilterPatch
     {

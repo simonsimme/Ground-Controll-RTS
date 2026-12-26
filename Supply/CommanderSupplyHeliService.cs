@@ -4,7 +4,6 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Reflection;
 using HarmonyLib;
-using NuclearOption.Networking;
 using NuclearOption.SavedMission;
 using UnityEngine;
 
@@ -12,45 +11,57 @@ namespace GroundControlRts;
 
 internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, ICommanderDeactivate, ICommanderTickActive, ICommanderTickPersistent, ICommanderResetSession
 {
-    /// <summary>Ceiling on the run's cruise/drop height. 1000 m because that is where
-    /// <c>AIHeloCombatState</c> clamps <c>desiredHeight</c>, so anything above it is a number the
-    /// flight AI will not honour.</summary>
-    internal const float MaxTerrainClearanceMeters = 1000f;
-
-    /// <summary>Notch of the TRANSPORT window's slider. Replaced a list of nine fixed heights, which
-    /// is the same change the Air Command mission tab's altitude control got.</summary>
-    internal const float TerrainClearanceStepMeters = 25f;
+    /// <summary>Ceiling on the run's cruise/drop height: the AIR MISSIONS slider's 12 km. A
+    /// helicopter is held to Air Command's helicopter ceiling on top of it.</summary>
+    internal const float MaxTerrainClearanceMeters = CommanderAirCommandService.MaxTargetAltitudeMeters;
 
     private const string SamSiteCargoSupportSummary = "Automatic SAM-site ammunition run";
     private const string SamSiteCargoSupportPrefix = "SAM-site ammunition:";
     private const string SamSiteFoundationSupportPrefix = "SAM-site foundation:";
     private const string SamSiteJacknifeSupportPrefix = "SAM-site Jacknife:";
     private const float StatusDurationSeconds = 5f;
+
+    /// <summary>How long a fixed-wing run keeps its field busy while it taxis out. A C-75 took up to
+    /// 178 s to reach the runway; one stuck for longer must not shut the field for good.</summary>
+    private const float TaxiOutBusySeconds = 300f;
+
+    /// <summary>How near a hangar a transport still taxiing out keeps it shut. Two large hangars side
+    /// by side stand about 130 m apart, and two C-75s out of those taxied into each other.</summary>
+    private const float TaxiOutClearMeters = 150f;
+
+    /// <summary>Radar altitude above which a launched transport has left the field.</summary>
+    private const float TaxiOutAirborneMeters = 30f;
     private const float PendingSpawnTimeoutSeconds = 90f;
 
-    private static readonly Dictionary<WeaponMount, UnitDefinition[]> MountCargo = new();
+    // The state's own drop run: 200 m up, released inside 2 km (the run's lead timing picks the moment).
+    private const float RotaryAirdropHeightMeters = 200f;
+    private const float RotaryAirdropReleaseMeters = 2000f;
+
+    /// <summary>Heading held after each airdrop release: longer than the 1.5 s between loads.</summary>
+    private const float RotaryStickHoldSeconds = 6f;
+
+    // The old state unloaded under 2 m of radar altitude; the new one waits for 0.2 m, which skids
+    // on a slope never read.
+    private const float UnloadRadarAltMeters = 2f;
+
+    /// <summary>A quarter of a second apart, so ten seconds of a load refusing to go.</summary>
+    private const int MaxRefusedReleases = 40;
+
+    // A bay of small containers would otherwise list a hundred crates; no airframe carries more.
+    private const int MaxUnitsPerBay = 32;
+
+    /// <summary>Whether a cargo unit has a parachute, per definition: the window asks every frame.</summary>
+    private static readonly Dictionary<UnitDefinition, bool> AirdropCapable = new();
+
+    // Built once from the Encyclopedia, which does not change during a session.
+    private static readonly List<UnitDefinition> CargoCandidates = new();
 
     private static readonly FieldInfo? AircraftField = AccessTools.Field(typeof(PilotBaseState), "aircraft");
     private static readonly FieldInfo? PilotField = AccessTools.Field(typeof(PilotBaseState), "pilot");
-    private static readonly FieldInfo? LastLandingSpotCheckField = AccessTools.Field(typeof(AIHeloTransportState), "lastLandingSpotCheck");
-    private static readonly FieldInfo? TouchedDownTimeField = AccessTools.Field(typeof(AIHeloTransportState), "touchedDownTime");
-    private static readonly FieldInfo? TimeWithoutMissionField = AccessTools.Field(typeof(AIHeloTransportState), "timeWithoutMission");
     private static readonly FieldInfo? AirdropField = AccessTools.Field(typeof(AIHeloTransportState), "airdrop");
-    private static readonly FieldInfo? TransportModeField = AccessTools.Field(typeof(AIHeloTransportState), "transportMode");
-    private static readonly FieldInfo? TransportDestinationField = AccessTools.Field(typeof(AIHeloTransportState), "transportDestination");
-    private static readonly Type? TransportDestinationType = typeof(AIHeloTransportState).GetNestedType("TransportDestination", BindingFlags.NonPublic);
-    private static readonly FieldInfo? DestinationValidMissionField = AccessTools.Field(TransportDestinationType, "validMission");
-    private static readonly FieldInfo? DestinationDropConditionsField = AccessTools.Field(TransportDestinationType, "dropConditionsMet");
-    private static readonly FieldInfo? DestinationTouchdownField = AccessTools.Field(TransportDestinationType, "touchdownPoint");
-    private static readonly FieldInfo? DestinationEnemyPositionField = AccessTools.Field(TransportDestinationType, "enemyPosition");
-    private static readonly FieldInfo? DestinationLzField = AccessTools.Field(TransportDestinationType, "LZ");
-    private static readonly FieldInfo? DestinationSlopeField = AccessTools.Field(TransportDestinationType, "slope");
-    private static readonly FieldInfo? DestinationAttemptsField = AccessTools.Field(TransportDestinationType, "touchdownPointAttempts");
-    private static readonly MethodInfo? UpdateTouchdownPointMethod = AccessTools.Method(TransportDestinationType, "UpdateTouchdownPoint");
-    private static readonly MethodInfo? UpdateLzForUnitMethod = AccessTools.Method(
-        TransportDestinationType,
-        "UpdateLZ",
-        new[] { typeof(Aircraft), typeof(Unit) });
+    private static readonly FieldInfo? TargetAltField = AccessTools.Field(typeof(AIHeloTransportState), "targetAlt");
+    private static readonly FieldInfo? CargoWeaponStationField = AccessTools.Field(typeof(AIHeloTransportState), "cargoWeaponStation");
+    private static readonly MethodInfo? ManageLandingMethod = AccessTools.Method(typeof(AIHeloTransportState), "ManageLanding", new[] { typeof(float) });
 
     private static readonly FieldInfo? GroundVehicleParachuteField = AccessTools.Field(typeof(GroundVehicle), "parachuteSystem");
     private static readonly FieldInfo? ContainerParachuteField = AccessTools.Field(typeof(Container), "parachuteSystem");
@@ -67,10 +78,13 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
         AccessTools.Field(typeof(PilotBaseState), "destination");
 
     private static readonly FieldInfo? WeaponHardpointField = AccessTools.Field(typeof(Weapon), "hardpoint");
-    private static readonly MethodInfo? MountedCargoRemoveMethod = AccessTools.Method(typeof(MountedCargo), "RemoveFromHardpoint");
     private static readonly FieldInfo? BayDoorOpenTimerField = AccessTools.Field(typeof(BayDoor), "openTimer");
     private static readonly FieldInfo? BayDoorOpenAmountField = AccessTools.Field(typeof(BayDoor), "openAmount");
     private static readonly FieldInfo? SwivelAircraftField = AccessTools.Field(typeof(SwivelDuctSystem), "aircraft");
+
+    /// <summary>The transport state flown by <see cref="FlyRotaryRallyHold"/> this tick, whose own
+    /// flying the <c>FixedUpdateState</c> prefix then skips.</summary>
+    private static AIHeloTransportState? ownHoldState;
 
     private static VehicleDefinition? radarTruck;
 
@@ -89,7 +103,11 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
 
     private PendingTargetSelection? pendingTargetSelection;
     private float terrainClearanceMeters = 250f;
+    private float dropAltitudeMeters;
     private bool airdropDelivery;
+
+    /// <summary>An aeroplane's own choice, kept apart: it drops unless told to land, a helicopter lands.</summary>
+    private bool fixedWingLands;
     private bool uiVisible;
     private bool cargoRosterLogged;
     private float nextAirbaseRefreshAt;
@@ -135,14 +153,32 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
         set => terrainClearanceMeters = Mathf.Clamp(value, 0f, MaxTerrainClearanceMeters);
     }
 
+    /// <summary>The height an airdrop changes to on its run-in to the zone; 0 keeps the cruise height.</summary>
+    internal float DropAltitudeMeters
+    {
+        get => dropAltitudeMeters;
+        set => dropAltitudeMeters = Mathf.Clamp(value, 0f, MaxTerrainClearanceMeters);
+    }
+
     /// <summary>
-    /// Fly-by delivery. Compulsory for a fixed-wing transport, which has no way to put itself down
-    /// on open ground.
+    /// Fly-by delivery. Off, a helicopter lands at the zone and an aeroplane at the held field
+    /// nearest it (it has no way to put itself down on open ground). Only cargo with a parachute drops.
     /// </summary>
     internal bool AirdropDelivery
     {
-        get => airdropDelivery || SelectedAircraft?.Rotary == false;
-        set => airdropDelivery = value && SelectedCargoSupportsAirdrop;
+        get => (SelectedAircraft?.Rotary == false ? !fixedWingLands || SelectedCarriesDrones : airdropDelivery) && SelectedCargoSupportsAirdrop;
+        set
+        {
+            ropeDelivery = false;
+            if (SelectedAircraft?.Rotary == false)
+            {
+                fixedWingLands = !value;
+            }
+            else
+            {
+                airdropDelivery = value;
+            }
+        }
     }
 
     internal bool IncludeEcm { get; set; } = true;
@@ -151,19 +187,25 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
 
     internal bool FillRemainingHardpoints { get; set; }
 
-    internal bool UseOtherAirfields { get; set; } = true;
-
     /// <summary>Off: the helicopter skips <see cref="CommanderHeloRoadRoute"/> and flies straight.</summary>
     internal bool FollowRoads { get; set; } = true;
 
-    internal bool SelectedCargoSupportsAirdrop => SelectedAircraft != null
-        && SelectedAircraft.CargoSlots.Exists(slot => slot.SelectedMount != null)
-        && SelectedAircraft.CargoSlots.TrueForAll(slot => slot.SelectedMount == null || CargoMountSupportsAirdrop(slot.SelectedMount));
+    internal bool SelectedCargoSupportsAirdrop => HasSelectedCargo
+        && !SelectedCarriesBoat
+        && SelectedAircraft!.CargoSlots.TrueForAll(slot => slot.SelectedChoice == null || CargoSupportsAirdrop(slot.SelectedChoice))
+        && SelectedSquadsHaveParachutes(SelectedAircraft);
 
+    /// <summary>A bay with a load, or a drop bay with a UCAV or the like in the LOADOUT rows.</summary>
     internal bool HasSelectedCargo => SelectedAircraft != null
-        && SelectedAircraft.CargoSlots.Exists(slot => slot.SelectedMount != null);
+        && (SelectedAircraft.CargoSlots.Exists(slot => slot.SelectedChoice != null) || CountSelectedDrones(SelectedAircraft) > 0);
+
+    /// <summary>Launchable units aboard can only go out in flight, so an aeroplane carrying them drops. Soldiers can walk out.</summary>
+    internal bool SelectedCarriesDrones => SelectedAircraft != null && CountSelectedDrones(SelectedAircraft, inFlightOnly: true) > 0;
 
     internal Airbase? SelectedAirbase { get; private set; }
+
+    /// <summary>A held field takes the selected aircraft but has no hangar free for it right now.</summary>
+    internal bool HangarsBusy { get; private set; }
 
     internal CargoAircraftOption? SelectedAircraft => aircraftOptions.Count == 0
         ? null
@@ -203,6 +245,7 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
             {
                 CommanderPlugin.Log.LogWarning($"Supply cargo run assignment timed out: aircraft={pending.Definition.name}");
                 NotifySamMissionFailed(pending.SupportSummary);
+                DropFlightMember(pending.Hq, pending.Flight);
                 pendingAircraftSpawns.RemoveAt(i);
             }
         }
@@ -244,14 +287,18 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
         uiVisible = false;
         cargoRosterLogged = false;
         queuedCargoSpawns.Clear();
+        flights.Clear();
+        FlightSize = 1;
         SelectedAirbase = null;
         SelectedAircraftIndex = 0;
         terrainClearanceMeters = 0f;
+        dropAltitudeMeters = 0f;
         airdropDelivery = false;
+        ropeDelivery = false;
+        fixedWingLands = false;
         IncludeEcm = true;
         IncludeCountermeasures = true;
         FillRemainingHardpoints = false;
-        UseOtherAirfields = true;
         FollowRoads = true;
         nextAirbaseRefreshAt = CommanderScheduler.Stagger("supply.airbases", 1f, 0.5f);
         nextMissionPruneAt = CommanderScheduler.Stagger("supply.prune", 2f, 0.8f);
@@ -261,6 +308,12 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
     internal static void NotifyFactionUnitRegistered(FactionHQ hq, Unit unit)
     {
         Instance?.TryAssignPendingAircraft(hq, unit);
+    }
+
+    /// <summary>True when this tick's hold flew the helicopter itself, so the state must not.</summary>
+    internal static bool IsFlyingOwnHold(AIHeloTransportState state)
+    {
+        return ReferenceEquals(ownHoldState, state);
     }
 
     [SuppressMessage("Design", "CA1031:Do not catch general exception types", Justification = "Called from a Harmony prefix; a throw would break the game's own transport AI, so the aircraft goes back to it instead.")]
@@ -331,13 +384,19 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
             return;
         }
 
-        if (followTerrain)
+        CargoMission? mission = null;
+        if (Instance.assignedAutopilotAircraft.TryGetValue(autopilot, out Aircraft aircraft))
         {
-            altitudeHold = Mathf.Max(altitudeHold, clearance);
+            Instance.assignedMissions.TryGetValue(aircraft, out mission);
         }
 
-        if (!Instance.assignedAutopilotAircraft.TryGetValue(autopilot, out Aircraft aircraft)
-            || !Instance.assignedMissions.TryGetValue(aircraft, out CargoMission mission)
+        // On the drop run-in the drop height is the state's targetAlt, lower or higher than cruise.
+        if (followTerrain && mission?.DropRunActive != true)
+        {
+            altitudeHold = Mathf.Max(altitudeHold, Mathf.Min(clearance, CommanderAirCommandService.MaxHeloAltitudeMeters));
+        }
+
+        if (mission == null
             || !mission.TargetOverrideActive
             || mission.FoundationSiteId < 0)
         {
@@ -368,16 +427,34 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
     }
 
     /// <summary>The same total as <see cref="GetCargoCost"/>, read off the window's bays.</summary>
+    /// <summary>Loads the bays will carry in all: what the drop plan shares out.</summary>
+    internal static int GetSelectedCargoLoads(CargoAircraftOption aircraft)
+    {
+        int loads = 0;
+        for (int i = 0; i < aircraft.CargoSlots.Count; i++)
+        {
+            CargoSlotOption slot = aircraft.CargoSlots[i];
+            loads += slot.SelectedChoice == null ? 0 : Mathf.Max(aircraft.HardpointSets[slot.HardpointIndex].hardpoints?.Count ?? 0, 1) * slot.SelectedChoice.Count;
+        }
+
+        return loads + CountSelectedDrones(aircraft);
+    }
+
     internal static float GetSelectedCargoCost(CargoAircraftOption aircraft)
     {
         float cost = 0f;
         for (int i = 0; i < aircraft.CargoSlots.Count; i++)
         {
             CargoSlotOption slot = aircraft.CargoSlots[i];
-            if (slot.SelectedMount != null)
+            if (slot.SelectedChoice != null)
             {
-                cost += Mathf.Max(aircraft.HardpointSets[slot.HardpointIndex].hardpoints?.Count ?? 0, 1)
-                    * GetMountCargoCost(slot.SelectedMount);
+                float load = 0f;
+                foreach (UnitDefinition unit in slot.SelectedChoice.Units)
+                {
+                    load += GetCargoUnitCost(unit);
+                }
+
+                cost += Mathf.Max(aircraft.HardpointSets[slot.HardpointIndex].hardpoints?.Count ?? 0, 1) * load;
             }
         }
 
@@ -391,21 +468,13 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
     internal static List<UnitDefinition> FindCargoOnlyUnits()
     {
         List<UnitDefinition> units = new();
-        foreach (WeaponMount mount in Resources.FindObjectsOfTypeAll<WeaponMount>())
+        foreach (UnitDefinition cargo in GetCargoCandidates())
         {
-            if (mount == null)
+            if (!string.IsNullOrEmpty(cargo.unitName)
+                && (cargo is not VehicleDefinition vehicle
+                    || (vehicle.vehicleType == VehicleType.RDR && CommanderGameAccess.IsTrailerVehicleDefinition(vehicle))))
             {
-                continue;
-            }
-
-            foreach (UnitDefinition cargo in GetMountCargo(mount))
-            {
-                if (!string.IsNullOrEmpty(cargo.unitName)
-                    && (cargo is not VehicleDefinition vehicle
-                        || (vehicle.vehicleType == VehicleType.RDR && CommanderGameAccess.IsTrailerVehicleDefinition(vehicle))))
-                {
-                    units.Add(cargo);
-                }
+                units.Add(cargo);
             }
         }
 
@@ -429,16 +498,22 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
 
     internal static string GetCargoSlotButtonLabel(CargoSlotOption slot)
     {
-        string cargo = slot.SelectedMount != null
-            ? GetCargoLabel(slot.SelectedMount, string.Empty)
+        string cargo = slot.SelectedChoice != null
+            ? GetCargoLabel(slot.SelectedChoice)
             : "None";
         return $"{slot.Label}\n{cargo}";
     }
 
-    internal static string GetCargoMountLabel(WeaponMount mount)
+    /// <summary>A row in the cargo manager: the unit and whether it has a parachute.</summary>
+    internal static string GetCargoUnitLabel(UnitDefinition unit)
     {
-        string suffix = CargoMountSupportsAirdrop(mount) ? " [Airdrop]" : string.Empty;
-        return GetCargoLabel(mount, string.Empty) + suffix;
+        return GetUnitName(unit) + (UnitSupportsAirdrop(unit) ? "  [Airdrop]" : "  [LAND]");
+    }
+
+    internal static string GetCargoChoiceLabel(CargoChoice choice)
+    {
+        string suffix = CargoSupportsAirdrop(choice) ? " [Airdrop]" : " [LAND]";
+        return GetCargoLabel(choice) + suffix;
     }
 
     internal static string GetAircraftButtonLabel(CargoAircraftOption option)
@@ -460,11 +535,51 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
         targets.Clear();
         foreach (KeyValuePair<Aircraft, CargoMission> entry in assignedMissions)
         {
-            if (entry.Key != null && !entry.Key.disabled && entry.Value.TargetOverrideActive)
+            CargoMission mission = entry.Value;
+            if (entry.Key == null || entry.Key.disabled || mission.Cancelled)
             {
-                targets.Add(entry.Value.Target);
+                continue;
+            }
+
+            if (mission.FixedWing)
+            {
+                // Every drop point still to come, so a split plan shows where the rest will land.
+                for (int i = Mathf.Clamp(mission.DropLegIndex, 0, mission.DeliveryTargets.Count); i < mission.DeliveryTargets.Count; i++)
+                {
+                    targets.Add(mission.DeliveryTargets[i]);
+                }
+            }
+            else if (mission.TargetOverrideActive)
+            {
+                targets.Add(mission.Target);
             }
         }
+
+        // Points already clicked for an armed plan that wants more.
+        targets.AddRange(planClicks);
+    }
+
+    /// <summary>Start and end of every LINE drop still to fly, in pairs, for the green line between its markers.</summary>
+    internal void CopyActiveDropLines(List<GlobalPosition> ends)
+    {
+        ends.Clear();
+        foreach (KeyValuePair<Aircraft, CargoMission> entry in assignedMissions)
+        {
+            CargoMission mission = entry.Value;
+            if (entry.Key != null && !entry.Key.disabled && !mission.Cancelled && mission.FixedWing && mission.DropLine && mission.DeliveryTargets.Count >= 2)
+            {
+                ends.Add(mission.DeliveryTargets[0]);
+                ends.Add(mission.DeliveryTargets[1]);
+            }
+        }
+    }
+
+    /// <summary>The start of a LINE drop being clicked, once it is in and the end is not.</summary>
+    internal bool TryGetArmedLineStart(out GlobalPosition start)
+    {
+        bool armed = AwaitingTargetSelection && PlanMode == DropPlanMode.Line && planClicks.Count == 1;
+        start = armed ? planClicks[0] : default;
+        return armed;
     }
 
     internal void SetUiVisible(bool visible)
@@ -518,6 +633,15 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
 
     internal void RefreshOptions()
     {
+        // An airframe already listed keeps its option object, which is where its bays, pylons and
+        // selection live: reopening the window shows the loadout last used, not an empty one.
+        AircraftDefinition? selected = SelectedAircraft?.Definition;
+        Dictionary<AircraftDefinition, CargoAircraftOption> previous = new();
+        for (int i = 0; i < aircraftOptions.Count; i++)
+        {
+            previous[aircraftOptions[i].Definition] = aircraftOptions[i];
+        }
+
         aircraftOptions.Clear();
         AircraftDefinition[] definitions = Resources.FindObjectsOfTypeAll<AircraftDefinition>();
         HashSet<AircraftDefinition> seenDefinitions = new();
@@ -529,7 +653,9 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
                 continue;
             }
 
-            CargoAircraftOption? option = CreateAircraftOption(definition);
+            CargoAircraftOption? option = previous.TryGetValue(definition, out CargoAircraftOption kept)
+                ? kept
+                : CreateAircraftOption(definition);
             if (option != null)
             {
                 aircraftOptions.Add(option);
@@ -537,7 +663,10 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
         }
 
         aircraftOptions.Sort((a, b) => string.Compare(a.Label, b.Label, StringComparison.OrdinalIgnoreCase));
-        SelectedAircraftIndex = Mathf.Clamp(SelectedAircraftIndex, 0, Mathf.Max(aircraftOptions.Count - 1, 0));
+        int keptIndex = aircraftOptions.FindIndex(option => ReferenceEquals(option.Definition, selected));
+        SelectedAircraftIndex = keptIndex >= 0
+            ? keptIndex
+            : Mathf.Clamp(SelectedAircraftIndex, 0, Mathf.Max(aircraftOptions.Count - 1, 0));
         LogCargoRosterOnce();
         RefreshAirbaseOptions();
     }
@@ -573,7 +702,7 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
 
         CargoSlotOption selectedSlot = aircraft.CargoSlots[slotIndex];
         selectedSlot.CycleSelection();
-        if (selectedSlot.SelectedMount == null)
+        if (selectedSlot.SelectedChoice == null)
         {
             return;
         }
@@ -582,14 +711,75 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
         {
             CargoSlotOption other = aircraft.CargoSlots[i];
             if (!ReferenceEquals(other, selectedSlot)
-                && other.SelectedMount != null
+                && other.SelectedChoice != null
                 && SetsConflict(aircraft.HardpointSets, selectedSlot.HardpointIndex, other.HardpointIndex))
             {
                 other.Clear();
             }
         }
+    }
 
-        airdropDelivery &= SelectedCargoSupportsAirdrop;
+    /// <summary>The cargo manager's ADD / FILL: up to <paramref name="count"/> more of one unit.</summary>
+    internal void AddCargo(int slotIndex, UnitDefinition unit, int count)
+    {
+        CargoAircraftOption? aircraft = SelectedAircraft;
+        if (aircraft == null || slotIndex < 0 || slotIndex >= aircraft.CargoSlots.Count || count <= 0)
+        {
+            return;
+        }
+
+        CargoSlotOption slot = aircraft.CargoSlots[slotIndex];
+        if (slot.TryAdd(unit, count))
+        {
+            ClearConflictingBays(aircraft, slot);
+        }
+    }
+
+    /// <summary>A LOADOUT row's click: what that pylon carries, clearing any bay or pylon it rules out.</summary>
+    internal void SelectEquipment(CommanderAirCommandService.AirHardpointGroup group, int mountIndex)
+    {
+        CargoAircraftOption? aircraft = SelectedAircraft;
+        group.Select(mountIndex);
+        if (aircraft == null || group.SelectedMount == null)
+        {
+            return;
+        }
+
+        foreach (int index in group.HardpointIndices)
+        {
+            for (int i = 0; i < aircraft.CargoSlots.Count; i++)
+            {
+                CargoSlotOption slot = aircraft.CargoSlots[i];
+                if (slot.SelectedChoice != null && (index == slot.HardpointIndex || SetsConflict(aircraft.HardpointSets, index, slot.HardpointIndex)))
+                {
+                    slot.Clear();
+                }
+            }
+
+            ClearConflictingEquipment(aircraft, index, group);
+        }
+
+        // A boat goes into the water and everything else that is dropped or walks out does not: one or the other.
+        if (IsDroneMount(group.SelectedMount) && CommanderGameAccess.GetLocalHq() is FactionHQ hq)
+        {
+            bool boat = IsBoatMount(group.SelectedMount);
+            foreach (CommanderAirCommandService.AirHardpointGroup other in aircraft.GetEquipment(hq))
+            {
+                if (IsDroneMount(other.SelectedMount) && IsBoatMount(other.SelectedMount) != boat)
+                {
+                    other.Clear();
+                }
+            }
+        }
+    }
+
+    internal void RemoveLastCargo(int slotIndex)
+    {
+        CargoAircraftOption? aircraft = SelectedAircraft;
+        if (aircraft != null && slotIndex >= 0 && slotIndex < aircraft.CargoSlots.Count)
+        {
+            aircraft.CargoSlots[slotIndex].RemoveLast();
+        }
     }
 
     internal void SelectCargoMount(int slotIndex, int mountIndex)
@@ -602,23 +792,23 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
 
         CargoSlotOption selectedSlot = aircraft.CargoSlots[slotIndex];
         selectedSlot.Select(mountIndex);
-        if (selectedSlot.SelectedMount != null)
+        if (selectedSlot.SelectedChoice != null)
         {
+            ClearConflictingEquipment(aircraft, selectedSlot.HardpointIndex, null);
             for (int i = 0; i < aircraft.CargoSlots.Count; i++)
             {
                 CargoSlotOption other = aircraft.CargoSlots[i];
                 if (!ReferenceEquals(other, selectedSlot)
-                    && other.SelectedMount != null
+                    && other.SelectedChoice != null
                     && SetsConflict(aircraft.HardpointSets, selectedSlot.HardpointIndex, other.HardpointIndex))
                 {
                     other.Clear();
                 }
             }
         }
-
-        airdropDelivery &= SelectedCargoSupportsAirdrop;
     }
 
+    /// <summary>EMPTY ALL: every cargo bay and every LOADOUT pylon.</summary>
     internal void ClearSelectedCargo()
     {
         CargoAircraftOption? aircraft = SelectedAircraft;
@@ -633,6 +823,18 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
         }
 
         airdropDelivery = false;
+
+        // The LOADOUT pylons as well: drop bays and infantry seats are cargo to the player.
+        FactionHQ? hq = CommanderGameAccess.GetLocalHq();
+        if (hq == null)
+        {
+            return;
+        }
+
+        foreach (CommanderAirCommandService.AirHardpointGroup group in aircraft.GetEquipment(hq))
+        {
+            group.Clear();
+        }
     }
 
     internal void BeginSelectedCargoRun()
@@ -668,6 +870,7 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
             return;
         }
 
+        bool airdrop = AirdropDelivery;
         Loadout cargoLoadout = BuildSelectedCargoLoadout(
             aircraftOption,
             airbase!,
@@ -675,6 +878,7 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
             IncludeEcm,
             IncludeCountermeasures,
             FillRemainingHardpoints,
+            airdrop,
             out int cargoCount,
             out string cargoLabel,
             out string supportSummary);
@@ -684,20 +888,28 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
             return;
         }
 
-        bool airdrop = AirdropDelivery;
-        if (airdrop && !SelectedCargoSupportsAirdrop)
+        // Checked on the final loadout: a store fitted for the free pylons can take cabin room too.
+        if (CommanderInfantryService.TryGetSeats(aircraftOption.Definition.unitPrefab.GetComponent<Aircraft>(), cargoLoadout, out int seatsTaken, out int seats)
+            && seatsTaken > 0
+            && seatsTaken > seats)
         {
-            airdropDelivery = false;
-            SetStatus(aircraftOption.Rotary
-                ? "Airdrop is unavailable because selected cargo has no parachute system."
-                : "This transport has no rotary pilot, so it can only airdrop — and this cargo has no parachute.");
+            SetStatus($"The squads need {seatsTaken} seats and there are {seats}. Take some out.");
             return;
         }
 
-        float airframeCost = hq!.GetUnitSupply(aircraftOption.Definition) > 0 ? 0f : CommanderEconomyService.PriceOf(aircraftOption.Definition);
-        if (hq.factionFunds < airframeCost + GetSelectedCargoCost(aircraftOption))
+        // A flight is an aeroplane airdrop or any helicopter run: an aeroplane landing goes alone.
+        int flightSize = aircraftOption.Rotary || airdrop ? Mathf.Clamp(FlightSize, 1, MaxFlightSize) : 1;
+
+        // Only the airframes stock does not cover are bought: one in stock used to read as all of a
+        // flight's airframes free, and two of four Tarantulas were then refused at launch.
+        int bought = Mathf.Max(0, flightSize - hq!.GetUnitSupply(aircraftOption.Definition));
+        float discount = CommanderEconomyService.TransportCostFactor(hq);
+        float airframeCost = bought * CommanderEconomyService.PriceOf(aircraftOption.Definition) * discount;
+        if (hq.factionFunds < airframeCost + (GetSelectedCargoCost(aircraftOption) * discount * flightSize))
         {
-            SetStatus("The faction cannot afford this supply aircraft and its cargo.");
+            SetStatus(flightSize > 1
+                ? $"The faction cannot afford {flightSize} supply aircraft and their cargo."
+                : "The faction cannot afford this supply aircraft and its cargo.");
             return;
         }
 
@@ -710,9 +922,29 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
             terrainClearanceMeters,
             airdrop,
             supportSummary,
-            UseOtherAirfields,
-            FollowRoads);
-        SetStatus(pendingTargetSelection.GetTargetPrompt());
+            useOtherAirfields: true,
+            FollowRoads)
+        {
+            DropAltitudeMeters = airdrop ? dropAltitudeMeters : 0f,
+            FlightSize = flightSize,
+            Boat = SelectedCarriesBoat,
+        };
+
+        // An aeroplane drops by the plan, a click per point; a helicopter lands on one.
+        if (!aircraftOption.Rotary)
+        {
+            pendingTargetSelection.DropPlan = airdrop ? PlanCode : LandPlanCode;
+            pendingTargetSelection.ClicksNeeded = airdrop ? PlanClicksNeeded : 1;
+        }
+        else if (RopeDelivery)
+        {
+            pendingTargetSelection.DropPlan = RopePlanCode;
+        }
+
+        planClicks.Clear();
+        SetStatus(aircraftOption.Rotary
+            ? pendingTargetSelection.GetTargetPrompt()
+            : airdrop ? GetPlanClickPrompt() : "Click near the held airfield to land at and unload.");
     }
 
     internal bool RequestAutomaticCargoRun(GlobalPosition target)
@@ -728,7 +960,7 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
             RefreshOptions();
         }
 
-        List<(CargoAircraftOption Aircraft, Airbase Airbase, CargoSlotOption Slot, WeaponMount Mount, float Capacity)> choices = new();
+        List<(CargoAircraftOption Aircraft, Airbase Airbase, CargoSlotOption Slot, CargoChoice Mount, float Capacity)> choices = new();
         for (int aircraftIndex = 0; aircraftIndex < aircraftOptions.Count; aircraftIndex++)
         {
             CargoAircraftOption aircraft = aircraftOptions[aircraftIndex];
@@ -743,11 +975,11 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
                 for (int slotIndex = 0; slotIndex < aircraft.CargoSlots.Count; slotIndex++)
                 {
                     CargoSlotOption slot = aircraft.CargoSlots[slotIndex];
-                    for (int mountIndex = 0; mountIndex < slot.Mounts.Count; mountIndex++)
+                    for (int mountIndex = 0; mountIndex < slot.Choices.Count; mountIndex++)
                     {
-                        WeaponMount mount = slot.Mounts[mountIndex];
-                        if (WeaponChecker.MountAllowedHQ(mount, hq)
-                            && WeaponChecker.MountAllowedAirbase(mount, airbase)
+                        CargoChoice mount = slot.Choices[mountIndex];
+                        if (WeaponChecker.MountAllowedHQ(mount.Mount, hq)
+                            && WeaponChecker.MountAllowedAirbase(mount.Mount, airbase)
                             && TryGetAmmunitionCargoCapacity(mount, out float capacity))
                         {
                             choices.Add((aircraft, airbase, slot, mount, capacity));
@@ -770,14 +1002,14 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
         }
 
         choices.RemoveAll(choice => choice.Capacity < largestCapacity - 0.01f);
-        (CargoAircraftOption Aircraft, Airbase Airbase, CargoSlotOption Slot, WeaponMount Mount, float Capacity) choice = choices[UnityEngine.Random.Range(0, choices.Count)];
+        (CargoAircraftOption Aircraft, Airbase Airbase, CargoSlotOption Slot, CargoChoice Mount, float Capacity) choice = choices[UnityEngine.Random.Range(0, choices.Count)];
         Loadout loadout = CreateEmptyLoadout(choice.Aircraft.HardpointSets.Length);
         PlaceCargoAndClearNonCargo(
             loadout,
             choice.Aircraft.HardpointSets,
             choice.Slot.HardpointIndex,
             choice.Mount);
-        string cargoLabel = GetCargoLabel(choice.Mount, string.Empty);
+        string cargoLabel = GetCargoLabel(choice.Mount);
         SpawnCargoRun(
             choice.Aircraft,
             loadout,
@@ -805,10 +1037,10 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
             RefreshOptions();
         }
 
-        (CargoAircraftOption Aircraft, Airbase Airbase, CargoSlotOption JackSlot, WeaponMount JackMount,
-            CargoSlotOption AmmoSlot, WeaponMount AmmoMount, float AmmoCapacity)? best = null;
-        (CargoAircraftOption Aircraft, Airbase Airbase, CargoSlotOption Slot, WeaponMount Mount)? bestJack = null;
-        (CargoAircraftOption Aircraft, Airbase Airbase, CargoSlotOption Slot, WeaponMount Mount, float Capacity)? bestAmmo = null;
+        (CargoAircraftOption Aircraft, Airbase Airbase, CargoSlotOption JackSlot, CargoChoice JackMount,
+            CargoSlotOption AmmoSlot, CargoChoice AmmoMount, float AmmoCapacity)? best = null;
+        (CargoAircraftOption Aircraft, Airbase Airbase, CargoSlotOption Slot, CargoChoice Mount)? bestJack = null;
+        (CargoAircraftOption Aircraft, Airbase Airbase, CargoSlotOption Slot, CargoChoice Mount, float Capacity)? bestAmmo = null;
         float bestDistance = float.MaxValue;
         float bestJackDistance = float.MaxValue;
         float bestAmmoDistance = float.MaxValue;
@@ -831,12 +1063,12 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
                 for (int jackSlotIndex = 0; jackSlotIndex < aircraft.CargoSlots.Count; jackSlotIndex++)
                 {
                     CargoSlotOption jackSlot = aircraft.CargoSlots[jackSlotIndex];
-                    for (int jackMountIndex = 0; jackMountIndex < jackSlot.Mounts.Count; jackMountIndex++)
+                    for (int jackMountIndex = 0; jackMountIndex < jackSlot.Choices.Count; jackMountIndex++)
                     {
-                        WeaponMount jackMount = jackSlot.Mounts[jackMountIndex];
+                        CargoChoice jackMount = jackSlot.Choices[jackMountIndex];
                         if (IsJacknifeCargo(jackMount)
-                            && WeaponChecker.MountAllowedHQ(jackMount, hq)
-                            && WeaponChecker.MountAllowedAirbase(jackMount, airbase))
+                            && WeaponChecker.MountAllowedHQ(jackMount.Mount, hq)
+                            && WeaponChecker.MountAllowedAirbase(jackMount.Mount, airbase))
                         {
                             if (bestJack == null || airbaseDistance < bestJackDistance)
                             {
@@ -846,8 +1078,8 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
                         }
 
                         if (TryGetAmmunitionCargoCapacity(jackMount, out float standaloneCapacity)
-                            && WeaponChecker.MountAllowedHQ(jackMount, hq)
-                            && WeaponChecker.MountAllowedAirbase(jackMount, airbase)
+                            && WeaponChecker.MountAllowedHQ(jackMount.Mount, hq)
+                            && WeaponChecker.MountAllowedAirbase(jackMount.Mount, airbase)
                             && (bestAmmo == null
                                 || airbaseDistance < bestAmmoDistance - 1f
                                 || (Mathf.Abs(airbaseDistance - bestAmmoDistance) <= 1f
@@ -858,8 +1090,8 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
                         }
 
                         if (!IsJacknifeCargo(jackMount)
-                            || !WeaponChecker.MountAllowedHQ(jackMount, hq)
-                            || !WeaponChecker.MountAllowedAirbase(jackMount, airbase))
+                            || !WeaponChecker.MountAllowedHQ(jackMount.Mount, hq)
+                            || !WeaponChecker.MountAllowedAirbase(jackMount.Mount, airbase))
                         {
                             continue;
                         }
@@ -876,12 +1108,12 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
                                 continue;
                             }
 
-                            for (int ammoMountIndex = 0; ammoMountIndex < ammoSlot.Mounts.Count; ammoMountIndex++)
+                            for (int ammoMountIndex = 0; ammoMountIndex < ammoSlot.Choices.Count; ammoMountIndex++)
                             {
-                                WeaponMount ammoMount = ammoSlot.Mounts[ammoMountIndex];
+                                CargoChoice ammoMount = ammoSlot.Choices[ammoMountIndex];
                                 if (!TryGetAmmunitionCargoCapacity(ammoMount, out float capacity)
-                                    || !WeaponChecker.MountAllowedHQ(ammoMount, hq)
-                                    || !WeaponChecker.MountAllowedAirbase(ammoMount, airbase))
+                                    || !WeaponChecker.MountAllowedHQ(ammoMount.Mount, hq)
+                                    || !WeaponChecker.MountAllowedAirbase(ammoMount.Mount, airbase))
                                 {
                                     continue;
                                 }
@@ -910,7 +1142,7 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
             }
 
             string supportSummary = SamSiteFoundationSupportPrefix + siteId;
-            (CargoAircraftOption aircraft, Airbase airbase, CargoSlotOption slot, WeaponMount mount) = bestJack.Value;
+            (CargoAircraftOption aircraft, Airbase airbase, CargoSlotOption slot, CargoChoice mount) = bestJack.Value;
             Loadout jackLoadout = CreateEmptyLoadout(aircraft.HardpointSets.Length);
             PlaceCargoAndClearNonCargo(
                 jackLoadout,
@@ -920,7 +1152,7 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
             SpawnCargoRun(
                 aircraft,
                 jackLoadout,
-                GetCargoLabel(mount, string.Empty),
+                GetCargoLabel(mount),
                 airbase,
                 useHighTerrainClearance: true,
                 terrainClearanceMeters: 100f,
@@ -929,7 +1161,7 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
                 useOtherAirfields: false,
                 target);
 
-            (CargoAircraftOption Aircraft, Airbase Airbase, CargoSlotOption Slot, WeaponMount Mount, float Capacity) ammoChoice = bestAmmo.Value;
+            (CargoAircraftOption Aircraft, Airbase Airbase, CargoSlotOption Slot, CargoChoice Mount, float Capacity) ammoChoice = bestAmmo.Value;
             Loadout ammoLoadout = CreateEmptyLoadout(ammoChoice.Aircraft.HardpointSets.Length);
             PlaceCargoAndClearNonCargo(
                 ammoLoadout,
@@ -939,7 +1171,7 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
             SpawnCargoRun(
                 ammoChoice.Aircraft,
                 ammoLoadout,
-                GetCargoLabel(ammoChoice.Mount, string.Empty),
+                GetCargoLabel(ammoChoice.Mount),
                 ammoChoice.Airbase,
                 useHighTerrainClearance: true,
                 terrainClearanceMeters: 100f,
@@ -949,16 +1181,16 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
                 target);
             CommanderPlugin.Log.LogInfo(
                 $"SAM foundation cargo split across two landing sorties: "
-                + $"Jacknife={GetCargoLabel(mount, string.Empty)}, "
-                + $"ammo={GetCargoLabel(ammoChoice.Mount, string.Empty)} ({ammoChoice.Capacity:0}).");
+                + $"Jacknife={GetCargoLabel(mount)}, "
+                + $"ammo={GetCargoLabel(ammoChoice.Mount)} ({ammoChoice.Capacity:0}).");
             return true;
         }
 
-        (CargoAircraftOption Aircraft, Airbase Airbase, CargoSlotOption JackSlot, WeaponMount JackMount, CargoSlotOption AmmoSlot, WeaponMount AmmoMount, float AmmoCapacity) choice = best.Value;
+        (CargoAircraftOption Aircraft, Airbase Airbase, CargoSlotOption JackSlot, CargoChoice JackMount, CargoSlotOption AmmoSlot, CargoChoice AmmoMount, float AmmoCapacity) choice = best.Value;
         CommanderPlugin.Log.LogInfo(
             $"SAM foundation cargo selected: aircraft={choice.Aircraft.Label}, "
-            + $"Jacknife={GetCargoLabel(choice.JackMount, string.Empty)}, "
-            + $"ammo={GetCargoLabel(choice.AmmoMount, string.Empty)} ({choice.AmmoCapacity:0}).");
+            + $"Jacknife={GetCargoLabel(choice.JackMount)}, "
+            + $"ammo={GetCargoLabel(choice.AmmoMount)} ({choice.AmmoCapacity:0}).");
         Loadout loadout = CreateEmptyLoadout(choice.Aircraft.HardpointSets.Length);
         PlaceCargoAndClearNonCargo(
             loadout,
@@ -997,14 +1229,28 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
             return false;
         }
 
-        if (!CommanderGameAccess.TryRaycastWorldPosition(screenPosition, out GlobalPosition target))
+        // An airdrop may go into the sea (drones are released in flight); a landing may not.
+        PendingTargetSelection selection = pendingTargetSelection;
+        if (!(selection.Airdrop || selection.Boat
+                ? CommanderGameAccess.TryRaycastWorldOrSea(screenPosition, out GlobalPosition target)
+                : CommanderGameAccess.TryRaycastWorldPosition(screenPosition, out target)))
         {
             SetStatus("No valid terrain point was found. Click visible terrain or a surface.");
+            CommanderUiSounds.Say(CommanderUiSound.Denied);
             return true;
         }
 
-        PendingTargetSelection selection = pendingTargetSelection;
-        selection.Targets.Add(target);
+        if (selection.Boat && !TryFindBoatWater(target, null, out target))
+        {
+            SetStatus(NoBoatWaterStatus);
+            CommanderUiSounds.Say(CommanderUiSound.Denied);
+            return true;
+        }
+
+        if (!TryCollectPlanClick(target, selection.ClicksNeeded, selection.Targets))
+        {
+            return true;
+        }
 
         bool repeatSelection = CommanderShortcutInput.IsPressed(CommanderSettings.RepeatDeployment);
         if (!repeatSelection)
@@ -1012,18 +1258,29 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
             pendingTargetSelection = null;
         }
 
-        SpawnCargoRun(
-            selection.Aircraft,
-            selection.Loadout,
-            selection.CargoLabel,
-            selection.Airbase,
-            selection.HighTerrainClearance,
-            selection.TerrainClearanceMeters,
-            selection.Airdrop,
-            selection.SupportSummary,
-            selection.UseOtherAirfields,
-            selection.Targets,
-            selection.FollowRoads);
+        CommanderUiSounds.Say(CommanderUiSound.Buy);
+        if (selection.FlightSize > 1)
+        {
+            LaunchFlight(selection);
+        }
+        else
+        {
+            SpawnCargoRun(
+                selection.Aircraft,
+                selection.Loadout,
+                selection.CargoLabel,
+                selection.Airbase,
+                selection.HighTerrainClearance,
+                selection.TerrainClearanceMeters,
+                selection.Airdrop,
+                selection.SupportSummary,
+                selection.UseOtherAirfields,
+                selection.Targets,
+                selection.FollowRoads,
+                selection.DropPlan,
+                selection.DropAltitudeMeters);
+        }
+
         if (repeatSelection)
         {
             selection.Targets.Clear();
@@ -1033,56 +1290,18 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
         return true;
     }
 
-    private static bool TryGetAmmunitionCargoCapacity(WeaponMount mount, out float capacity)
+    private static bool TryGetAmmunitionCargoCapacity(CargoChoice choice, out float capacity)
     {
-        capacity = 0f;
-        if (!IsRuntimeCargoMount(mount) || mount.prefab == null)
-        {
-            return false;
-        }
-
-        MountedCargo[] mountedCargo = mount.prefab.GetComponentsInChildren<MountedCargo>(true);
-        for (int i = 0; i < mountedCargo.Length; i++)
-        {
-            UnitDefinition? cargoDefinition = mountedCargo[i]?.cargo;
-            Rearmer? rearmer = cargoDefinition?.unitPrefab != null
-                ? cargoDefinition.unitPrefab.GetComponentInChildren<Rearmer>(true)
-                : null;
-            if (rearmer != null)
-            {
-                capacity += Mathf.Max(0f, rearmer.Capacity);
-            }
-        }
-
+        Rearmer? rearmer = choice.Unit.unitPrefab != null
+            ? choice.Unit.unitPrefab.GetComponentInChildren<Rearmer>(true)
+            : null;
+        capacity = rearmer != null ? Mathf.Max(0f, rearmer.Capacity) * choice.Count : 0f;
         return capacity > 0.01f;
     }
 
-    private static bool IsJacknifeCargo(WeaponMount mount)
+    private static bool IsJacknifeCargo(CargoChoice choice)
     {
-        if (!TryGetMountedCargoDefinition(mount, out UnitDefinition? definition))
-        {
-            return false;
-        }
-
-        string identity = $"{definition!.unitName} {definition.code} {definition.jsonKey} {definition.name}";
-        return identity.IndexOf("jacknife", StringComparison.OrdinalIgnoreCase) >= 0
-            || identity.IndexOf("jackknife", StringComparison.OrdinalIgnoreCase) >= 0
-            || definition.unitPrefab.GetComponentInChildren<Repairer>(true) != null;
-    }
-
-    private static bool TryGetMountedCargoDefinition(
-        WeaponMount mount,
-        out UnitDefinition? definition)
-    {
-        definition = null;
-        if (!IsRuntimeCargoMount(mount) || mount.prefab == null)
-        {
-            return false;
-        }
-
-        MountedCargo? mountedCargo = mount.prefab.GetComponentInChildren<MountedCargo>(true);
-        definition = mountedCargo?.cargo;
-        return definition?.unitPrefab != null;
+        return IsJacknifeCargoDefinition(choice.Unit);
     }
 
     /// <summary>
@@ -1100,13 +1319,22 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
             return 0f;
         }
 
+        // Every hardpoint of a cargo set spawns its own bay holding the set's whole load.
         float cost = 0f;
-        for (int i = 0; i < loadout.weapons.Count && i < sets.Length; i++)
+        for (int i = 0; i < loadout.mounts.Count && i < sets.Length; i++)
         {
-            WeaponMount? mount = loadout.weapons[i];
-            if (mount != null)
+            Loadout.Mount mount = loadout.mounts[i];
+            if (mount.MountType != MountType.Cargo || mount.CargoLoad?.CarriedUnits == null)
             {
-                cost += sets[i].hardpoints.Count * GetMountCargoCost(mount);
+                continue;
+            }
+
+            foreach (string key in mount.CargoLoad.CarriedUnits)
+            {
+                if (key != null && Encyclopedia.Lookup.TryGetValue(key, out UnitDefinition? unit) && unit != null)
+                {
+                    cost += Mathf.Max(sets[i].hardpoints.Count, 1) * GetCargoUnitCost(unit);
+                }
             }
         }
 
@@ -1117,42 +1345,6 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
     private static bool IsSamSiteRun(string supportSummary)
     {
         return supportSummary.IndexOf("SAM-site", StringComparison.Ordinal) >= 0;
-    }
-
-    private static float GetMountCargoCost(WeaponMount mount)
-    {
-        UnitDefinition[] cargo = GetMountCargo(mount);
-        float cost = 0f;
-        for (int i = 0; i < cargo.Length; i++)
-        {
-            cost += GetCargoUnitCost(cargo[i]);
-        }
-
-        return cost;
-    }
-
-    private static UnitDefinition[] GetMountCargo(WeaponMount mount)
-    {
-        // The window asks every frame, and a prefab's cargo never changes.
-        if (!MountCargo.TryGetValue(mount, out UnitDefinition[] cargo))
-        {
-            List<UnitDefinition> found = new();
-            if (IsRuntimeCargoMount(mount) && mount.prefab != null)
-            {
-                foreach (MountedCargo item in mount.prefab.GetComponentsInChildren<MountedCargo>(true))
-                {
-                    if (item.cargo?.unitPrefab != null)
-                    {
-                        found.Add(item.cargo);
-                    }
-                }
-            }
-
-            cargo = found.ToArray();
-            MountCargo[mount] = cargo;
-        }
-
-        return cargo;
     }
 
     /// <summary>The profile's price wins for every load, whatever it would cost by default.</summary>
@@ -1328,7 +1520,7 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
     private static bool CanHostSpawn(out FactionHQ? hq, out string error)
     {
         hq = null;
-        if (NetworkManagerNuclearOption.i == null || !NetworkManagerNuclearOption.i.Server.Active)
+        if (CommanderGameAccess.NetworkManager == null || !CommanderGameAccess.NetworkManager.Server.Active)
         {
             error = "Supply aircraft can only be spawned by the host.";
             return false;
@@ -1384,10 +1576,7 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
 
     private static Loadout CloneLoadout(Loadout source)
     {
-        return new Loadout
-        {
-            weapons = source.weapons != null ? new List<WeaponMount>(source.weapons) : new List<WeaponMount>(),
-        };
+        return source.Clone();
     }
 
     /// <summary>
@@ -1416,9 +1605,9 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
                     + $"{option.CargoSlots.Count} cargo bay(s), value {CommanderEconomyService.PriceOf(option.Definition)}.");
             for (int slot = 0; slot < option.CargoSlots.Count; slot++)
             {
-                foreach (WeaponMount mount in option.CargoSlots[slot].Mounts)
+                foreach (CargoChoice choice in option.CargoSlots[slot].Choices)
                 {
-                    CommanderPlugin.Log.LogInfo($"Cargo price: {GetCargoLabel(mount, string.Empty)} {GetMountCargoCost(mount):0.#} per hardpoint.");
+                    CommanderPlugin.Log.LogInfo($"Cargo price: {GetCargoLabel(choice)} {choice.Count * GetCargoUnitCost(choice.Unit):0.#} per hardpoint.");
                 }
             }
         }
@@ -1487,11 +1676,58 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
         return true;
     }
 
-    /// <summary>Can launch this airframe right now: a hangar is open and no run of ours is still
-    /// waiting to come out of this field.</summary>
+    /// <summary>Can launch this airframe right now: a hangar is open, no run of ours is still
+    /// waiting to come out of this field, and no transport of ours is still taxiing near that hangar.</summary>
     private bool IsFreeAirbase(Airbase? airbase, FactionHQ hq, AircraftDefinition definition)
     {
-        return IsAvailableAirbase(airbase, hq, definition) && !HasPendingSpawnAt(airbase!);
+        return IsAvailableAirbase(airbase, hq, definition) && !HasPendingSpawnAt(airbase!) && PickFreeHangar(airbase!, definition) != null;
+    }
+
+    /// <summary>
+    /// The hangar a run leaves from: the field's first open one for this airframe with no transport of
+    /// ours still taxiing beside it. The whole field used to wait, so a second large hangar built
+    /// across the field could not launch while a C-75 stood in the first one's doors.
+    /// </summary>
+    private Hangar? PickFreeHangar(Airbase airbase, AircraftDefinition definition)
+    {
+        foreach (Hangar hangar in airbase.hangars)
+        {
+            if (hangar != null && hangar.CanSpawnAircraft(definition) && !HasTransportTaxiingNear(airbase, hangar))
+            {
+                return hangar;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// True while a fixed-wing run launched here in the last few minutes is still on the ground near
+    /// <paramref name="hangar"/> with its load. The pending spawn is cleared the moment the airframe registers, which is the same
+    /// frame, so a flight's next member came out of the hangar beside it and two C-75s taxied into
+    /// each other: one wrecked in every 3x and 4x flight launched from Borealis.
+    /// </summary>
+    private bool HasTransportTaxiingNear(Airbase airbase, Hangar hangar)
+    {
+        float now = Time.timeSinceLevelLoad;
+        Vector3 doors = hangar.GetSpawnTransform().position;
+        foreach (KeyValuePair<Aircraft, CargoMission> entry in assignedMissions)
+        {
+            CargoMission mission = entry.Value;
+            if (entry.Key != null
+                && !entry.Key.disabled
+                && mission.FixedWing
+                && ReferenceEquals(mission.OriginAirbase, airbase)
+                && mission.ReleasedCargoCount == 0
+                && now - mission.AssignedAt < TaxiOutBusySeconds
+                && entry.Key.radarAlt < TaxiOutAirborneMeters
+                && CommanderGameAccess.HorizontalDistance(entry.Key.transform.position, doors) < TaxiOutClearMeters)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private bool HasPendingSpawnAt(Airbase airbase)
@@ -1511,6 +1747,7 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
     {
         Airbase? previousSelection = SelectedAirbase;
         airbaseOptions.Clear();
+        HangarsBusy = false;
 
         FactionHQ? hq = CommanderGameAccess.GetLocalHq();
         CargoAircraftOption? aircraft = SelectedAircraft;
@@ -1524,9 +1761,14 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
         Vector3 cameraPosition = camera != null ? camera.transform.position : Vector3.zero;
         foreach (Airbase airbase in hq.GetAirbases())
         {
-            if (!IsCompatibleAirbase(airbase, hq, aircraft.Definition)
-                || !IsFreeAirbase(airbase, hq, aircraft.Definition))
+            if (!IsCompatibleAirbase(airbase, hq, aircraft.Definition))
             {
+                continue;
+            }
+
+            if (!IsFreeAirbase(airbase, hq, aircraft.Definition))
+            {
+                HangarsBusy = true;
                 continue;
             }
 
@@ -1560,6 +1802,7 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
         }
 
         pendingTargetSelection = null;
+        planClicks.Clear();
         if (showStatus)
         {
             SetStatus("Cargo run target selection cancelled.");

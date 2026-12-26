@@ -1,5 +1,4 @@
 ﻿using System.Collections.Generic;
-using NuclearOption.Networking;
 using NuclearOption.SavedMission;
 using UnityEngine;
 
@@ -65,6 +64,13 @@ internal sealed partial class CommanderAirCommandService
             fuel = Mathf.Min(fuel, definition.aircraftParameters.DefaultFuelLevel);
         }
 
+        fuel = CapMercatorFuel(definition, fuel);
+
+        if (hangar == null && aiLaunch)
+        {
+            hangar = PickWorkingHangar(airbase, definition);
+        }
+
         // A named hangar or landing pad is what "spawn it out of this one" means; otherwise the
         // airbase picks whichever of its hangars will take the airframe.
         bool doorsFree = hangar != null
@@ -101,8 +107,8 @@ internal sealed partial class CommanderAirCommandService
 
         loadout = WithDeckHook(airbase, definition, loadout);
         bool allowed = hangar != null
-            ? hangar.TrySpawnAircraft(null!, definition, livery, loadout, fuel).Allowed
-            : airbase.TrySpawnAircraft(null!, definition, livery, loadout, fuel).Allowed;
+            ? hangar.TrySpawnAircraft(null!, definition, livery, loadout, null!, fuel).Allowed
+            : airbase.TrySpawnAircraft(null!, definition, livery, loadout, null!, fuel).Allowed;
         if (!allowed)
         {
             return RefuseAiLaunch(hq, airbase, definition, "the hangar refused the spawn");
@@ -165,18 +171,18 @@ internal sealed partial class CommanderAirCommandService
             || set < 0
             || definition.aircraftParameters?.verticalLanding != false
             || !airbase.TryGetAttachedUnit(out _)
-            || (set < loadout.weapons.Count && ReferenceEquals(loadout.weapons[set], hook)))
+            || (set < loadout.mounts.Count && ReferenceEquals(loadout.WeaponAt(set), hook)))
         {
             return loadout!;
         }
 
-        Loadout hooked = new() { weapons = new List<WeaponMount>(loadout.weapons) };
-        while (hooked.weapons.Count <= set)
+        Loadout hooked = loadout.Clone();
+        while (hooked.mounts.Count <= set)
         {
-            hooked.weapons.Add(null!);
+            hooked.AddWeapon(null);
         }
 
-        hooked.weapons[set] = hook!;
+        hooked.SetWeapon(set, hook!);
         return hooked;
     }
 
@@ -249,7 +255,7 @@ internal sealed partial class CommanderAirCommandService
         for (int i = 0; i < sets.Length; i++)
         {
             WeaponMount? hook = hooked ? null : sets[i].weaponOptions?.Find(static mount => mount != null && mount.info?.sling == true);
-            loadout.weapons.Add(hook!);
+            loadout.AddWeapon(hook!);
             hooked |= hook != null;
         }
 
@@ -285,7 +291,7 @@ internal sealed partial class CommanderAirCommandService
             return;
         }
 
-        if (NetworkManagerNuclearOption.i == null || !NetworkManagerNuclearOption.i.Server.Active)
+        if (CommanderGameAccess.NetworkManager == null || !CommanderGameAccess.NetworkManager.Server.Active)
         {
             RefuseLaunch("Air Command is host-only.");
             return;
@@ -332,9 +338,9 @@ internal sealed partial class CommanderAirCommandService
         }
 
         bool hook = false;
-        for (int i = 0; i < loadout.weapons.Count; i++)
+        for (int i = 0; i < loadout.mounts.Count; i++)
         {
-            WeaponInfo? info = loadout.weapons[i]?.info;
+            WeaponInfo? info = loadout.WeaponAt(i)?.info;
             if (info != null && (info.cargo || info.troops))
             {
                 // Rescue or transport, never both: a cargo bay aboard is a transport.
@@ -354,7 +360,9 @@ internal sealed partial class CommanderAirCommandService
     /// </summary>
     private void RefreshOptions()
     {
-        AircraftDefinition? previousDefinition = SelectedOption?.Definition;
+        // The window clears its list when it closes and when a hangar filter is set, so the aircraft
+        // last clicked is kept apart and preferred: it reopens on that one.
+        AircraftDefinition? previousDefinition = lastAircraft ?? SelectedOption?.Definition;
         string? primaryKey = SelectedPrimaryWeaponKey;
         string? secondaryKey = SelectedSecondaryWeaponKey;
 
@@ -685,7 +693,7 @@ internal sealed partial class CommanderAirCommandService
             return;
         }
 
-        if (NetworkManagerNuclearOption.i == null || !NetworkManagerNuclearOption.i.Server.Active)
+        if (CommanderGameAccess.NetworkManager == null || !CommanderGameAccess.NetworkManager.Server.Active)
         {
             RefuseLaunch("Air Command is host-only.");
             return;
@@ -709,6 +717,8 @@ internal sealed partial class CommanderAirCommandService
             return;
         }
 
+        // A refusal raises the red banner, whose sound outranks this one.
+        CommanderUiSounds.Say(CommanderUiSound.Buy);
         LaunchMission(
             hq,
             option,

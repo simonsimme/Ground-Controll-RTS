@@ -7,8 +7,7 @@ using UnityEngine;
 namespace GroundControlRts;
 
 /// <summary>
-/// Loadout presets: one click to arm an airframe instead of hunting through a weapon catalogue.
-/// </summary>
+/// Loadout presets: one click to arm an airframe instead of hunting through a weapon catalogue.</summary>
 /// <remarks>
 /// Three sources, in this order, all reduced to the same thing (one weapon <c>jsonKey</c> per
 /// hardpoint set) so applying one is a single code path:
@@ -36,6 +35,11 @@ internal sealed partial class CommanderAirCommandService
     /// <summary>Per preset: 1 when the chosen mission can fire something on it, -1 when it cannot,
     /// 0 for a mode with no weapon rule. Rebuilt with the list.</summary>
     private readonly List<int> presetFit = new();
+
+    /// <summary>The preset last clicked or saved per airframe. The window offers it again next time
+    /// instead of letting the mission pick, so a sortie is one click to repeat.</summary>
+    private readonly Dictionary<AircraftDefinition, string> lastPresets = new();
+
     private bool customPresetsLoaded;
     private int bestPresetIndex = -1;
 
@@ -60,8 +64,7 @@ internal sealed partial class CommanderAirCommandService
     /// One preset per line, tab separated: aircraft, name, then a key per hardpoint. An empty key is
     /// an empty pylon and has to survive the trip, which is why this is a plain split and not
     /// <c>RemoveEmptyEntries</c> — losing one empty field shifts every weapon behind it onto the
-    /// wrong pylon.
-    /// </summary>
+    /// wrong pylon.</summary>
     internal static string SerializePresets(List<LoadoutPreset> saved)
     {
         StringBuilder builder = new();
@@ -108,8 +111,7 @@ internal sealed partial class CommanderAirCommandService
     /// Round-trips a saved preset through the config string, run once at load beside the other
     /// Air Command self-checks. Empty pylons in the middle of a rack are the case that breaks, and
     /// a preset that silently shifts its weapons one pylon left is invisible until an aeroplane
-    /// takes off wrong.
-    /// </summary>
+    /// takes off wrong.</summary>
     internal static void SelfCheckPresets()
     {
         List<LoadoutPreset> saved = new()
@@ -181,6 +183,7 @@ internal sealed partial class CommanderAirCommandService
     {
         presetChosenByPlayer = true;
         SelectPreset(index);
+        RememberPreset();
     }
 
     internal void SelectPreset(int index)
@@ -203,6 +206,11 @@ internal sealed partial class CommanderAirCommandService
     {
         bool saved = SaveCurrentAsPreset(name, out message);
         presetChosenByPlayer |= saved;
+        if (saved)
+        {
+            RememberPreset();
+        }
+
         SetStatus(message);
         return saved;
     }
@@ -340,8 +348,7 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary>
     /// Puts a preset's exact pylons on the hardpoint groups, where the editor works, instead of
-    /// re-running the allocator from its two main weapons, which could lay them out differently.
-    /// </summary>
+    /// re-running the allocator from its two main weapons, which could lay them out differently.</summary>
     private static void WearPylons(AirMissionOption option, LoadoutPreset preset)
     {
         option.Preset = null;
@@ -382,9 +389,9 @@ internal sealed partial class CommanderAirCommandService
 
     private static bool ContainsCargo(Loadout loadout)
     {
-        for (int i = 0; i < loadout.weapons.Count; i++)
+        for (int i = 0; i < loadout.mounts.Count; i++)
         {
-            WeaponMount? mount = loadout.weapons[i];
+            WeaponMount? mount = loadout.WeaponAt(i);
             if (mount != null && (mount.Cargo || mount.Troops || mount.info?.cargo == true || mount.info?.troops == true))
             {
                 return true;
@@ -487,17 +494,16 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary>
     /// Opens the editor on a preset: its most-carried store becomes the primary pick, the next the
-    /// secondary, any cargo the cargo pick, and the pylons are the preset's own.
-    /// </summary>
+    /// secondary, any cargo the cargo pick, and the pylons are the preset's own.</summary>
     private void SeedEditorFromPreset(AirMissionOption option, LoadoutPreset preset)
     {
         Loadout loadout = preset.Build(option.HardpointSets);
         List<string> keys = new();
         List<int> stores = new();
         string? cargoKey = null;
-        for (int i = 0; i < loadout.weapons.Count; i++)
+        for (int i = 0; i < loadout.mounts.Count; i++)
         {
-            WeaponMount? mount = loadout.weapons[i];
+            WeaponMount? mount = loadout.WeaponAt(i);
 
             // Guns come from the cannons toggle, not from a pick.
             if (mount == null || mount.info?.gun == true)
@@ -608,6 +614,15 @@ internal sealed partial class CommanderAirCommandService
         return true;
     }
 
+    private void RememberPreset()
+    {
+        AirMissionOption? option = SelectedOption;
+        if (option != null && SelectedPresetIndex >= 0 && SelectedPresetIndex < presets.Count)
+        {
+            lastPresets[option.Definition] = presets[SelectedPresetIndex].Name;
+        }
+    }
+
     /// <summary>Tags every preset against the chosen mission and finds the one that does it best.</summary>
     private void RatePresets(AirMissionOption option)
     {
@@ -631,8 +646,7 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary>
     /// Rebuilds the preset list for the selected airframe and re-applies the chosen one. Runs on
-    /// every aircraft change, because a preset is a set of pylons and pylons are per airframe.
-    /// </summary>
+    /// every aircraft change, because a preset is a set of pylons and pylons are per airframe.</summary>
     private void RefreshPresets()
     {
         string wantedName = SelectedPresetIndex >= 0 && SelectedPresetIndex < presets.Count
@@ -656,9 +670,15 @@ internal sealed partial class CommanderAirCommandService
         SortPresets(GetDefinitionKey(option.Definition));
         RatePresets(option);
 
+        bool remembered = lastPresets.TryGetValue(option.Definition, out string rememberedName);
+        if (remembered)
+        {
+            wantedName = rememberedName;
+        }
+
         SelectedPresetIndex = presets.FindIndex(entry =>
             string.Equals(entry.Name, wantedName, StringComparison.OrdinalIgnoreCase));
-        if (!presetChosenByPlayer && bestPresetIndex >= 0)
+        if (!presetChosenByPlayer && !(remembered && SelectedPresetIndex >= 0) && bestPresetIndex >= 0)
         {
             SelectedPresetIndex = bestPresetIndex;
         }
@@ -724,7 +744,20 @@ internal sealed partial class CommanderAirCommandService
             ReferenceEquals(radarShort, radarLong) ? radarLong : radarShort,
             heat,
             LoadoutBalance.Mixed);
-        AddRolePreset(option, "DOGFIGHT (HEAT)", heat, null, LoadoutBalance.Primary);
+
+        // The Hammerhead's dogfight load is every pylon of Scythes it can take, IRM-S2s on the rest.
+        // Other airframes keep the longest-ranged heat seeker alone.
+        WeaponMount? s2 = PickNamedMount(mounts, "IRM-S2");
+        if (option.Definition.unitName.IndexOf("Hammerhead", StringComparison.OrdinalIgnoreCase) >= 0
+            && scythe != null && s2 != null)
+        {
+            AddRolePreset(option, "DOGFIGHT (HEAT)", scythe, s2, LoadoutBalance.Primary);
+        }
+        else
+        {
+            AddRolePreset(option, "DOGFIGHT (HEAT)", heat, null, LoadoutBalance.Primary);
+        }
+
         AddRolePreset(option, "GROUND ATTACK", surface, null, LoadoutBalance.Primary);
         AddRolePreset(option, "SEAD (ANTI-RADAR)", arad, null, LoadoutBalance.Primary);
         AddRolePreset(option, "MULTIROLE", air, surface, LoadoutBalance.Mixed);
@@ -742,8 +775,7 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary>
     /// Turns "this weapon in front, that one behind" into a finished set of pylons by running the
-    /// same allocator the advanced tab uses and snapshotting the result. No second layout engine.
-    /// </summary>
+    /// same allocator the advanced tab uses and snapshotting the result. No second layout engine.</summary>
     private void AddRolePreset(
         AirMissionOption option,
         string name,
@@ -767,12 +799,12 @@ internal sealed partial class CommanderAirCommandService
         ConfigureOptionLoadout(option, primary, secondary, null, balance);
         Loadout loadout = option.BuildLoadout();
         option.Preset = previousPreset;
-        for (int i = 0; primaryOnly && i < loadout.weapons.Count; i++)
+        for (int i = 0; primaryOnly && i < loadout.mounts.Count; i++)
         {
             // Drops the fixed equipment FinishLoadout adds (internal cannons).
-            if (!SameMountType(loadout.weapons[i], primary))
+            if (!SameMountType(loadout.WeaponAt(i), primary))
             {
-                loadout.weapons[i] = null!;
+                loadout.SetWeapon(i, null);
             }
         }
 
@@ -882,8 +914,7 @@ internal sealed partial class CommanderAirCommandService
     /// <summary>
     /// A named set of pylons, stored as one weapon <c>jsonKey</c> per hardpoint set. Keys rather
     /// than <c>WeaponMount</c> references because a saved preset has to survive a session, and
-    /// because the same key resolves on every airframe that offers that store.
-    /// </summary>
+    /// because the same key resolves on every airframe that offers that store.</summary>
     internal sealed class LoadoutPreset
     {
         internal LoadoutPreset(string name, List<string> mountKeys, bool custom)
@@ -927,7 +958,7 @@ internal sealed partial class CommanderAirCommandService
             List<string> keys = new();
             for (int i = 0; i < sets.Length; i++)
             {
-                WeaponMount? mount = i < loadout.weapons.Count ? loadout.weapons[i] : null;
+                WeaponMount? mount = i < loadout.mounts.Count ? loadout.WeaponAt(i) : null;
                 keys.Add(mount != null ? mount.jsonKey : string.Empty);
             }
 
@@ -939,7 +970,7 @@ internal sealed partial class CommanderAirCommandService
             Loadout loadout = new();
             for (int i = 0; i < sets.Length; i++)
             {
-                loadout.weapons.Add(FindMount(sets, i)!);
+                loadout.AddWeapon(FindMount(sets, i)!);
             }
 
             return loadout;

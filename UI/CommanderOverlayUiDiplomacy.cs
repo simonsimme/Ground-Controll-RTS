@@ -33,6 +33,7 @@ internal sealed partial class CommanderOverlayUi
     private const string TreatyTextControl = "GroundControlTreatyText";
     private const string TributeControl = "GroundControlTreatyTribute";
     private const string GiveControl = "GroundControlDiplomacyGive";
+    private const string OverflowControl = "GroundControlDiplomacyOverflow";
 
     // The typed words sit in a box just big enough for them, which the writer moves, sizes and turns;
     // its corner, size and angle ride in front of the text as \u0001x,y,percent,degrees\u0001, so
@@ -115,6 +116,10 @@ internal sealed partial class CommanderOverlayUi
     private string giveText = string.Empty;
     private string giveNote = string.Empty;
     private bool giveTyping;
+
+    /// <summary>The OVERFLOW line's millions, as typed.</summary>
+    private string overflowText = "50";
+    private string overflowNote = string.Empty;
     private string deskNote = string.Empty;
 
     private static bool DiplomacyShown => CommanderFactionsBridge.DiplomacyEnabled && FactionRegistry.HQLookup.Count > 2;
@@ -627,7 +632,7 @@ internal sealed partial class CommanderOverlayUi
         RefreshTreaties();
         if (diplomacyVisible)
         {
-            float height = 150f + (DiplomacyRowHeight * (FactionRegistry.HQLookup.Count - (giveTo != null ? 0 : 1))) + (24f * Mathf.Min(6, History(CommanderGameAccess.GetLocalHq()).Count));
+            float height = 202f + (DiplomacyRowHeight * (FactionRegistry.HQLookup.Count - (giveTo != null ? 0 : 1))) + (24f * Mathf.Min(6, History(CommanderGameAccess.GetLocalHq()).Count));
             if (!diplomacyPlaced)
             {
                 diplomacyWindowRect = new Rect(12f, TopBarHeight + 60f, 500f, height);
@@ -736,10 +741,16 @@ internal sealed partial class CommanderOverlayUi
             }
         }
 
-        string focus = GUI.GetNameOfFocusedControl();
-        if ((focus == GiveControl) != giveTyping)
+        if (mine != null)
         {
-            giveTyping = focus == GiveControl;
+            y = DrawOverflowLine(y, width, mine);
+        }
+
+        string focus = GUI.GetNameOfFocusedControl();
+        bool typing = focus == GiveControl || focus == OverflowControl;
+        if (typing != giveTyping)
+        {
+            giveTyping = typing;
             SetTyping(giveTyping);
         }
 
@@ -766,9 +777,43 @@ internal sealed partial class CommanderOverlayUi
             }
         }
 
-        GUI.Label(new Rect(12f, y + 6f, width - 24f, 22f), "Chat works too: !ally, !pact, !decline, !war, !give <faction>, !diplo", CommanderUiTheme.MutedLabel);
+        GUI.Label(new Rect(12f, y + 6f, width - 24f, 40f), "Chat works too: !ally, !pact, !decline, !war, !give <faction>, !overflow, !diplo", CommanderUiTheme.MutedLabel);
         CommanderUiTheme.DrawTooltip(new Rect(0f, 0f, width, diplomacyWindowRect.height));
         GUI.DragWindow(new Rect(0f, 0f, width - 44f, 28f));
+    }
+
+    /// <summary>Under the rows: the local faction's overflow, switched on or off. While on, the host
+    /// hands its allies, the poorest first, whatever the faction holds over the figure.</summary>
+    private float DrawOverflowLine(float y, float width, FactionHQ mine)
+    {
+        int current = CommanderFactionsBridge.OverflowOf(mine);
+        bool on = current > 0;
+        GUI.Label(new Rect(12f, y + 4f, 110f, 28f), "OVERFLOW  $", CommanderUiTheme.MutedLabel);
+        bool oldEnabled = GUI.enabled;
+        GUI.enabled = oldEnabled && !on;
+        GUI.SetNextControlName(OverflowControl);
+        string typed = GUI.TextField(new Rect(122f, y + 6f, 70f, 24f), on ? (current / 1000f).ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) : overflowText, 8);
+        if (!on)
+        {
+            overflowText = new string(typed.Where(c => char.IsDigit(c) || c == '.').ToArray());
+        }
+
+        float millions = float.TryParse(overflowText, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float m) ? m : 0f;
+        int thousands = Mathf.RoundToInt(millions * 1000f);
+        string note = overflowNote.Length > 0 ? overflowNote : on ? "million: the rest goes to your allies" : "million, then to allies";
+        GUI.enabled = oldEnabled;
+        GUI.Label(new Rect(200f, y + 4f, width - 368f, 28f), note, overflowNote.Length > 0 ? CommanderUiTheme.WarningLabel : CommanderUiTheme.MutedLabel);
+        GUI.enabled = oldEnabled && (on || thousands > 0);
+        string tip = on ? "Click to keep all your funds again." : $"Click to hand your allies, the poorest first, whatever you hold over {CommanderEconomyService.FundsLabel(thousands / 1000f)}, every few seconds.";
+        GUIContent content = new(on ? "OVERFLOW ON" : "OVERFLOW OFF", tip);
+        if (GUI.Button(new Rect(width - 160f, y + 6f, 148f, 26f), content, on ? CommanderUiTheme.SelectedButton : CommanderUiTheme.Button))
+        {
+            overflowNote = CommanderFactionsBridge.SendTreaty(4, mine, 0, on ? 0 : thousands, string.Empty, Array.Empty<byte>(), Array.Empty<byte>()) ?? string.Empty;
+            GUI.FocusControl(null);
+        }
+
+        GUI.enabled = oldEnabled;
+        return y + 34f;
     }
 
     /// <summary>Under a faction's row: millions to give, and GIVE. Paid the moment it is clicked.</summary>
@@ -936,7 +981,7 @@ internal sealed partial class CommanderOverlayUi
             strokeOrder.Add(fromSignature);
         }
 
-        if (toSignature.Draw(paper, signing, penColour, toBox))
+        if (toSignature.Draw(paper, signing, penColour))
         {
             strokeOrder.Add(toSignature);
         }
@@ -996,9 +1041,10 @@ internal sealed partial class CommanderOverlayUi
         Rect left = new(12f, y, 160f, 36f);
         if (drafting)
         {
-            GUI.enabled = oldEnabled && !fromSignature.IsEmpty && draftTo != null;
+            bool inked = !fromSignature.IsEmpty || !paperInk.IsEmpty;
+            GUI.enabled = oldEnabled && inked && draftTo != null;
             bool war = draftKind == 2;
-            if (GUI.Button(right, new GUIContent(war ? "DECLARE WAR" : "SEAL AND SEND", fromSignature.IsEmpty ? "Sign it first: draw your signature on your line." : "Send it to them to sign."), war ? CommanderUiTheme.DangerButton : CommanderUiTheme.PrimaryButton))
+            if (GUI.Button(right, new GUIContent(war ? "DECLARE WAR" : "SEAL AND SEND", !inked ? "Sign it first: draw anywhere on the page." : "Send it to them to sign."), war ? CommanderUiTheme.DangerButton : CommanderUiTheme.PrimaryButton))
             {
                 Finish(CommanderFactionsBridge.SendTreaty(draftKind, draftTo!, draftMinutes, draftTribute, PlaceText(draftTextAt, draftTextScale, draftTextAngle, draftText), paperInk.ToBytes(), fromSignature.ToBytes()));
             }
@@ -1012,7 +1058,7 @@ internal sealed partial class CommanderOverlayUi
         else if (signing)
         {
             GUI.enabled = oldEnabled && !toSignature.IsEmpty;
-            if (GUI.Button(right, new GUIContent("SIGN", toSignature.IsEmpty ? "Draw your signature on your line first." : "Sign it: it takes effect at once."), CommanderUiTheme.PrimaryButton))
+            if (GUI.Button(right, new GUIContent("SIGN", toSignature.IsEmpty ? "Sign it first: draw anywhere on the page." : "Sign it: it takes effect at once."), CommanderUiTheme.PrimaryButton))
             {
                 Finish(CommanderFactionsBridge.AnswerTreaty(treaty!.Id, toSignature.ToBytes()));
             }

@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using HarmonyLib;
 using UnityEngine;
 
@@ -55,7 +55,7 @@ internal sealed partial class CommanderEconomyService
         }
     }
 
-    private void RefreshAirTechs()
+    private void PruneAirTechs()
     {
         aircraftScratch.Clear();
         aircraftScratch.AddRange(tunedAircraft.Keys);
@@ -76,51 +76,51 @@ internal sealed partial class CommanderEconomyService
                 ownDispenserAmmo.Remove(gone!);
             }
         }
+    }
 
-        foreach (Aircraft aircraft in UnitRegistry.allAircraft)
+    private void ApplyAirTechs(Aircraft aircraft)
+    {
+        if (aircraft.definition == null)
         {
-            if (aircraft == null || aircraft.definition == null)
+            return;
+        }
+
+        FactionHQ? hq = aircraft.NetworkHQ;
+        (float Rcs, float Power, float Dispensers, float Joints) now = (
+            RcsFactor(hq),
+            GetResearchFactor(hq, CommanderTech.UpratedTurbines),
+            DispenserFactor(hq),
+            GetResearchFactor(hq, CommanderTech.StressedAirframes));
+        (float Rcs, float Power, float Dispensers, float Joints) was = tunedAircraft.TryGetValue(aircraft, out (float Rcs, float Power, float Dispensers, float Joints) applied) ? applied : (1f, 1f, 1f, 1f);
+        if (now == was)
+        {
+            return;
+        }
+
+        tunedAircraft[aircraft] = now;
+
+        // Stores on the pylons add their own return on top; only the airframe's is cut.
+        aircraft.RCS += aircraft.definition.radarSize * (now.Rcs - was.Rcs);
+
+        if (now.Power != was.Power)
+        {
+            foreach (TurbineEngine turbine in aircraft.GetComponentsInChildren<TurbineEngine>(true))
             {
-                continue;
+                turbine.maxPower *= now.Power / was.Power;
             }
+        }
 
-            FactionHQ? hq = aircraft.NetworkHQ;
-            (float Rcs, float Power, float Dispensers, float Joints) now = (
-                RcsFactor(hq),
-                GetResearchFactor(hq, CommanderTech.UpratedTurbines),
-                DispenserFactor(hq),
-                GetResearchFactor(hq, CommanderTech.StressedAirframes));
-            (float Rcs, float Power, float Dispensers, float Joints) was = tunedAircraft.TryGetValue(aircraft, out (float Rcs, float Power, float Dispensers, float Joints) applied) ? applied : (1f, 1f, 1f, 1f);
-            if (now == was)
+        if (now.Dispensers != was.Dispensers)
+        {
+            foreach (Countermeasure dispenser in aircraft.GetComponentsInChildren<Countermeasure>(true))
             {
-                continue;
+                GrowDispenser(dispenser, now.Dispensers);
             }
+        }
 
-            tunedAircraft[aircraft] = now;
-
-            // Stores on the pylons add their own return on top; only the airframe's is cut.
-            aircraft.RCS += aircraft.definition.radarSize * (now.Rcs - was.Rcs);
-
-            if (now.Power != was.Power)
-            {
-                foreach (TurbineEngine turbine in aircraft.GetComponentsInChildren<TurbineEngine>(true))
-                {
-                    turbine.maxPower *= now.Power / was.Power;
-                }
-            }
-
-            if (now.Dispensers != was.Dispensers)
-            {
-                foreach (Countermeasure dispenser in aircraft.GetComponentsInChildren<Countermeasure>(true))
-                {
-                    GrowDispenser(dispenser, now.Dispensers);
-                }
-            }
-
-            if (now.Joints != was.Joints && aircraft.partLookup != null)
-            {
-                StrengthenJoints(aircraft, now.Joints / was.Joints);
-            }
+        if (now.Joints != was.Joints && aircraft.partLookup != null)
+        {
+            StrengthenJoints(aircraft, now.Joints / was.Joints);
         }
     }
 

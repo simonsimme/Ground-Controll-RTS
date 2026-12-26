@@ -7,7 +7,7 @@ namespace GroundControlRts;
 /// Enriched uranium, which is the game's own warhead stockpile under the name the request used. The
 /// mod adds no resource of its own here: a nuclear enrichment plant is a catalogue building whose
 /// prefab already says it makes warheads, and the base game does the rest -
-/// <c>Factory.SetFactory("Nuclear Warhead", interval)</c> registers <c>ProduceWarhead</c>, which pays
+/// <c>Factory.SetFactory</c> with "Nuclear Warhead" makes its once-a-second <c>Produce</c> pay
 /// <c>FactionHQ.AddWarheadStockpile</c>, which fills the munitions bunkers, which is what
 /// <c>WeaponChecker.MountAllowedNuclear</c> charges for a nuclear store on an aircraft and what
 /// <c>Rearmer</c> charges for one on a ground vehicle.
@@ -18,8 +18,9 @@ namespace GroundControlRts;
 /// branches on the production key alone: anything the encyclopedia knows is a unit line, and only
 /// the literal string "Nuclear Warhead" is the warhead line. Handing an enrichment plant the FACTORY
 /// button's currently selected vehicle is what made it turn out main battle tanks.
-/// <c>Factory.factoryType</c> reads the prefab's own <c>weapons</c> flag, so a patch that adds
-/// another warhead plant files itself and a name table cannot go stale.
+/// <c>Factory.factoryType</c> is a serialized field on the prefab since the Unity 6 update (it was
+/// derived from a <c>weapons</c> flag), so a patch that adds another warhead plant files itself; the
+/// name test in <see cref="IsWarheadPrefab"/> covers a prefab left at the default type.
 /// </para>
 /// <para>
 /// The other half of the gate is the mission, not this file: the mod's missions un-restrict the
@@ -47,7 +48,39 @@ internal sealed partial class CommanderEconomyService
     internal static bool IsEnrichmentPlant(BuildingDefinition? definition)
     {
         Factory? factory = definition?.unitPrefab == null ? null : definition.unitPrefab.GetComponentInChildren<Factory>(true);
-        return factory != null && factory.factoryType == Factory.FactoryType.Nukes;
+        return factory != null && IsWarheadPrefab(factory, definition);
+    }
+
+    /// <summary>
+    /// A warhead plant by its prefab's factory type, or by name when the prefab was left at the
+    /// default. A running factory's type is set by its production, so this is only for prefabs and
+    /// for a factory before <see cref="StartFactory"/>.
+    /// </summary>
+    internal static bool IsWarheadPrefab(Factory factory, UnitDefinition? definition)
+    {
+        if (factory.factoryType == Factory.FactoryType.Nukes)
+        {
+            return true;
+        }
+
+        string name = (definition?.unitName ?? string.Empty) + " " + (definition?.jsonKey ?? string.Empty);
+        return factory.factoryType == Factory.FactoryType.None
+            && (name.IndexOf("enrich", System.StringComparison.OrdinalIgnoreCase) >= 0
+                || name.IndexOf("nuclear", System.StringComparison.OrdinalIgnoreCase) >= 0);
+    }
+
+    /// <summary>
+    /// Starts a freshly built factory on a production line. <c>SetFactory</c> also starts the
+    /// once-a-second production tick, so it is only ever called once per building; a later change
+    /// of line would use <c>ChangeProductionType</c>.
+    /// </summary>
+    internal static void StartFactory(Factory factory, string productionKey, float seconds)
+    {
+        factory.SetFactory(new NuclearOption.SavedMission.SavedBuilding.FactoryOptions
+        {
+            productionType = productionKey,
+            productionTime = seconds,
+        });
     }
 
     /// <summary>Warheads the local faction has in store, which is what a nuclear store is paid from.</summary>

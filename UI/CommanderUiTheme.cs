@@ -24,7 +24,10 @@ internal static class CommanderUiTheme
     // Fixed text colours. The player picks the accent and the plate; text is not themable,
     // because coloured body text on a coloured plate is the first thing that stops reading.
     private static readonly Color TextColor = new(0.91f, 0.93f, 0.94f, 1f);
-    private static readonly Color MutedText = new(0.60f, 0.65f, 0.69f, 1f);
+
+    // Light enough to read in Brass Mono at 11 px over a slate plate: at 0.60 the thin glyphs
+    // anti-aliased into the background and prices, captions and the income figure went unreadable.
+    private static readonly Color MutedText = new(0.78f, 0.82f, 0.85f, 1f);
     private static readonly Color GreenFill = new(0.15f, 0.40f, 0.29f, 1f);
     private static readonly Color GreenEdge = new(0.34f, 0.68f, 0.51f, 1f);
     private static readonly Color RedFill = new(0.38f, 0.10f, 0.11f, 1f);
@@ -591,6 +594,25 @@ internal static class CommanderUiTheme
     /// of the target it was marking, so an ordered attack hid the enemy behind a black box.
     /// Pass an empty label for a bare bracket.
     /// </summary>
+    /// <summary>
+    /// <see cref="DrawWorldMarker"/> at a point from <c>TryWorldToMapScreen</c>, clipped to the map,
+    /// so a long label next to the map's edge does not spill over the 3D view.
+    /// </summary>
+    internal static void DrawMapMarker(Vector2 mapScreenPoint, string label, Color color, float size, string? below = null)
+    {
+        Vector2 point = CommanderUiScale.ScreenToGui(mapScreenPoint);
+        CommanderTacticalMapService? map = CommanderTacticalMapService.Instance;
+        if (map == null || !map.TryGetMapGuiRect(out Rect clip))
+        {
+            DrawWorldMarker(point, label, color, size, below);
+            return;
+        }
+
+        GUI.BeginGroup(clip);
+        DrawWorldMarker(point - clip.position, label, color, size, below);
+        GUI.EndGroup();
+    }
+
     internal static void DrawWorldMarker(Vector2 point, string label, Color color, float size, string? below = null)
     {
         Ensure();
@@ -772,7 +794,14 @@ internal static class CommanderUiTheme
     /// </summary>
     internal static void DrawTooltip(Rect bounds, string? text = null)
     {
-        text ??= GUI.tooltip;
+        if (text == null)
+        {
+            // Consumed, so a later full-screen reader (the top bar) does not draw it a second time
+            // under its own matrix: the selection bar's hover text showed twice, once behind it.
+            text = GUI.tooltip;
+            GUI.tooltip = string.Empty;
+        }
+
         if (string.IsNullOrEmpty(text))
         {
             return;

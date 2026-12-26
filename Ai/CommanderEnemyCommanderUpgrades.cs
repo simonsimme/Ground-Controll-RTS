@@ -47,6 +47,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// <summary>A base of the reviewing commander's that can field air defence is below its own
     /// ring quota, read with the owned vehicles.</summary>
     private bool reviewAirShort;
+    private int reviewAirDeficit;
 
     /// <summary>A SAM site of the reviewing commander's that can be fielded wants a launcher.</summary>
     private bool reviewSamWanted;

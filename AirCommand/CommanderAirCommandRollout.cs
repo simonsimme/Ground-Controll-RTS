@@ -11,16 +11,14 @@ internal sealed partial class CommanderAirCommandService
     /// Below this the approach flares: the sink rate is held to <see cref="FlareSinkPerMeter"/> x
     /// height, between the two limits. A Brawler was still coming down at 9 m/s at 5.6 m, and
     /// another dived through 40 m at 18.7 m/s and could not be pulled out, so the limit starts
-    /// well up the approach and only tightens near the wheels.
-    /// </summary>
+    /// well up the approach and only tightens near the wheels.</summary>
     private const float FlareStartMeters = 100f;
     private const float FlareSinkPerMeter = 0.4f;
     private const float FlareMinSink = 1.5f;
 
     /// <summary>
     /// Max sink rate (m/s) allowed near the deck. A 3.4 degree glideslope at 70 m/s is about 4 m/s,
-    /// so this only bends finals that are steeper than intended; 8 m/s broke main gear.
-    /// </summary>
+    /// so this only bends finals that are steeper than intended; 8 m/s broke main gear.</summary>
     private const float FlareMaxSink = 5f;
     private const float FlareGain = 2f;
 
@@ -30,8 +28,7 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary>
     /// Slow alone is not a stall: a Brawler's ordinary final is 54 m/s against a landing speed of
-    /// 64, and counting that sent every approach round. The stalled ones fell at 18-28 m/s.
-    /// </summary>
+    /// 64, and counting that sent every approach round. The stalled ones fell at 18-28 m/s.</summary>
     private const float StallSinkRate = 8f;
 
     /// <summary>Still this high over the runway past the touchdown point is a go-around.</summary>
@@ -42,8 +39,7 @@ internal sealed partial class CommanderAirCommandService
     /// many metres of glide per metre of height (3.4 degrees) plus a rollout. A fixed margin sent a
     /// Brawler round at 28 m with 1080 m of Sandrift's runway left, and 17 + 600 m sent every
     /// Compass round at Boscali's 834 m strip (31 m up, 767 m left). The rollout brake assist stops
-    /// a landing-speed jet in about 300 m, so a late touchdown is fine.
-    /// </summary>
+    /// a landing-speed jet in about 300 m, so a late touchdown is fine.</summary>
     private const float GlideRunPerMeter = 12f;
     private const float RolloutNeedMeters = 300f;
 
@@ -76,15 +72,13 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary>
     /// A takeoff only waits for landers this close to the runway. A takeoff roll takes about 25 s;
-    /// waiting for landers further out left departures blocking the runway and landers going round.
-    /// </summary>
+    /// waiting for landers further out left departures blocking the runway and landers going round.</summary>
     private const float ShortFinalMeters = 3000f;
 
     /// <summary>
     /// A second lander may turn final behind one already on final this far ahead of it down the
     /// runway line (about 30 s at landing speed), and lands while the one ahead is past where it
-    /// would stop (<see cref="FindAircraftOnRunway"/>); the rollout brakes for anything left ahead.
-    /// </summary>
+    /// would stop (<see cref="FindAircraftOnRunway"/>); the rollout brakes for anything left ahead.</summary>
     private const float InTrailFinalMeters = 2000f;
 
     /// <summary>A lone lander flies its landing speed from this far (beyond 500 m) out from touchdown; further out the game's faster approach, less this.</summary>
@@ -101,8 +95,7 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary>
     /// Below this height an approach that is not lined up, or is still diving, goes round. The
-    /// autopilot loses most pitch authority while rolling to correct, so it would never flare.
-    /// </summary>
+    /// autopilot loses most pitch authority while rolling to correct, so it would never flare.</summary>
     private const float GoAroundBelowMeters = 30f;
     private const float GoAroundAboveMeters = 3f;
     private const float GoAroundWidthShare = 0.3f;
@@ -111,8 +104,7 @@ internal sealed partial class CommanderAirCommandService
     /// <summary>
     /// The game's go-around aims 8 m above level over a kilometre, so a jet that was sinking 9 m/s
     /// at 30 m went on down to 0.7 m before it climbed. A go-around under this height aims at least
-    /// <see cref="GoAroundClimb"/> (rise over run) up.
-    /// </summary>
+    /// <see cref="GoAroundClimb"/> (rise over run) up.</summary>
     private const float GoAroundClimbBelowMeters = 150f;
     private const float GoAroundClimb = 0.1f;
 
@@ -124,6 +116,15 @@ internal sealed partial class CommanderAirCommandService
 
     private const float FinalTurnLowMeters = 200f;
     private const float FinalTurnLowBank = 45f;
+
+    /// <summary>Most a lander is held over the ground short of the runway, and how close to the
+    /// touchdown point the floor has ramped down to nothing (3 m per 100 m in between).</summary>
+    private const float ApproachTerrainFloorMeters = 40f;
+    private const float ApproachTerrainFreeMeters = 800f;
+    private const float ApproachTerrainRamp = 0.03f;
+
+    /// <summary>How far ahead, in seconds of flight, the floor also looks at the ground.</summary>
+    private const float ApproachTerrainLookSeconds = 5f;
 
     /// <summary>A go-around keeps its gear down below this.</summary>
     private const float GoAroundGearUpMeters = 15f;
@@ -191,8 +192,7 @@ internal sealed partial class CommanderAirCommandService
     /// <summary>
     /// Per runway: who is on final or rolling out, who is lined up or rolling for takeoff. Not who is
     /// still turning onto final: a Brawler lined up at Agrapol waited 90 s for a stream of those,
-    /// while each lander that reached short final went round because it stood on the runway.
-    /// </summary>
+    /// while each lander that reached short final went round because it stood on the runway.</summary>
     private static readonly Dictionary<Airbase.Runway, RunwayTraffic> TrafficByRunway = new();
 
     private static readonly HarmonyLib.AccessTools.FieldRef<PathfindingAgent, List<RoadPathfinding.Node>> PathNodesRef =
@@ -209,8 +209,8 @@ internal sealed partial class CommanderAirCommandService
 
     private static readonly RaycastHit[] PushbackHits = new RaycastHit[16];
 
-    /// <summary>Per field, the one lander let onto final; nobody else is until it is down.</summary>
-    private static readonly Dictionary<Airbase, Aircraft> ClearedForFinal = new();
+    /// <summary>Per runway, the one lander let onto final; nobody else is until it is down.</summary>
+    private static readonly Dictionary<Airbase.Runway, Aircraft> ClearedForFinal = new();
 
     /// <summary>Per runway, the exit departures enter by (null: none to rule out). Scene-scoped.</summary>
     private static readonly Dictionary<Airbase.Runway, Transform?> EntryExits = new();
@@ -226,6 +226,9 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary>Aeroplanes whose current flare has been logged; dropped at touchdown.</summary>
     private static readonly HashSet<Aircraft> FlareLogged = new();
+
+    /// <summary>Aeroplanes whose terrain hold on this approach has been logged; dropped at touchdown.</summary>
+    private static readonly HashSet<Aircraft> TerrainHoldLogged = new();
 
     /// <summary>Go-arounds flown since the last touchdown, per aeroplane.</summary>
     private static readonly Dictionary<Aircraft, int> GoArounds = new();
@@ -252,6 +255,9 @@ internal sealed partial class CommanderAirCommandService
     /// <summary>The aeroplane whose turn-to-final frame is running, or null.</summary>
     private static Aircraft? turningFinal;
 
+    /// <summary>The touchdown point of the approach or final turn whose frame is running.</summary>
+    private static GlobalPosition approachTouchdown;
+
     /// <summary>The aeroplane whose go-around frame is running low, or null.</summary>
     private static Aircraft? climbing;
 
@@ -262,8 +268,7 @@ internal sealed partial class CommanderAirCommandService
     /// Replaces the rollout frame of <c>AIPilotLandingState.TouchedDown</c> for AI aeroplanes on land
     /// runways. True skips the original. Identical except for the aim point: the game aims about 18 m
     /// above the deck, holding the nose up and unloading the brakes. Aiming at the deck puts the nose
-    /// wheel down and the weight on the brakes.
-    /// </summary>
+    /// wheel down and the weight on the brakes.</summary>
     internal static bool RunRollout(AIPilotLandingState state, bool checkMode)
     {
         if (LandingSwitchMode == null || LandingModeType == null)
@@ -300,6 +305,7 @@ internal sealed partial class CommanderAirCommandService
         timeOnGround += Time.fixedDeltaTime;
         GoArounds.Remove(aircraft);
         FlareLogged.Remove(aircraft);
+        TerrainHoldLogged.Remove(aircraft);
         HeldOffFinal.Remove(aircraft);
         HeldSince.Remove(aircraft);
         ControlInputs inputs = aircraft.GetInputs();
@@ -389,8 +395,7 @@ internal sealed partial class CommanderAirCommandService
     /// <summary>
     /// Postfix on <c>AIPilotTaxiState.SearchForAirbase</c>. After landing the game routes to the
     /// runway exit with a null network, which yields no waypoints, so the taxi rolls on with a frozen
-    /// yaw. Skip that leg and route straight to a stand over the taxi network instead.
-    /// </summary>
+    /// yaw. Skip that leg and route straight to a stand over the taxi network instead.</summary>
     internal static void RouteLandedTaxi(AIPilotTaxiState taxi)
     {
         Airbase? field = TaxiAirbaseRef(taxi);
@@ -529,8 +534,7 @@ internal sealed partial class CommanderAirCommandService
     /// <summary>
     /// Prefix on <c>AIPilotLandingState.StabilizedApproach</c>. The game flies the glideslope
     /// straight onto the deck with almost no flare, which breaks gear on heavy aircraft. Marks the
-    /// aeroplane so <see cref="ApplyFlare"/> can bend this frame's aim point.
-    /// </summary>
+    /// aeroplane so <see cref="ApplyFlare"/> can bend this frame's aim point.</summary>
     internal static void BeginApproachFrame(AIPilotLandingState state, bool checkMode)
     {
         flaring = null;
@@ -557,7 +561,7 @@ internal sealed partial class CommanderAirCommandService
         // touchdown point makes that time negative, so the aircraft stalls.
         Airbase.Runway.RunwayUsage usage = LandingRunwayUsageRef(state);
         float height = HeightOverRunway(aircraft, usage);
-        Vector3 track = aircraft.rb.velocity;
+        Vector3 track = aircraft.rb.linearVelocity;
         track.y = 0f;
         float trackOff = usage.Runway == null ? 0f : Vector3.Angle(track, usage.Runway.GetDirection(usage.Reverse));
         string? reason = null;
@@ -567,7 +571,7 @@ internal sealed partial class CommanderAirCommandService
             {
                 reason = $"heading {trackOff:0} deg off the runway";
             }
-            else if (aircraft.speed < LandingSpeedRef(state) * StallSpeedShare && -aircraft.rb.velocity.y > StallSinkRate)
+            else if (aircraft.speed < LandingSpeedRef(state) * StallSpeedShare && -aircraft.rb.linearVelocity.y > StallSinkRate)
             {
                 reason = "stalling";
             }
@@ -591,7 +595,7 @@ internal sealed partial class CommanderAirCommandService
 
         // Diving is a sink the flare cannot take out in the height left. A flat 12 m/s from 100 m sent
         // ~40 % of all landers round the moment they reached flare height, at 1-2 m/s² to arrest.
-        float sinking = -aircraft.rb.velocity.y;
+        float sinking = -aircraft.rb.linearVelocity.y;
         if (reason == null
             && height < FlareStartMeters
             && sinking > GoAroundSinkRate
@@ -607,6 +611,7 @@ internal sealed partial class CommanderAirCommandService
 
         flaring = aircraft;
         flaringHeight = height;
+        approachTouchdown = usage.GetTouchdownPoint();
         if (height < FlareStartMeters)
         {
             if (FlareLogged.Count > 256)
@@ -617,7 +622,7 @@ internal sealed partial class CommanderAirCommandService
             if (FlareLogged.Add(aircraft))
             {
                 CommanderPlugin.Log.LogInfo(
-                    $"{CommanderGameAccess.GetUnitLabel(aircraft)} flaring at {height:0.0} m, {aircraft.speed:0} m/s, sinking {-aircraft.rb.velocity.y:0.0} m/s, landing speed {LandingSpeedRef(state):0}.");
+                    $"{CommanderGameAccess.GetUnitLabel(aircraft)} flaring at {height:0.0} m, {aircraft.speed:0} m/s, sinking {-aircraft.rb.linearVelocity.y:0.0} m/s, landing speed {LandingSpeedRef(state):0}.");
             }
         }
     }
@@ -626,8 +631,7 @@ internal sealed partial class CommanderAirCommandService
     /// Postfix on <c>Runway.GetLandingList</c>, a no-op outside an AI approach check. That check
     /// goes round when the relative speed to any lander ahead exceeds a tenth of the gap less 200 m,
     /// so the second of two landers in trail went round the moment the first braked on the runway. It sees only the airborne ones here; one on the ground is left to
-    /// <see cref="ShouldGoAround"/>, which knows whether it is far enough down the runway.
-    /// </summary>
+    /// <see cref="ShouldGoAround"/>, which knows whether it is far enough down the runway.</summary>
     internal static void FilterLandingList(ref List<Aircraft> landings)
     {
         if (separating == null)
@@ -653,8 +657,7 @@ internal sealed partial class CommanderAirCommandService
     /// with another ahead of it on the same final flies its landing speed, not the game's
     /// <c>landing speed + 0.015 x (distance - 500)</c>. That term made a follower 3 km back 45 m/s
     /// faster than the one ahead, and two Compasses cleared in trail at Dustbowl flared 6 s apart.
-    /// A lone lander gets the term trimmed by <see cref="ApproachSlowMeters"/>. Undone in <see cref="EndApproachFrame"/>.
-    /// </summary>
+    /// A lone lander gets the term trimmed by <see cref="ApproachSlowMeters"/>. Undone in <see cref="EndApproachFrame"/>.</summary>
     internal static void HoldInTrailSpeed(AIPilotLandingState state, bool checkMode)
     {
         trailState = null;
@@ -693,19 +696,22 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary>
     /// Prefix on <c>AIPilotLandingState.FinalTurn</c>: marks the frame for <see cref="ApplyFlare"/>.
-    /// The game aims straight at a glideslope point however far below it is, ignoring terrain.
-    /// </summary>
+    /// The game aims straight at a glideslope point however far below it is, ignoring terrain.</summary>
     internal static void BeginFinalTurnFrame(AIPilotLandingState state, bool checkMode)
     {
         Aircraft? aircraft = checkMode ? null : CommanderAirCommandPatches.GetStateAircraft(state);
         turningFinal = aircraft != null && aircraft.Player == null ? aircraft : null;
+        Airbase.Runway.RunwayUsage usage = LandingRunwayUsageRef(state);
+        if (turningFinal != null && usage.Runway != null)
+        {
+            approachTouchdown = usage.GetTouchdownPoint();
+        }
     }
 
     /// <summary>
     /// Prefix on <c>AIPilotLandingState.AbortingLanding</c>: marks a low go-around for
     /// <see cref="ApplyFlare"/>. True skips the original. The game raises the gear on the first frame
-    /// of a go-around; close to the ground this runs the same frame with the gear left down.
-    /// </summary>
+    /// of a go-around; close to the ground this runs the same frame with the gear left down.</summary>
     internal static bool BeginGoAroundFrame(AIPilotLandingState state, bool checkMode)
     {
         Aircraft? aircraft = checkMode ? null : CommanderAirCommandPatches.GetStateAircraft(state);
@@ -715,7 +721,7 @@ internal sealed partial class CommanderAirCommandService
             return false;
         }
 
-        Vector3 velocity = aircraft.rb.velocity;
+        Vector3 velocity = aircraft.rb.linearVelocity;
         velocity.y = 0f;
         GlobalPosition aim = aircraft.GlobalPosition() + (velocity.normalized * 1000f) + (Vector3.up * 8f);
         aircraft.autopilot.AutoAim(aim, aimVelocity: true, ignoreCollisions: true, runwayAlign: false, 0.95f, 135f, followTerrain: true, 200f, Vector3.zero);
@@ -730,8 +736,7 @@ internal sealed partial class CommanderAirCommandService
     /// Prefix on <c>AutopilotPlane.AutoAim</c>, a no-op unless <see cref="BeginApproachFrame"/>
     /// marked this aeroplane. The approach aims the velocity vector, so an aim point no lower than
     /// <c>sink / speed</c> of its horizontal distance below is a flight path that comes down no
-    /// faster than <c>sink</c> m/s; tying that to the height left rounds the descent off.
-    /// </summary>
+    /// faster than <c>sink</c> m/s; tying that to the height left rounds the descent off.</summary>
     internal static void ApplyFlare(AutopilotPlane autopilot, ref GlobalPosition destination, ref float altitudeHold, bool aimVelocity, ref float bankAllowed)
     {
         // Held off final, the pattern point is only a few hundred metres over the terrain and the
@@ -776,6 +781,7 @@ internal sealed partial class CommanderAirCommandService
                 destination = turner.GlobalPosition() + (sideways.normalized * Mathf.Max(run, 1000f));
             }
 
+            KeepApproachOffTerrain(turner, ref destination);
             return;
         }
 
@@ -794,6 +800,11 @@ internal sealed partial class CommanderAirCommandService
 
         Aircraft? aircraft = flaring;
         if (aircraft == null || !aimVelocity || !ReferenceEquals(autopilot.aircraft, aircraft))
+        {
+            return;
+        }
+
+        if (KeepApproachOffTerrain(aircraft, ref destination))
         {
             return;
         }
@@ -819,7 +830,7 @@ internal sealed partial class CommanderAirCommandService
         }
 
         float sink = Mathf.Clamp(flaringHeight * FlareSinkPerMeter, FlareMinSink, FlareMaxSink);
-        float excess = Mathf.Max(-aircraft.rb.velocity.y - sink, 0f);
+        float excess = Mathf.Max(-aircraft.rb.linearVelocity.y - sink, 0f);
         float lowest = -(sink - (FlareGain * excess)) / speed * across;
         if (offset.y < lowest)
         {
@@ -828,10 +839,71 @@ internal sealed partial class CommanderAirCommandService
     }
 
     /// <summary>
-    /// Called after every base-game taxi frame. A network route ends at the road point nearest the
-    /// stand, after which the taxi has no steerpoint and rolls on with a frozen yaw. Steer the last
-    /// stretch straight at the destination, but only when close.
-    /// </summary>
+    /// The final turn and the approach aim in a straight line at the touchdown point with terrain
+    /// following off, so ground that rises above that line short of the runway is flown into. A Cricket
+    /// on a capture of Borealis International came down in a field
+    /// 2.7 km out without ever reaching the flare. Short of the last <see cref="ApproachTerrainFreeMeters"/>
+    /// the aim is raised to hold up to <see cref="ApproachTerrainFloorMeters"/> over the ground below
+    /// and a few seconds ahead. True when it had to.</summary>
+    internal static bool KeepApproachOffTerrain(Aircraft aircraft, ref GlobalPosition destination)
+    {
+        if (aircraft.rb == null)
+        {
+            return false;
+        }
+
+        Vector3 toTouchdown = approachTouchdown - aircraft.GlobalPosition();
+        float distance = new Vector2(toTouchdown.x, toTouchdown.z).magnitude;
+        float floor = Mathf.Min(ApproachTerrainFloorMeters, (distance - ApproachTerrainFreeMeters) * ApproachTerrainRamp);
+        if (floor <= 0f)
+        {
+            return false;
+        }
+
+        float clearance = aircraft.radarAlt;
+        Vector3 velocity = aircraft.rb.linearVelocity;
+        velocity.y = 0f;
+        Vector3 ahead = aircraft.transform.position + (velocity * ApproachTerrainLookSeconds);
+        if (Physics.Raycast(ahead + (Vector3.up * 2000f), Vector3.down, out RaycastHit hit, 4000f, PhysicsLayers.StaticsMask, QueryTriggerInteraction.Ignore))
+        {
+            clearance = Mathf.Min(clearance, aircraft.transform.position.y - hit.point.y);
+        }
+
+        if (clearance >= floor)
+        {
+            return false;
+        }
+
+        // Level, plus what it is short of the floor: a climb as gentle as the shortfall.
+        float lowest = aircraft.GlobalPosition().y + (floor - clearance);
+        if (destination.y < lowest)
+        {
+            destination = new GlobalPosition(destination.x, lowest, destination.z);
+        }
+
+        if (TerrainHoldLogged.Count > 256)
+        {
+            TerrainHoldLogged.Clear();
+        }
+
+        if (TerrainHoldLogged.Add(aircraft))
+        {
+            CommanderPlugin.Log.LogInfo(
+                $"{CommanderGameAccess.GetUnitLabel(aircraft)} held off the terrain on its approach: {clearance:0} m over the ground "
+                    + $"{distance:0} m short of touchdown, floor {floor:0} m, {aircraft.speed:0} m/s.");
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Called after every base-game taxi frame. A taxi route over the network ends at the road
+    /// point nearest the stand, not at the stand, and with the waypoints used up the pathfinder has
+    /// no steerpoint: the taxi rolls on at 4 m/s with its last yaw frozen, so a Brawler that had
+    /// followed the taxiway to within 20 m of its revetment swung a circle into the dirt beside it.
+    /// Steer the last stretch straight at the destination, as the game does with no
+    /// network at all; only when it is close, so a route that failed far out is not a straight line
+    /// across the airfield.</summary>
     internal static void SteerPastRouteEnd(AIPilotTaxiState taxi)
     {
         PathfindingAgent? pathfinder = TaxiPathfinderRef(taxi);
@@ -854,8 +926,7 @@ internal sealed partial class CommanderAirCommandService
     /// <summary>
     /// Called after every base-game taxi frame, after <c>LimitTaxiSpeed</c>. A landed or refuelled
     /// aeroplane whose next waypoint is far off its nose is stopped and pivoted towards it, since the
-    /// taxi's turning circle is too wide for routes that start behind it or turn sharply.
-    /// </summary>
+    /// taxi's turning circle is too wide for routes that start behind it or turn sharply.</summary>
     internal static void PivotLandedTaxi(AIPilotTaxiState taxi)
     {
         PathfindingAgent? pathfinder = TaxiPathfinderRef(taxi);
@@ -921,8 +992,7 @@ internal sealed partial class CommanderAirCommandService
     /// Prefix on <c>AIPilotLandingState.JoinPattern</c>'s 2 s check: an aeroplane is not let onto
     /// final while another is lined up or rolling for takeoff on that runway. Landings and takeoffs
     /// can use opposite ends of the same strip, so the runway is shared in turns. True lets the check
-    /// run.
-    /// </summary>
+    /// run.</summary>
     internal static bool MayTurnFinal(AIPilotLandingState state, bool checkMode)
     {
         Aircraft? aircraft = CommanderAirCommandPatches.GetStateAircraft(state);
@@ -942,24 +1012,25 @@ internal sealed partial class CommanderAirCommandService
         // ordered by the mod), so fall back to the runway's owner.
         Airbase? field = LandingAirbaseRef(state) ?? FindRunwayOwner(usage.Runway);
 
-        // One at a time onto final; the rest wait in the stacked hold.
-        RunwayTraffic traffic = GetTraffic(usage.Runway);
+        // One at a time onto final, per runway: two Brawlers turning final for Vigil Cay together
+        // collided at 230 m. The rest wait in the stacked hold.
+        // Once cleared, a lander keeps its clearance through ground traffic and stand changes, and
+        // only a takeoff on its runway or another final holds it again. Re-held, it climbed back to
+        // the 500-900 m hold and descended again for every jet that started to taxi out, and as the
+        // field's cleared lander it held every other lander off final the whole time: resupply
+        // landings circled for minutes before trying to land.
+        bool cleared = ClearedForFinal.TryGetValue(usage.Runway, out Aircraft clearedLander) && ReferenceEquals(clearedLander, aircraft);
+        bool departing = IsRunwayHeldFor(aircraft, field, usage, cleared);
 
-        // Once cleared, a lander keeps its clearance through ground traffic and stand changes; only a
-        // takeoff on its runway or another final holds it again. Re-holding it sends it back up to the
-        // hold, and as the field's cleared lander it would keep every other lander off final.
-        bool cleared = field != null && ClearedForFinal.TryGetValue(field, out Aircraft clearedLander) && ReferenceEquals(clearedLander, aircraft);
+        // A field with a second runway lands there instead of circling for the busy one: Boscali
+        // International's landers all queued for one of its two runways.
+        if (departing && !cleared && field != null && TryFindFreeRunway(aircraft, field, usage, out Airbase.Runway.RunwayUsage free))
+        {
+            CommanderPlugin.Log.LogInfo($"{CommanderGameAccess.GetUnitLabel(aircraft)} switched to runway {free.Runway.index} at {field.name}: runway {usage.Runway.index} is busy.");
+            LandingRunwayUsageRef(state) = usage = free;
+            departing = false;
+        }
 
-        // Nor while anything at the field is moving on the ground: taxiways can be single lane, and a
-        // fresh lander may still be on the runway. Unless the one ahead is on final far enough ahead
-        // to land in trail behind.
-        bool departing = traffic.HasOther(departing: true, aircraft)
-            || HasFinalTrafficFor(traffic.Finals, aircraft, usage)
-            || (!cleared && field != null && IsGroundTrafficFor(field, usage.Runway, aircraft))
-            || (field != null && IsOtherCleared(field, aircraft) && !IsLandingAhead(aircraft, usage, ClearedForFinal[field], InTrailFinalMeters))
-
-            // A refuelled aeroplane waiting to taxi out goes before the next lander.
-            || (!cleared && field != null && HasQueuedDeparture(field, aircraft));
         bool noStand = !departing
             && !cleared
             && field != null
@@ -967,12 +1038,13 @@ internal sealed partial class CommanderAirCommandService
             && !HasFreeStand(field, aircraft);
         if (!departing && !noStand)
         {
-            // The runway belongs to this aircraft until it is down; descending from the hold to pattern
-            // height is not yet "on final".
-            if (field != null && (!ClearedForFinal.TryGetValue(field, out Aircraft previous) || !ReferenceEquals(previous, aircraft)))
+            // The runway is this one's until it is down: let off the hold it first descends to
+            // pattern height, which is not yet "on final", and two Compasses cleared 3 s apart
+            // flew final together.
+            if (!ClearedForFinal.TryGetValue(usage.Runway, out Aircraft previous) || !ReferenceEquals(previous, aircraft))
             {
-                ClearedForFinal[field] = aircraft;
-                CommanderPlugin.Log.LogInfo($"{CommanderGameAccess.GetUnitLabel(aircraft)} cleared onto final at {field.name}, {aircraft.radarAlt:0} m up.");
+                ClearedForFinal[usage.Runway] = aircraft;
+                CommanderPlugin.Log.LogInfo($"{CommanderGameAccess.GetUnitLabel(aircraft)} cleared onto final at {field?.name ?? "a field"} runway {usage.Runway.index}, {aircraft.radarAlt:0} m up.");
             }
 
             // Come down near the game's own pattern point first, otherwise it arrives too high, dives
@@ -1024,8 +1096,7 @@ internal sealed partial class CommanderAirCommandService
     /// <summary>
     /// Postfix on <c>Airbase.RequestLanding</c>. Land toward the hangars so the rollout ends near
     /// the stands; takeoffs already leave from that end and <see cref="MayTurnFinal"/> keeps the two
-    /// apart.
-    /// </summary>
+    /// apart.</summary>
     internal static void ChooseLandingEnd(Airbase airbase, ref Airbase.Runway.RunwayUsage? usage)
     {
         Airbase.Runway? runway = usage?.Runway;
@@ -1045,8 +1116,7 @@ internal sealed partial class CommanderAirCommandService
     /// <summary>
     /// The game's exit pick (<c>Runway.TryGetExitTaxiPoint</c>), excluding the exit nearest the
     /// takeoff end on runways with more than one, since that is the departures' entry. Also used for
-    /// the taxi's own search and the turn back to a passed exit.
-    /// </summary>
+    /// the taxi's own search and the turn back to a passed exit.</summary>
     internal static bool TryGetLandingExit(Airbase.Runway runway, Transform fromTransform, float speed, out Transform? exitPoint)
     {
         exitPoint = null;
@@ -1135,8 +1205,7 @@ internal sealed partial class CommanderAirCommandService
     /// <summary>
     /// Heavy aircraft cannot stop for the exit on short strips with wheel brakes alone, and the AI has
     /// no reverse thrust. Adds exactly the deceleration needed to reach taxi speed at the exit (or
-    /// <see cref="RolloutEndMarginMeters"/> short of the end), capped at <see cref="RolloutAssistMax"/>.
-    /// </summary>
+    /// <see cref="RolloutEndMarginMeters"/> short of the end), capped at <see cref="RolloutAssistMax"/>.</summary>
     private static void AssistRolloutBraking(Aircraft aircraft, Airbase.Runway.RunwayUsage usage, Vector3 direction, Transform? exit, float timeOnGround, float stopWithin)
     {
         if (timeOnGround < RolloutAssistAfterSeconds || aircraft.rb == null || aircraft.speed < RolloutTaxiSpeed)
@@ -1153,7 +1222,7 @@ internal sealed partial class CommanderAirCommandService
         float assist = Mathf.Clamp(needed - RolloutWheelBraking, 0f, RolloutAssistMax);
         if (assist > 0f)
         {
-            aircraft.rb.AddForce(-aircraft.rb.velocity.normalized * (assist * aircraft.GetMass()), ForceMode.Force);
+            aircraft.rb.AddForce(-aircraft.rb.linearVelocity.normalized * (assist * aircraft.GetMass()), ForceMode.Force);
         }
     }
 
@@ -1177,8 +1246,10 @@ internal sealed partial class CommanderAirCommandService
         // at 5 m settles onto the runway at full throttle and runs into it.
         Aircraft? onRunway = HeightOverRunway(aircraft, usage) < TrafficCommitMeters ? null : FindAircraftOnRunway(usage.Runway, aircraft, usage);
 
-        // Inside the width but still turning: touching down at an angle runs it off sideways.
-        Vector3 track = aircraft.rb.velocity;
+        // Inside the width but still turning: a Brawler on Dustbowl's final banked to 12 degrees
+        // and swung 15 degrees across the strip in the last 20 m, touched down 7 m off the centre
+        // at an angle and ran off sideways.
+        Vector3 track = aircraft.rb.linearVelocity;
         track.y = 0f;
         Vector3 runwayLine = usage.Runway.GetDirection(usage.Reverse);
         runwayLine.y = 0f;
@@ -1210,7 +1281,7 @@ internal sealed partial class CommanderAirCommandService
         CommanderPlugin.Log.LogInfo(
             $"{CommanderGameAccess.GetUnitLabel(aircraft)} going round at {aircraft.radarAlt:0} m: "
                 + (urgent ?? (onRunway != null ? $"{CommanderGameAccess.GetUnitLabel(onRunway)} is on the runway{blocker}" : $"{offset.magnitude:0.0} m off the centreline (allowed {allowed:0.0}), track {trackOff:0} deg off, bank {bank:0} deg"))
-                + $", sinking {-aircraft.rb.velocity.y:0.0} m/s at {aircraft.speed:0} m/s (landing speed {LandingSpeedRef(state):0}), {HeightOverRunway(aircraft, usage):0} m over the runway"
+                + $", sinking {-aircraft.rb.linearVelocity.y:0.0} m/s at {aircraft.speed:0} m/s (landing speed {LandingSpeedRef(state):0}), {HeightOverRunway(aircraft, usage):0} m over the runway"
                 + $" {Vector3.Dot(touchdown - aircraft.transform.position, along):0} m before touchdown, glideslope {usage.GetGlideslopeError(aircraft, 0f):+0;-0} m"
                 + $" at {LandingAirbaseRef(state)?.name}. Go-around {flown + 1} of {MaxGoArounds}.");
         return true;
@@ -1219,8 +1290,7 @@ internal sealed partial class CommanderAirCommandService
     /// <summary>
     /// Another aeroplane on the ground on this runway's pavement. The game lets a second lander onto
     /// final while the first is still rolling out. Given the asker's landing, a lander ahead of it in
-    /// trail by its stopping room does not count, nor anything else standing or rolling away past it.
-    /// </summary>
+    /// trail by its stopping room does not count, nor anything else standing or rolling away past it.</summary>
     private static Aircraft? FindAircraftOnRunway(Airbase.Runway runway, Aircraft asker, Airbase.Runway.RunwayUsage? landing = null)
     {
         // Far enough ahead is past where the asker stops: to its touchdown point, then its stopping
@@ -1261,17 +1331,16 @@ internal sealed partial class CommanderAirCommandService
 
     private static bool IsPastStop(Aircraft asker, Aircraft other, Vector3 along, float clear)
     {
-        bool coming = other.rb != null && Vector3.Dot(other.rb.velocity, along) < -1f;
+        bool coming = other.rb != null && Vector3.Dot(other.rb.linearVelocity, along) < -1f;
         return !coming && Vector3.Dot(other.transform.position - asker.transform.position, along) + RollingLead(other, along) > clear;
     }
 
     /// <summary>
     /// How much further along <paramref name="along"/> (normalised) an aeroplane rolling that way
-    /// goes at the hardest a rollout brakes: it cannot stop any shorter than this.
-    /// </summary>
+    /// goes at the hardest a rollout brakes: it cannot stop any shorter than this.</summary>
     private static float RollingLead(Aircraft other, Vector3 along)
     {
-        float speed = other.rb == null ? 0f : Mathf.Max(Vector3.Dot(other.rb.velocity, along), 0f);
+        float speed = other.rb == null ? 0f : Mathf.Max(Vector3.Dot(other.rb.linearVelocity, along), 0f);
         return speed * speed / (2f * (RolloutWheelBraking + RolloutAssistMax));
     }
 
@@ -1306,8 +1375,7 @@ internal sealed partial class CommanderAirCommandService
     /// <summary>
     /// <paramref name="other"/> is landing the same way on the same runway, established on final or
     /// rolling out, or has landed and is taxiing in, and is at least <paramref name="meters"/>
-    /// further down the runway line than <paramref name="follower"/>.
-    /// </summary>
+    /// further down the runway line than <paramref name="follower"/>.</summary>
     private static bool IsLandingAhead(Aircraft follower, Airbase.Runway.RunwayUsage usage, Aircraft? other, float meters)
     {
         if (other == null || other.disabled || other.pilots == null || other.pilots.Length == 0 || other.pilots[0] == null || usage.Runway == null)
@@ -1339,8 +1407,7 @@ internal sealed partial class CommanderAirCommandService
     /// over water, so on the causeway strips east of North Boscali (road deck ~40 m over the sea) the
     /// flare and every low go-around rule ran 40 m high: "flaring at 96 m" over the threshold, and a
     /// touchdown flown as if still 40 m up. The lower of the two, so a final
-    /// over a rise before the threshold still reads the rise.
-    /// </summary>
+    /// over a rise before the threshold still reads the rise.</summary>
     private static float HeightOverRunway(Aircraft aircraft, Airbase.Runway.RunwayUsage usage)
     {
         if (usage.Runway == null || usage.Runway.Start == null)
@@ -1367,8 +1434,7 @@ internal sealed partial class CommanderAirCommandService
     /// At a forward base each hangar has its own strip, so a lander waits only for its strip: anyone
     /// on its pavement, or taxiing or rolling out to it from its hangar. The field-wide taxi test held
     /// every lander off final while any hangar launched, and released them 500-700 m up over the
-    /// strip, where they dived at 14-44 m/s and went round.
-    /// </summary>
+    /// strip, where they dived at 14-44 m/s and went round.</summary>
     private static bool IsStripInUse(Airbase.Runway runway, Aircraft asker)
     {
         if (FindAircraftOnRunway(runway, asker) != null)
@@ -1478,8 +1544,7 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary>
     /// A refuelled aeroplane that must turn round to leave its stand first backs straight out, then
-    /// turns on the open apron; turning in a revetment hits the walls. True while backing.
-    /// </summary>
+    /// turns on the open apron; turning in a revetment hits the walls. True while backing.</summary>
     private static bool TryPushBack(Aircraft aircraft, AIPilotTaxiState taxi)
     {
         if (!IsStandDeparture(aircraft, taxi) || !TryGetTaxiOrigin(aircraft, taxi, out Vector3 origin))
@@ -1511,8 +1576,7 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary>
     /// True if something built stands within <paramref name="meters"/> behind the tail. Casts one ray
-    /// from each wingtip and one from the middle, ignoring the aeroplane's own parts and bare ground.
-    /// </summary>
+    /// from each wingtip and one from the middle, ignoring the aeroplane's own parts and bare ground.</summary>
     private static bool IsBlockedBehind(Aircraft aircraft, float meters)
     {
         Vector3 back = -aircraft.transform.forward;
@@ -1545,10 +1609,70 @@ internal sealed partial class CommanderAirCommandService
         return false;
     }
 
-    /// <summary>Another lander was cleared for this field and is still in the air on its approach.</summary>
-    private static bool IsOtherCleared(Airbase field, Aircraft asker)
+    /// <summary>Anything that keeps <paramref name="aircraft"/> off final for this runway (see <see cref="MayTurnFinal"/>).</summary>
+    private static bool IsRunwayHeldFor(Aircraft aircraft, Airbase? field, Airbase.Runway.RunwayUsage usage, bool cleared)
     {
-        if (!ClearedForFinal.TryGetValue(field, out Aircraft cleared) || ReferenceEquals(cleared, asker))
+        RunwayTraffic traffic = GetTraffic(usage.Runway);
+
+        // Nor while anything at the field is moving on the ground: one taxiing out meets the lander
+        // head on on Dustbowl's single taxiway, and one that has just landed is still on the runway
+        // when the next lander reaches short final, which sent it round.
+        // Unless the one ahead is on final far enough ahead to land in trail behind.
+        return traffic.HasOther(departing: true, aircraft)
+            || HasFinalTrafficFor(traffic.Finals, aircraft, usage)
+            || (!cleared && field != null && IsGroundTrafficFor(field, usage.Runway, aircraft))
+            || (IsOtherCleared(usage.Runway, aircraft) && !IsLandingAhead(aircraft, usage, ClearedForFinal[usage.Runway], InTrailFinalMeters))
+
+            // A refuelled aeroplane waiting to taxi out goes before the next lander: it only waits
+            // for the ones already down, and with a stream of landers at Dustbowl each refuelled
+            // Compass stood on its stand for minutes after its timer ran out.
+            || (!cleared && field != null && HasQueuedDeparture(field, aircraft));
+    }
+
+    /// <summary>
+    /// Another landing runway at <paramref name="field"/> this aircraft fits and nobody holds, never
+    /// one crossing its own. A forward base is left alone: each hangar there owns its strip.</summary>
+    private static bool TryFindFreeRunway(Aircraft aircraft, Airbase field, Airbase.Runway.RunwayUsage current, out Airbase.Runway.RunwayUsage free)
+    {
+        free = default;
+        if (field.runways == null || field.runways.Length < 2 || field.AttachedAirbase || CommanderForwardBase.IsForwardBase(field))
+        {
+            return false;
+        }
+
+        List<Airbase.Runway>? crossing = CrossingRunwaysRef(current.Runway);
+        RunwayQuery query = BuildLandingQuery(aircraft, out _);
+        float best = float.MaxValue;
+        for (int i = 0; i < field.runways.Length; i++)
+        {
+            Airbase.Runway candidate = field.runways[i];
+            if (candidate == null
+                || ReferenceEquals(candidate, current.Runway)
+                || !candidate.Landing
+                || !candidate.IsSuitable(query)
+                || (crossing != null && crossing.Contains(candidate))
+                || CrossingRunwaysInUse(candidate))
+            {
+                continue;
+            }
+
+            Airbase.Runway.RunwayAngleResult angle = candidate.GetAngle(aircraft.transform);
+            Airbase.Runway.RunwayUsage? usage = new Airbase.Runway.RunwayUsage(candidate, angle.Reverse);
+            ChooseLandingEnd(field, ref usage);
+            if (angle.Angle < best && !IsRunwayHeldFor(aircraft, field, usage!.Value, cleared: false))
+            {
+                best = angle.Angle;
+                free = usage.Value;
+            }
+        }
+
+        return best < float.MaxValue;
+    }
+
+    /// <summary>Another lander was cleared for this runway and is still in the air on its approach.</summary>
+    private static bool IsOtherCleared(Airbase.Runway runway, Aircraft asker)
+    {
+        if (!ClearedForFinal.TryGetValue(runway, out Aircraft cleared) || ReferenceEquals(cleared, asker))
         {
             return false;
         }
@@ -1560,10 +1684,10 @@ internal sealed partial class CommanderAirCommandService
             && cleared.pilots.Length > 0
             && cleared.pilots[0] != null
             && cleared.pilots[0].currentState is AIPilotLandingState landing
-            && ReferenceEquals(LandingAirbaseRef(landing), field);
+            && ReferenceEquals(LandingRunwayUsageRef(landing).Runway, runway);
         if (!approaching)
         {
-            ClearedForFinal.Remove(field);
+            ClearedForFinal.Remove(runway);
         }
 
         return approaching;
@@ -1571,8 +1695,7 @@ internal sealed partial class CommanderAirCommandService
 
     /// <summary>
     /// Holding still on purpose during a pushback or pivot is not stuck; keeps the taxi's 30 s stuck
-    /// timer from firing.
-    /// </summary>
+    /// timer from firing.</summary>
     private static void HoldStuckTimers(AIPilotTaxiState taxi)
     {
         TaxiStuckSpeedRef(taxi) = 0f;

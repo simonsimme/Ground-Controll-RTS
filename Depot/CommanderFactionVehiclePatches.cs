@@ -18,6 +18,16 @@ internal static class CommanderFactionVehiclePatches
     [HarmonyPrefix]
     private static void DeployVehiclesPrefix(FactionHQ __instance)
     {
+        // The game keeps `reserveVehicles` (2 unless a mission says otherwise) of each type back as
+        // cargo stock. The mod's economy and the AI commander buy a vehicle by adding 1 to that
+        // stock and letting this roll it out, so with a reserve their buys never left the depot.
+        if (__instance.reserveVehicles != 0
+            && (CommanderFeatureGate.AdvancedFeaturesEnabled
+                || CommanderEnemyCommanderService.IsAiFaction(__instance, CommanderGameAccess.GetLocalHq())))
+        {
+            __instance.reserveVehicles = 0;
+        }
+
         CommanderFactionVehicleService.AutomaticDeploymentHq = __instance;
         CommanderEnemyCommanderService.Instance?.OrderDepotsForGuard(__instance);
     }
@@ -49,7 +59,7 @@ internal static class CommanderFactionVehiclePatches
         return false;
     }
 
-    [HarmonyPatch(typeof(Unit), nameof(Unit.ReportKilled))]
+    [HarmonyPatch(typeof(Unit), nameof(Unit.ReportKilled), new[] { typeof(KillCause) })]
     [HarmonyPostfix]
     private static void ReportKilledPostfix(Unit __instance, Dictionary<PersistentID, float>? ___damageCredit)
     {
@@ -67,6 +77,7 @@ internal static class CommanderFactionVehiclePatches
     [HarmonyPrefix]
     private static void UnitStartServerPrefix(Unit __instance)
     {
+        CommanderGameAccess.NoteSpawnPosition(__instance);
         CommanderBaseScope.NoteSpawned(__instance);
         CommanderFreeAiPilots.NotifyFactionUnitRegistered(__instance.NetworkHQ, __instance);
     }
@@ -133,7 +144,7 @@ internal static class CommanderFactionVehiclePatches
             && !CommanderDraftService.IsDraftMission
             && (CommanderEconomyService.GetDepotLevel(CommanderGameAccess.GetDepotOwner(__instance))
                     < CommanderEconomyService.GetRequiredDepotLevel(vehicleDefinition)
-                || CommanderEconomyService.IsResearchLocked(__instance!.NetworkHQ, vehicleDefinition)))
+                || CommanderEconomyService.IsResearchLocked(__instance!.HQ, vehicleDefinition)))
         {
             __result = false;
             return false;
@@ -148,7 +159,7 @@ internal static class CommanderFactionVehiclePatches
             return false;
         }
 
-        FactionHQ? hq = __instance == null ? null : __instance.NetworkHQ;
+        FactionHQ? hq = __instance == null ? null : __instance.HQ;
         if (CommanderUnitCap.IsFull(hq, tellPlayer: CommanderFactionVehicleService.AutomaticDeploymentHq == null)
             || CommanderUnitCap.IsKindFull(hq, vehicleDefinition, tellPlayer: CommanderFactionVehicleService.AutomaticDeploymentHq == null))
         {
@@ -179,7 +190,7 @@ internal static class CommanderFactionVehiclePatches
         }
 
         if (CommanderSupplyStoreService.Instance?.TrySpendSpawnSupply(
-            hq, __instance!.GlobalPosition(), vehicleDefinition, out string reason) == false)
+            hq, __instance!.attachedUnit.GlobalPosition(), vehicleDefinition, out string reason) == false)
         {
             CommanderSpawnService.Instance?.ReportSpawnSupplyShortfall(hq, vehicleDefinition, reason);
             if (hq != null && !ReferenceEquals(hq, CommanderGameAccess.GetLocalHq()) && LoggedRefusals.Add(__instance!))
@@ -205,9 +216,18 @@ internal static class CommanderFactionVehiclePatches
     [HarmonyPostfix]
     private static void MoveFromDepotPostfix(GroundVehicle __instance)
     {
-        if (spawningDepot != null && CommanderGameAccess.IsTrailerVehicleDefinition(__instance.definition as VehicleDefinition))
+        if (spawningDepot == null)
+        {
+            return;
+        }
+
+        if (CommanderGameAccess.IsTrailerVehicleDefinition(__instance.definition as VehicleDefinition))
         {
             CommanderDepotLane.ParkTrailer(spawningDepot, __instance);
+        }
+        else
+        {
+            CommanderDepotLane.HoldOnRamp(spawningDepot, __instance);
         }
     }
 

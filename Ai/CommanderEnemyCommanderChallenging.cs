@@ -10,8 +10,7 @@ namespace GroundControlRts;
 /// force actually standing opposite. NORMAL reads the opposition into one of four plans and rolls
 /// a convoy from that plan's odds; this scores every vehicle the depot sells against every unit
 /// the opponent fields, with the game's own numbers, and buys the ones that come out on top.
-/// The other half of the difficulty is the massed push in <c>CommanderCaptureService.ReviewMainEffort</c>.
-/// </summary>
+/// The other half of the difficulty is the massed push in <c>CommanderCaptureService.ReviewMainEffort</c>.</summary>
 internal sealed partial class CommanderEnemyCommanderService
 {
     internal const int DifficultyNormal = 0;
@@ -64,8 +63,8 @@ internal sealed partial class CommanderEnemyCommanderService
     /// <summary>Assault vehicles per air defence vehicle that travels with the massed push.</summary>
     private const int AssaultVehiclesPerEscort = 5;
 
-    /// <summary>Seconds between neutral capture landings for a CHALLENGING commander (NORMAL: 240).</summary>
-    private const float ChallengingNeutralAirCaptureSeconds = 90f;
+    /// <summary>Seconds between neutral capture landings for a CHALLENGING commander (NORMAL: 240): three at once, a new one every 30 s.</summary>
+    private const float ChallengingNeutralAirCaptureSeconds = 30f;
 
     /// <summary>Seconds between two fixes on the same gun. See <see cref="LocateBattery"/>.</summary>
     private const float BatteryFixSeconds = 5f;
@@ -114,8 +113,7 @@ internal sealed partial class CommanderEnemyCommanderService
     }
 
     /// <summary>
-    /// Whether this commander plays CHALLENGING. The saved setting, for every AI faction alike.
-    /// </summary>
+    /// Whether this commander plays CHALLENGING. The saved setting, for every AI faction alike.</summary>
     internal static bool IsChallenging(FactionHQ? hq)
     {
         if (hq == null || hq.faction == null)
@@ -164,8 +162,7 @@ internal sealed partial class CommanderEnemyCommanderService
 
     /// <summary>
     /// A rotary airframe that can be landed on an empty base to take it: no cargo aboard (the game
-    /// would fly it off on a delivery) and no hook (that one is the builder airlift).
-    /// </summary>
+    /// would fly it off on a delivery) and no hook (that one is the builder airlift).</summary>
     private static bool HasCaptureLander(FactionHQ hq)
     {
         foreach (Aircraft aircraft in EnumerateAircraft(hq))
@@ -199,8 +196,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// of its weapons that pierce the target's armour, rated by the game's own
     /// <c>RoleIdentity.OpportunityAgainst</c>. The armour gate is the base game's
     /// (<c>CombatAI.AnalyzeTarget</c> drops a weapon below the target's tier), which is why a
-    /// carrier's autocannon counts for nothing against a tank and its missile for everything.
-    /// </summary>
+    /// carrier's autocannon counts for nothing against a tank and its missile for everything.</summary>
     private static float Matchup(UnitDefinition attacker, UnitDefinition target)
     {
         List<(float Tier, RoleIdentity Role)> arsenal = GetArsenal(attacker);
@@ -247,8 +243,7 @@ internal sealed partial class CommanderEnemyCommanderService
 
     /// <summary>
     /// Self-check for the counter pick's arithmetic: the score must rise with how much of the
-    /// opposition a vehicle can hurt and fall with how much of it can hurt the vehicle back.
-    /// </summary>
+    /// opposition a vehicle can hurt and fall with how much of it can hurt the vehicle back.</summary>
     private static void CheckCounterWeights()
     {
         if (CounterWeight(0.8f, 0f, 30f, 0) <= CounterWeight(0.4f, 0f, 30f, 0)
@@ -279,8 +274,7 @@ internal sealed partial class CommanderEnemyCommanderService
 
     /// <summary>
     /// Counter-battery: a gun that lands a round on a CHALLENGING commander's unit is put on that
-    /// commander's contact list, where its own guns and attack aircraft can find it.
-    /// </summary>
+    /// commander's contact list, where its own guns and attack aircraft can find it.</summary>
     private void LocateBattery(FactionHQ hq, PersistentID by, bool anyAttacker)
     {
         if (!by.IsValid
@@ -302,8 +296,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// <summary>
     /// A CHALLENGING commander's income building is being hit: the attacker goes on its contact list
     /// and half its fighters fly a CAP over the building until the raid has been quiet for
-    /// <see cref="EcoAlarmSeconds"/>. The review is pulled forward, since that is what tasks the wing.
-    /// </summary>
+    /// <see cref="EcoAlarmSeconds"/>. The review is pulled forward, since that is what tasks the wing.</summary>
     private void RaiseEcoAlarm(FactionHQ hq, CommanderState state, Unit building, PersistentID by)
     {
         LocateBattery(hq, by, anyAttacker: true);
@@ -319,22 +312,34 @@ internal sealed partial class CommanderEnemyCommanderService
     }
 
     /// <summary>
-    /// Saves toward, and buys, the CHALLENGING commander's guns: the cheapest artillery the depot
+    /// Saves toward, and buys, the CHALLENGING commander's guns: a mix of the artillery the depot
     /// sells, until a quarter of its fighting vehicles are guns. A fund for the reason the air wing
     /// has one: a gun costs a dozen carriers, and a review's slice never reaches its price.
-    /// Returns what it took out of this review's pot.
-    /// </summary>
+    /// Returns what it took out of this review's pot.</summary>
     private float TryBuyArtillery(FactionHQ hq, CommanderState state, float spendable)
     {
+        // A mix of tube and rocket artillery:
+        // the gun it owns fewest of, the dearer on a tie. The cheapest alone was always
+        // the HLT, so an MSV MLRS was never bought even once researched. Ballistic launchers have their own
+        // cap and strike site.
         VehicleDefinition? gun = null;
+        int gunOwned = int.MaxValue;
         for (int i = 0; i < catalog.Count; i++)
         {
             VehicleDefinition definition = catalog[i];
-            if (definition.vehicleType == VehicleType.ART
-                && IsCombatVehicle(definition)
-                && (gun == null || definition.value < gun.value))
+            if (definition.vehicleType != VehicleType.ART
+                || !IsCombatVehicle(definition)
+                || IsBallisticLauncherType(definition)
+                || IsArtilleryCapped(definition))
+            {
+                continue;
+            }
+
+            int count = CountOwned(hq, definition);
+            if (gun == null || count < gunOwned || (count == gunOwned && definition.value > gun.value))
             {
                 gun = definition;
+                gunOwned = count;
             }
         }
 
@@ -368,8 +373,7 @@ internal sealed partial class CommanderEnemyCommanderService
 
     /// <summary>
     /// Adds what is bought and still waiting in the reserve to this review's owned counts, and
-    /// returns how many fighting vehicles that is. NORMAL counts only what is on the field.
-    /// </summary>
+    /// returns how many fighting vehicles that is. NORMAL counts only what is on the field.</summary>
     private int NoteReserve(FactionHQ hq)
     {
         int waiting = 0;
@@ -438,8 +442,7 @@ internal sealed partial class CommanderEnemyCommanderService
 
     /// <summary>
     /// One convoy vehicle. NORMAL rolls on its plan; CHALLENGING rolls on how each vehicle scores
-    /// against the opposition, and falls back to the plan while there is nothing to read.
-    /// </summary>
+    /// against the opposition, and falls back to the plan while there is nothing to read.</summary>
     private VehicleDefinition? Pick(float budget, EnemyPlan plan, bool airDefenceOnly)
     {
         return counterBuying && oppositionWeight > 0f
@@ -503,8 +506,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// <summary>
     /// The numbers the counter pick runs on, once per commander: every vehicle it can buy with its
     /// armour tier, what it pierces and what the game rates it against. All of it is asset data a
-    /// decompile cannot read, so this line is the only place to check the pick against.
-    /// </summary>
+    /// decompile cannot read, so this line is the only place to check the pick against.</summary>
     private void LogCounterRosterOnce(FactionHQ hq)
     {
         // Again whenever a depot upgrade opens more of the roster.

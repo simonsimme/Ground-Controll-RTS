@@ -67,7 +67,7 @@ internal static class CommanderCapturePatches
             foreach (Unit unit in square.units)
             {
                 if (unit != null && !unit.disabled && unit.NetworkHQ == hq
-                    && (unit is GroundVehicle || (unit is Aircraft && unit.radarAlt < AircraftHeadCeilingMeters))
+                    && IsHead(unit)
                     && !FastMath.OutOfRange(unit.transform.position, center, range))
                 {
                     count++;
@@ -196,6 +196,15 @@ internal static class CommanderCapturePatches
         return false;
     }
 
+    /// <summary>A ground vehicle, or a crewed aircraft low enough to be at the base. Drones (the Q-4D
+    /// Hammerhead flies with a mechanical pilot) neither take nor hold a base.</summary>
+    private static bool IsHead(Unit unit)
+    {
+        return unit is GroundVehicle
+            || (unit is Aircraft aircraft && aircraft.radarAlt < AircraftHeadCeilingMeters
+                && !(aircraft.pilots.Length > 0 && aircraft.pilots[0].category == Pilot.Category.Mechanical));
+    }
+
     /// <summary>Tallies every live ground vehicle and aircraft inside the ring into <see cref="Sides"/>,
     /// with the same range test as <c>Capture.GetInRangeUnits</c>.</summary>
     private static void CountUnits(ICapturable target, out int totalCount, out float totalStrength)
@@ -210,7 +219,7 @@ internal static class CommanderCapturePatches
             foreach (Unit unit in square.units)
             {
                 if (unit == null || unit.disabled || unit.NetworkHQ == null
-                    || !(unit is GroundVehicle || (unit is Aircraft && unit.radarAlt < AircraftHeadCeilingMeters))
+                    || !IsHead(unit)
                     || FastMath.OutOfRange(unit.transform.position, center, range))
                 {
                     continue;

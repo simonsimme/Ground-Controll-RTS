@@ -201,7 +201,7 @@ internal sealed partial class CommanderEconomyService
     private static List<Transform> DoorsNear(Vector3 point, float meters)
     {
         List<Transform> doors = new();
-        foreach (VehicleDepot depot in Object.FindObjectsOfType<VehicleDepot>())
+        foreach (VehicleDepot depot in CommanderGameAccess.GetSceneDepots())
         {
             Transform? door = depot != null ? CommanderGameAccess.GetDepotSpawnTransform(depot) : null;
             if (door != null && FastMath.InRange(door.position, point, meters))
@@ -242,7 +242,7 @@ internal sealed partial class CommanderEconomyService
     /// </summary>
     private static void DealRadarStations(GlobalPosition home, FactionHQ localHq, FactionHQ enemyHq)
     {
-        Building[] buildings = Object.FindObjectsOfType<Building>();
+        Building[] buildings = Object.FindObjectsByType<Building>(FindObjectsSortMode.None);
         Building? nearest = null;
         float best = float.MaxValue;
         foreach (Building building in buildings)
@@ -322,7 +322,7 @@ internal sealed partial class CommanderEconomyService
         if (localHq == null
             || !localHq.IsServer
             || enemyHq == null
-            || !enemyHq.TryGetNearestDepot(Vector3.zero, float.MaxValue, out _))
+            || !enemyHq.TryGetNearestDepot(Vector3.zero, out _, float.MaxValue))
         {
             return;
         }
@@ -338,7 +338,7 @@ internal sealed partial class CommanderEconomyService
                 && airbase.SavedAirbase?.Capturable == true
                 && System.Array.IndexOf(startBases, airbase.SavedAirbase.UniqueName) >= 0
                 && !IsThirdFactions(airbase, localHq, enemyHq)
-                && !enemyHq.TryGetNearestDepot(airbase.center.position, airbase.GetRadius(), out _))
+                && !enemyHq.TryGetNearestDepot(airbase.center.position, out _, airbase.GetRadius()))
             {
                 pool.Add(airbase);
             }
@@ -356,7 +356,9 @@ internal sealed partial class CommanderEconomyService
         // check cannot call the match before it starts.
         if (!ReferenceEquals(home.CurrentHQ, localHq))
         {
+            FactionHQ? previous = home.CurrentHQ;
             home.capture.ForceCapture(localHq);
+            CommanderCaptureSpoils.HandOver(home, previous);
         }
 
         // Every other base is the enemy's, whoever the JSON or the map left holding it: a base nobody
@@ -377,7 +379,14 @@ internal sealed partial class CommanderEconomyService
             }
             else if (!ReferenceEquals(airbase.CurrentHQ, enemyHq) && !IsThirdFactions(airbase, localHq, enemyHq))
             {
+                // The capture hook skips its handover in the first 10 s (the mission's own load-time
+                // handouts), which is when the deal runs. Without it, a base dealt to the enemy kept
+                // the buildings the mission authored round it for the other side: the match's first
+                // stand-in is Primeva, so Dustbowl went to Boscali with Primeva's capital (two depots,
+                // three AA emplacements, none tied to the airbase) still standing on it.
+                FactionHQ? previous = airbase.CurrentHQ;
                 airbase.capture.ForceCapture(enemyHq);
+                CommanderCaptureSpoils.HandOver(airbase, previous);
             }
         }
 
@@ -537,7 +546,7 @@ internal sealed partial class CommanderEconomyService
 
             // The host, a guest's team, and the enemy commander, which builds with them too.
             if ((ReferenceEquals(hq, localHq) || CommanderEnemyCommanderService.HasHumanPlayers(hq) || ai)
-                && hq.TryGetNearestDepot(Vector3.zero, float.MaxValue, out VehicleDepot depot)
+                && hq.TryGetNearestDepot(Vector3.zero, out VehicleDepot depot, float.MaxValue)
                 && TryGiveStartingBuilders(hq, depot, CommanderMapSettings.StartingBuilders))
             {
                 startingBuildersGiven.Add(hq);
@@ -569,7 +578,7 @@ internal sealed partial class CommanderEconomyService
                 continue;
             }
 
-            if (owner.TryGetNearestDepot(airbase.center.position, Mathf.Max(airbase.GetRadius(), BaseSiteMaxMeters), out VehicleDepot depot)
+            if (owner.TryGetNearestDepot(airbase.center.position, out VehicleDepot depot, Mathf.Max(airbase.GetRadius(), BaseSiteMaxMeters))
                 && TryGiveStartingBuilders(owner, depot, count))
             {
                 championsBuildersDealt[owner] = dealt + count;
@@ -625,9 +634,9 @@ internal sealed partial class CommanderEconomyService
         // Every base now has two depots side by side, and a verge clear of one door can be the
         // other's doorway: the clear-spot search sees buildings, not the empty lane in front of one.
         List<Transform> doors = new();
-        foreach (VehicleDepot other in Object.FindObjectsOfType<VehicleDepot>())
+        foreach (VehicleDepot other in CommanderGameAccess.GetSceneDepots())
         {
-            Transform? otherDoor = other != null && ReferenceEquals(other.NetworkHQ, hq)
+            Transform? otherDoor = other != null && ReferenceEquals(other.HQ, hq)
                 ? CommanderGameAccess.GetDepotSpawnTransform(other)
                 : null;
             if (otherDoor != null && FastMath.InRange(otherDoor.position, door.position, 500f))

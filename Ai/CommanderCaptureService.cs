@@ -6,8 +6,7 @@ namespace GroundControlRts;
 /// <summary>
 /// Expansion: taking airbases the faction does not hold. Owns the capture-target list both
 /// commanders read, the player's capture order, and the enemy commander's decision to go and take
-/// a base.
-/// </summary>
+/// a base.</summary>
 /// <remarks>
 /// The game's capture rule is simply "have a unit with <c>CaptureStrength</c> inside the airbase's
 /// <c>CaptureRange</c>" (<c>Capture.GetInRangeUnits</c>), so a capture order is a move order into
@@ -51,8 +50,7 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
     /// Fewest pushes a commander runs at once, however few bases it holds. One push per base held
     /// meant the duel's enemy, with one base, sent three vehicles at one neutral field for the whole
     /// match and never took anything; the spare pushes stage from the same base and, because a base
-    /// another push is taking is passed over, each goes for a different field.
-    /// </summary>
+    /// another push is taking is passed over, each goes for a different field.</summary>
     private const int MinEnemyDrives = 3;
 
     /// <summary>Free fighters one base keeps round its depots before the rest are sent to attack,
@@ -105,8 +103,7 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
     /// <see cref="SpreadGroupRadiusMeters"/> of its group's centre. Every vehicle pinned to the one
     /// shared point piled a Champions push of 100 into a single knot that jammed the pathfinder and
     /// fed artillery, and one 250 m disc of them was still one target. The farthest spot (550 m)
-    /// stays inside both arrival radii, so a spread vehicle still counts as gathered.
-    /// </summary>
+    /// stays inside both arrival radii, so a spread vehicle still counts as gathered.</summary>
     private const int MaxSpreadGroups = 7;
     private const int VehiclesPerSpreadGroup = 8;
     private const float SpreadGroupMeters = 450f;
@@ -128,20 +125,17 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
     /// <summary>
     /// How close to a runway edge, hangar or pad an order has to land to mean "go and take this
     /// base" when only aircraft are selected. Wider than <see cref="OnFieldMeters"/> because the
-    /// base is aimed at rather than a single landing spot, and far tighter than the capture ring.
-    /// </summary>
+    /// base is aimed at rather than a single landing spot, and far tighter than the capture ring.</summary>
     private const float AirCaptureFieldMeters = 400f;
 
     /// <summary>
     /// Clear space a capture squad's hold point needs. Roughly a couple of vehicle lengths, which
-    /// is enough to keep the point off a terminal wall without demanding a parade ground.
-    /// </summary>
+    /// is enough to keep the point off a terminal wall without demanding a parade ground.</summary>
     private const float HoldClearanceMeters = 25f;
 
     /// <summary>
     /// How close one of your units has to get before a base counts as found. An airfield is a big
-    /// thing seen from the air and a small thing seen from a road, hence two ranges rather than one.
-    /// </summary>
+    /// thing seen from the air and a small thing seen from a road, hence two ranges rather than one.</summary>
     private const float AirDiscoveryMeters = 12000f;
     private const float GroundDiscoveryMeters = 4000f;
 
@@ -214,8 +208,7 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
     /// redirectable: the capture snap reaches a whole ring plus slack, so once a squad is standing
     /// on a base every order the player gives it nearby snapped straight back to the same hold
     /// point and the units looked stuck. A unit already sent to that base is not re-snapped, so
-    /// the second order is taken literally and drives it off.
-    /// </summary>
+    /// the second order is taken literally and drives it off.</summary>
     private readonly Dictionary<Unit, Airbase> assignments = new();
 
     private readonly List<Unit> staleAssignments = new();
@@ -223,9 +216,11 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
     /// <summary>
     /// Bases the player has found, and the reason capture targets are not simply "every capturable
     /// airbase on the map". Sticky for the whole mission: an airfield does not move, so once you
-    /// have seen one it stays on your map, the same way a spotted neutral contact does.
-    /// </summary>
+    /// have seen one it stays on your map, the same way a spotted neutral contact does.</summary>
     private readonly HashSet<Airbase> discovered = new();
+
+    private readonly List<GlobalPosition> scoutMissiles = new();
+    private readonly Dictionary<UnitDefinition, bool> scoutByDefinition = new();
 
     /// <summary>The player's bases a "being captured" warning has been raised for, until their
     /// grip is back to full.</summary>
@@ -310,8 +305,7 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
 
     /// <summary>
     /// True while somebody is draining the owner's grip on this base, or did within the last
-    /// <see cref="ContestedSeconds"/>. Nothing may be built there meanwhile.
-    /// </summary>
+    /// <see cref="ContestedSeconds"/>. Nothing may be built there meanwhile.</summary>
     internal static bool IsBeingCaptured(Airbase? airbase)
     {
         return airbase != null
@@ -322,8 +316,7 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
 
     /// <summary>
     /// The airbase an order point lands on that this faction already holds. Ground units have no use
-    /// for one, but for an aircraft an order dropped on a field you own is a request to land and rearm.
-    /// </summary>
+    /// for one, but for an aircraft an order dropped on a field you own is a request to land and rearm.</summary>
     /// <remarks>
     /// "On the field" means on a runway or beside a hangar or landing pad, not anywhere in the capture
     /// ring, so helicopters can still be moved around near home.
@@ -367,8 +360,7 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
     /// <summary>
     /// Where a faction "is": the mean of the airbases it holds. Capture distances are measured from
     /// there, so "nearest" means nearest to its territory rather than to whichever unit happens to
-    /// have wandered furthest from home.
-    /// </summary>
+    /// have wandered furthest from home.</summary>
     internal static GlobalPosition GetTerritoryCenter(FactionHQ hq)
     {
         Vector3 sum = Vector3.zero;
@@ -389,8 +381,7 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
     /// Where a unit <paramref name="distance"/> away belongs in a nearest-first list already
     /// holding <paramref name="distances"/>, or -1 when the squad is full of nearer ones. Split out
     /// of <see cref="CollectCaptureSquad"/> so <see cref="SelfCheck"/> can run it: units cannot be
-    /// made up in a test, distances can.
-    /// </summary>
+    /// made up in a test, distances can.</summary>
     internal static int NearestInsertIndex(List<float> distances, float distance, int limit)
     {
         int at = distances.Count;
@@ -407,8 +398,7 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
     /// load next to the other self-checks, because a Unity plugin has nowhere else to run one.
     /// The rule that matters is that an empty base anywhere in reach beats a defended one next
     /// door — invert it and the enemy commander throws its capture squad at the player's airbase
-    /// instead of walking onto a free one.
-    /// </summary>
+    /// instead of walking onto a free one.</summary>
     internal static void SelfCheck()
     {
         Expect("far empty beats near held", ScoreTarget(false, EnemyReachMeters) < ScoreTarget(true, 0f));
@@ -437,17 +427,31 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
         return string.IsNullOrEmpty(name) ? airbase?.name ?? "airbase" : name!;
     }
 
+    internal static bool IsTakeable(Airbase? airbase, FactionHQ hq)
+    {
+        return airbase != null
+            && !airbase.disabled
+            && airbase.center != null
+            && airbase.SavedAirbase != null
+            && airbase.SavedAirbase.Capturable
+            && !ReferenceEquals(airbase.CurrentHQ, hq)
+            && !CommanderFactionsBridge.AreFriends(airbase.CurrentHQ, hq);
+    }
+
     /// <summary>
-    /// Whether this commander holds a base close enough by road to attack from. A convoy from a distant
-    /// home base is a long drive into the enemy's air force, so until then it takes neutral bases and
-    /// builds its economy. With no neutral base left it attacks from where it stands.
-    /// </summary>
+    /// Whether this commander holds a base close enough by road to attack from.
+    /// Team Duel's two home bases are 99 km apart, so a convoy from home is a long
+    /// drive into the enemy's air force and the money does more elsewhere: until then it takes
+    /// neutral bases and builds its economy. With no neutral base left there is no closer base to
+    /// wait for, so it attacks from where it stands. "Left" means within <see cref="AttackRoadMeters"/>
+    /// by road of a base it holds: on Team Duel Inverno the bases are 40-150 km apart (80-260 km by
+    /// road), so neutral fields were always left somewhere, and both CHALLENGING commanders held their
+    /// armies for 80 minutes and banked 100-200k. The far ones are the C-75's to take.</summary>
     internal static bool HasForwardBase(FactionHQ hq)
     {
-        bool neutralLeft = false;
+        bool neutralNear = false;
         foreach (KeyValuePair<string, Airbase> own in FactionRegistry.airbaseLookup)
         {
-            neutralLeft |= own.Value != null && IsTakeable(own.Value, hq) && own.Value.CurrentHQ == null && !CommanderSettings.DisableCapture;
             if (own.Value == null || !ReferenceEquals(own.Value.CurrentHQ, hq) || own.Value.center == null)
             {
                 continue;
@@ -455,17 +459,23 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
 
             foreach (KeyValuePair<string, Airbase> other in FactionRegistry.airbaseLookup)
             {
-                if (IsTakeable(other.Value, hq)
-                    && other.Value.CurrentHQ != null
-                    && GetRoadMeters(own.Value, other.Value) <= AttackRoadMeters
-                    && CommanderEnemyCommanderService.CanDriveBetween(own.Value.center.GlobalPosition(), other.Value.center.GlobalPosition()))
+                if (!IsTakeable(other.Value, hq) || GetRoadMeters(own.Value, other.Value) > AttackRoadMeters)
+                {
+                    continue;
+                }
+
+                if (other.Value.CurrentHQ == null)
+                {
+                    neutralNear |= !CommanderSettings.DisableCapture;
+                }
+                else if (CommanderEnemyCommanderService.CanDriveBetween(own.Value.center.GlobalPosition(), other.Value.center.GlobalPosition()))
                 {
                     return true;
                 }
             }
         }
 
-        return !neutralLeft;
+        return !neutralNear;
     }
 
     /// <summary>The hold point of the enemy base nearest <paramref name="from"/> that a vehicle can drive to.</summary>
@@ -498,8 +508,7 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
     /// the wall, reversed off it and drove in again forever. Any point inside <c>CaptureRange</c>
     /// captures — <c>Capture.GetInRangeUnits</c> is a plain radius test — so the squad goes to the
     /// first spot on a ring at half that radius which no building occupies. Cached per airbase:
-    /// the airfield does not move, and open ground stays open.
-    /// </summary>
+    /// the airfield does not move, and open ground stays open.</summary>
     internal static GlobalPosition GetHoldPoint(Airbase airbase)
     {
         if (HoldPoints.TryGetValue(airbase, out GlobalPosition cached))
@@ -538,8 +547,7 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
     /// middle of its capture ring. This is what makes a capture order just an order: right-click a
     /// base in the 3D view or on the map — on its own or as the last of a string of travel points —
     /// and the units go and stand in the ring instead of stopping wherever the cursor happened to
-    /// be. The slack is deliberate: a base on a zoomed-out map is a few pixels wide.
-    /// </summary>
+    /// be. The slack is deliberate: a base on a zoomed-out map is a few pixels wide.</summary>
     internal bool TryResolveCaptureOrder(ref GlobalPosition point, out CaptureTarget target)
     {
         target = default;
@@ -612,8 +620,7 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
     /// <summary>
     /// Announces a capture order and warns when the selection cannot actually move the bar. It
     /// warns rather than refuses on purpose: which units carry troops is not obvious, and an order
-    /// that silently does nothing is exactly how the first version of this looked broken.
-    /// </summary>
+    /// that silently does nothing is exactly how the first version of this looked broken.</summary>
     internal void AnnounceCaptureOrder(CaptureTarget target, Unit? anchor)
     {
         IReadOnlyList<Unit> selection = selectionService.SelectedUnits;
@@ -681,14 +688,12 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
     /// <summary>
     /// True when this commander wants to expand but owns nothing that can take ground, which is
     /// what tells <see cref="CommanderEnemyCommanderService"/> to buy a capture unit ahead of its
-    /// plan. Without this the enemy can sit on a full pot next to an empty airbase forever.
-    /// </summary>
+    /// plan. Without this the enemy can sit on a full pot next to an empty airbase forever.</summary>
     /// <summary>
     /// True only when none of this commander's pushes has a squad. With one push per base held, "any
     /// push is short" was true every review: a bought unit rolls out of whichever depot the base game
     /// picks and is claimed by a nearer push, so the short one stayed short and the plan was
-    /// overridden for the whole match.
-    /// </summary>
+    /// overridden for the whole match.</summary>
     internal bool WantsCaptureUnit(FactionHQ hq)
     {
         bool any = false;
@@ -749,8 +754,7 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
     /// <summary>
     /// True for a depot at a base of <paramref name="hq"/>'s with no drive short of units: a convoy
     /// from it only drives through friendly ground to reach the front. False while no front is known
-    /// (first review, or nothing left to take), so nothing is held for ever.
-    /// </summary>
+    /// (first review, or nothing left to take), so nothing is held for ever.</summary>
     internal bool IsRearDepot(FactionHQ hq, VehicleDepot depot)
     {
         if (!frontBases.TryGetValue(hq, out HashSet<Airbase> front) || front.Count == 0)
@@ -836,17 +840,6 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
         return best;
     }
 
-    private static bool IsTakeable(Airbase? airbase, FactionHQ hq)
-    {
-        return airbase != null
-            && !airbase.disabled
-            && airbase.center != null
-            && airbase.SavedAirbase != null
-            && airbase.SavedAirbase.Capturable
-            && !ReferenceEquals(airbase.CurrentHQ, hq)
-            && !CommanderFactionsBridge.AreAllied(airbase.CurrentHQ, hq);
-    }
-
     /// <summary>Lifts the hold-point pin off every unit a drive had committed.</summary>
     private static void ReleaseDrive(EnemyDrive drive)
     {
@@ -863,8 +856,7 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
 
     /// <summary>
     /// A point <see cref="FormUpMeters"/> short of the hold point, on the line back to the staging
-    /// base. A staging base already that close needs no form-up: the squad gathers there anyway.
-    /// </summary>
+    /// base. A staging base already that close needs no form-up: the squad gathers there anyway.</summary>
     private static bool TryGetFormUpPoint(Airbase staging, GlobalPosition hold, out GlobalPosition formUp)
     {
         formUp = hold;
@@ -898,8 +890,7 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
     /// <summary>
     /// This vehicle's own form-up point: the main one for most of the squad, or one
     /// <see cref="FlankMeters"/> to either side, so the pathfinder sends the flanks down other roads.
-    /// Keyed on the persistent id so a vehicle keeps its lane and is not re-ordered every review.
-    /// </summary>
+    /// Keyed on the persistent id so a vehicle keeps its lane and is not re-ordered every review.</summary>
     private static GlobalPosition GetLaneFormUp(GlobalPosition formUp, GlobalPosition hold, Unit unit)
     {
         int lane = (int)((unit.persistentID.Id / 7u) % ApproachLanes);
@@ -950,8 +941,7 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
     /// <summary>
     /// Sends the marching wave in from the form-up point once <see cref="RegroupShare"/> of it has
     /// closed up there, so fast carriers do not arrive minutes ahead of the tanks. What has closed up
-    /// goes on its own once it is <paramref name="required"/> strong, without waiting for later groups.
-    /// </summary>
+    /// goes on its own once it is <paramref name="required"/> strong, without waiting for later groups.</summary>
     private static int LaunchMarchers(EnemyDrive drive, GlobalPosition formUp, GlobalPosition hold, int required)
     {
         if (drive.Marching.Count == 0)
@@ -1018,8 +1008,7 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
     /// then a sunflower spiral inside the group so the spots fill it evenly. Keyed on the persistent
     /// id, not the squad index, so the spot only moves when the squad crosses a group boundary and
     /// <c>PinTo</c>'s already-ordered check holds the rest of the time. <paramref name="scale"/>
-    /// shrinks the whole pattern to fit a capture ring.
-    /// </summary>
+    /// shrinks the whole pattern to fit a capture ring.</summary>
     private static GlobalPosition SpreadAround(GlobalPosition point, Unit unit, int squadSize, float scale = 1f)
     {
         uint id = unit.persistentID.Id;
@@ -1084,8 +1073,7 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
 
     /// <summary>
     /// Lower is better. A base somebody already holds is still worth taking, but only once the
-    /// empty ones are gone — hence a whole reach added to its score rather than a separate pass.
-    /// </summary>
+    /// empty ones are gone — hence a whole reach added to its score rather than a separate pass.</summary>
     private static float ScoreTarget(bool held, float distance)
     {
         // The penalty has to be strictly larger than the reach, or an empty base at the very edge
@@ -1095,8 +1083,7 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
 
     /// <summary>
     /// How far a convoy drives between two bases: the road route, base to road included. With no route,
-    /// the straight line, because off a road the game drives straight at the destination.
-    /// </summary>
+    /// the straight line, because off a road the game drives straight at the destination.</summary>
     private static float GetRoadMeters(Airbase from, Airbase to)
     {
         if (RoadMeters.TryGetValue((from, to), out float meters))
@@ -1157,8 +1144,7 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
     /// <summary>
     /// A building stands here. Only buildings count: vehicles parked on the spot move away on
     /// their own, and treating them as blockers would make the hold point depend on whoever
-    /// happened to be standing there the first time it was asked for.
-    /// </summary>
+    /// happened to be standing there the first time it was asked for.</summary>
     private static bool IsBuiltOver(GlobalPosition point)
     {
         int hits = Physics.OverlapSphereNonAlloc(
@@ -1183,8 +1169,7 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
     /// <summary>
     /// True when every orderable unit in the selection is already committed to this base. One unit
     /// in the selection that has not been sent there means the order is reinforcement, not a
-    /// redirect, so it still snaps.
-    /// </summary>
+    /// redirect, so it still snaps.</summary>
     private bool IsSelectionAlreadySentTo(Airbase airbase)
     {
         IReadOnlyList<Unit> selection = selectionService.SelectedUnits;
@@ -1235,8 +1220,7 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
 
     /// <summary>
     /// Every capturable airbase the local faction does not already hold. Empty bases sort first: an
-    /// unheld base costs a drive, a held one costs a battle.
-    /// </summary>
+    /// unheld base costs a drive, a held one costs a battle.</summary>
     private void RefreshTargets()
     {
         targets.Clear();
@@ -1270,8 +1254,7 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
     /// Names, once per mission, every vehicle in the faction roster that carries capture strength.
     /// <c>UnitDefinition.captureStrength</c> lives in the game's asset files, not in its code, so
     /// which units can take ground cannot be read outside a running game — this line in the BepInEx
-    /// console is the answer, and an empty one says capture needs troops flown in instead.
-    /// </summary>
+    /// console is the answer, and an empty one says capture needs troops flown in instead.</summary>
     private void LogCaptureRosterOnce(FactionHQ hq)
     {
         if (loggedRoster)
@@ -1307,14 +1290,15 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
     /// <summary>
     /// Adds any capturable base one of the faction's units has come near to the found set. Runs on
     /// the target refresh rather than per frame, and only ever grows: a base drops off the list
-    /// when it is taken, never because you flew away from it.
-    /// </summary>
+    /// when it is taken, never because you flew away from it.</summary>
     private void UpdateDiscovery(FactionHQ hq)
     {
         if (CommanderBaseScope.UnitsOf(hq) == null)
         {
             return;
         }
+
+        CollectScoutMissiles(hq);
 
         foreach (KeyValuePair<string, Airbase> entry in FactionRegistry.airbaseLookup)
         {
@@ -1337,6 +1321,7 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
             }
 
             GlobalPosition center = airbase.center.GlobalPosition();
+            bool found = false;
             foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
             {
                 if (!id.TryGetUnit(out Unit unit) || unit == null || unit.disabled)
@@ -1347,20 +1332,73 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
                 float range = unit is Aircraft ? AirDiscoveryMeters : GroundDiscoveryMeters;
                 if (FastMath.InRange(unit.transform.GlobalPosition(), center, range))
                 {
-                    discovered.Add(airbase);
-                    CommanderAlertService.Instance?.NotifyCapture(
-                        $"FOUND {GetAirbaseLabel(airbase).ToUpperInvariant()} — CAPTURABLE");
+                    found = true;
                     break;
                 }
+            }
+
+            for (int i = 0; !found && i < scoutMissiles.Count; i++)
+            {
+                found = FastMath.InRange(scoutMissiles[i], center, AirDiscoveryMeters);
+            }
+
+            if (found)
+            {
+                discovered.Add(airbase);
+                CommanderAlertService.Instance?.NotifyCapture(
+                    $"FOUND {GetAirbaseLabel(airbase).ToUpperInvariant()} — CAPTURABLE");
             }
         }
     }
 
     /// <summary>
+    /// The faction's scouting missiles in flight (the Eyeball Mk.II). The game never registers a
+    /// missile in <c>FactionHQ.factionUnits</c>, so the unit walk above cannot see one; this walks the
+    /// world list the same way the fog shroud does. Only a missile with an optical detector counts,
+    /// a seeker is a radar and scouts nothing.</summary>
+    private void CollectScoutMissiles(FactionHQ hq)
+    {
+        scoutMissiles.Clear();
+        List<Unit> units = UnitRegistry.allUnits;
+        for (int i = 0; i < units.Count; i++)
+        {
+            if (units[i] is Missile missile && !missile.disabled && missile.NetworkHQ == hq && IsScoutMissile(missile))
+            {
+                scoutMissiles.Add(missile.GlobalPosition());
+            }
+        }
+    }
+
+    private bool IsScoutMissile(Missile missile)
+    {
+        UnitDefinition? definition = missile.definition;
+        if (definition != null && scoutByDefinition.TryGetValue(definition, out bool known))
+        {
+            return known;
+        }
+
+        bool scout = false;
+        foreach (TargetDetector detector in missile.GetComponentsInChildren<TargetDetector>(true))
+        {
+            if (detector is not Radar)
+            {
+                scout = true;
+                break;
+            }
+        }
+
+        if (definition != null)
+        {
+            scoutByDefinition[definition] = scout;
+        }
+
+        return scout;
+    }
+
+    /// <summary>
     /// Sends everything waiting at the form-up point once enough has gathered: half the squad still
     /// waiting, at least <see cref="AssaultWaveSize"/> (or all of it, if it is smaller). Returns how
-    /// many went in.
-    /// </summary>
+    /// many went in.</summary>
     private int LaunchWaveIfFormed(EnemyDrive drive, GlobalPosition formUp, GlobalPosition hold, int required = 0, int defenders = 0)
     {
         int waiting = 0;
@@ -1495,8 +1533,7 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
     /// commit the capture-capable units nearest that field, and keep pointing them at the ring
     /// until the base changes hands or the squad is gone. Re-issuing every review is cheap — three
     /// destinations every twenty seconds — and it is what recovers the drive when a unit is killed
-    /// on the way.
-    /// </summary>
+    /// on the way.</summary>
     private void ReviewEnemyBase(FactionHQ hq, Airbase staging, int slot, FactionHQ localHq, Airbase? objective = null)
     {
         if (!drives.TryGetValue((staging, slot), out EnemyDrive drive))
@@ -1698,8 +1735,7 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
     /// A rich commander buys faster than its drives spend: the vehicles no drive or ring took stood
     /// round the depots, the base game's obstacle check driving them back and forth until the roads
     /// were jammed. Past <see cref="CongestionFreeVehicles"/> free fighters at one base, the rest are
-    /// sent at the nearest enemy base. A base taken that way becomes the next one this checks.
-    /// </summary>
+    /// sent at the nearest enemy base. A base taken that way becomes the next one this checks.</summary>
     private void ClearCongestion(FactionHQ hq)
     {
         if (CommanderBaseScope.UnitsOf(hq) == null)
@@ -1754,8 +1790,7 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
     /// What this base goes after: measured from the base itself, not from the commander's territory
     /// centre, which on a map whose bases surround the player averages out to a point in the middle
     /// of the war. A base another of this commander's drives is already taking is passed over while
-    /// anything else is in reach, so the pushes spread out instead of stacking on one field.
-    /// </summary>
+    /// anything else is in reach, so the pushes spread out instead of stacking on one field.</summary>
     private Airbase? ChooseEnemyTarget(FactionHQ hq, Airbase staging, bool neutralOnly = false)
     {
         // Two walk-ins on one empty base is a squad wasted, so a neutral-only drive never doubles up.
@@ -1766,8 +1801,7 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
     /// <summary>
     /// Starts the massed push's next wave on its way once enough of it has gathered at the rally
     /// point: <paramref name="required"/> vehicles, or after <see cref="MainEffortTimeoutSeconds"/>
-    /// at least as many as the objective has defenders. Returns how many set off.
-    /// </summary>
+    /// at least as many as the objective has defenders. Returns how many set off.</summary>
     private int MarchIfGathered(EnemyDrive drive, GlobalPosition rally, int required, int defenders)
     {
         int waiting = 0;
@@ -1828,8 +1862,7 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
     /// <summary>
     /// The CHALLENGING commander's one massed push at a base somebody holds: the nearest it can drive
     /// to, then the next nearest from there. Everything that fights and is not in the home guard
-    /// gathers short of it and goes in once there are <see cref="MainEffortOdds"/> for every defender.
-    /// </summary>
+    /// gathers short of it and goes in once there are <see cref="MainEffortOdds"/> for every defender.</summary>
     private void ReviewMainEffort(FactionHQ hq, FactionHQ localHq)
     {
         // One push per commander: if a nearer base has been taken since, the same squad moves to it.
@@ -1979,8 +2012,7 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
     /// <summary>
     /// The <paramref name="limit"/> capture-capable units for a drive: the ones it already committed
     /// first, then the nearest to <paramref name="from"/> that no other drive has taken this review.
-    /// Committed units come first so the squad is not re-picked (and released mid-march) every review.
-    /// </summary>
+    /// Committed units come first so the squad is not re-picked (and released mid-march) every review.</summary>
     private void CollectCaptureSquad(
         FactionHQ hq, GlobalPosition from, int limit, List<Unit> committed, bool anyFighter = false, bool localOnly = false)
     {
@@ -2090,8 +2122,7 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
     /// <summary>
     /// Up to <see cref="CommanderEnemyCommanderService.ConvoyAirDefencePerDrive"/> air defence escorts
     /// and <see cref="CommanderEnemyCommanderService.ConvoySpaagPerDrive"/> Spaags on top of the squad.
-    /// Only a squad that has something in it gets any, so an escort never drives out alone.
-    /// </summary>
+    /// Only a squad that has something in it gets any, so an escort never drives out alone.</summary>
     private void AddConvoyAirDefence(FactionHQ hq, GlobalPosition from, List<Unit> committed)
     {
         if (squad.Count == 0)
@@ -2228,8 +2259,7 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
     /// <summary>
     /// A toast the moment one of the player's bases starts slipping. The base game shows capture
     /// progress nowhere, and a big enough squad drains a base in seconds, so the player's report
-    /// was losing their last base "instantly" with nothing on screen.
-    /// </summary>
+    /// was losing their last base "instantly" with nothing on screen.</summary>
     private void WarnLosingBases()
     {
         FactionHQ? localHq = CommanderGameAccess.GetLocalHq();
@@ -2272,8 +2302,7 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
         /// How far the base is from being yours, 0 to 1, across both of the game's capture steps.
         /// <c>Capture</c> first drains the owner's grip (<c>controlBalance</c> 1 to 0, then neutral) and
         /// then fills the challenger's (0 to 1). The drain is the first half of one bar and the fill the
-        /// second, so it never looks like the capture restarts; an empty base starts at half way.
-        /// </summary>
+        /// second, so it never looks like the capture restarts; an empty base starts at half way.</summary>
         internal float CaptureProgress
         {
             get
@@ -2319,8 +2348,7 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
         /// <summary>
         /// Whether <paramref name="hq"/> is the side taking this base. A held base is being taken off
         /// its owner, which is us (the target list never holds our own bases). A guest cannot see
-        /// <c>capturingHQ</c>, so on a neutral base it goes by whether our units were sent there.
-        /// </summary>
+        /// <c>capturingHQ</c>, so on a neutral base it goes by whether our units were sent there.</summary>
         internal bool IsCapturedBy(FactionHQ? hq)
         {
             if (Airbase == null || Airbase.CurrentHQ != null)

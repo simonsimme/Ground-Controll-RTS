@@ -50,21 +50,22 @@ internal sealed partial class CommanderSupplyHeliService
         }
 
         CargoAircraftOption? aircraft = FindNavalSupplyAircraft();
-        if (aircraft == null || !TryFindNavalCargo(aircraft, out CargoSlotOption? slot, out WeaponMount? mount))
+        if (aircraft == null || !TryFindNavalCargo(aircraft, out CargoSlotOption? slot, out CargoChoice? choice))
         {
-            NavalSupplyFailed("No UH-90K naval-supply loadout is available.");
+            NavalSupplyFailed("No helicopter can carry a naval supply crate.");
             return;
         }
 
-        Airbase? airbase = FindNearestNavalSupplyAirbase(hq!, aircraft.Definition, mount!, ship.transform.position);
+        Airbase? airbase = FindNearestNavalSupplyAirbase(hq!, aircraft.Definition, choice!.Mount, ship.transform.position);
         if (airbase == null)
         {
-            NavalSupplyFailed("No friendly airfield can currently spawn a UH-90K naval-supply run.");
+            NavalSupplyFailed("No friendly airfield can currently spawn a naval-supply run.");
             return;
         }
 
         bool purchased = false;
-        float cargoCost = Mathf.Max(aircraft.HardpointSets[slot!.HardpointIndex].hardpoints?.Count ?? 0, 1) * GetMountCargoCost(mount!);
+        float cargoCost = Mathf.Max(aircraft.HardpointSets[slot!.HardpointIndex].hardpoints?.Count ?? 0, 1)
+            * choice.Count * GetCargoUnitCost(choice.Unit);
         bool fromStock = hq!.GetUnitSupply(aircraft.Definition) > 0;
         if (hq.factionFunds < cargoCost + (fromStock ? 0f : CommanderEconomyService.PriceOf(aircraft.Definition)))
         {
@@ -82,7 +83,7 @@ internal sealed partial class CommanderSupplyHeliService
         }
 
         Loadout loadout = CreateEmptyLoadout(aircraft.HardpointSets.Length);
-        PlaceCargoAndClearNonCargo(loadout, aircraft.HardpointSets, slot.HardpointIndex, mount!);
+        PlaceCargoAndClearNonCargo(loadout, aircraft.HardpointSets, slot.HardpointIndex, choice);
         PendingAircraftSpawn pendingSpawn = new(
             hq,
             aircraft.Definition,
@@ -101,12 +102,16 @@ internal sealed partial class CommanderSupplyHeliService
         pendingAircraftSpawns.Add(pendingSpawn);
 
         int liveryIndex = aircraft.Definition.aircraftParameters.GetRandomLiveryForFaction(hq.faction);
-        Airbase.TrySpawnResult result = airbase.TrySpawnAircraft(
+
+        // Out of the hangar found free, not the field's first: that one can have a transport in its doors.
+        Hangar? hangar = PickFreeHangar(airbase, aircraft.Definition);
+        Airbase.TrySpawnResult result = hangar == null ? default : hangar.TrySpawnAircraft(
             null,
             aircraft.Definition,
             new LiveryKey(liveryIndex),
             loadout,
-            aircraft.Definition.aircraftParameters.DefaultFuelLevel);
+            null,
+            CommanderAirCommandService.GetSafeFuelLevel(airbase, aircraft.Definition));
         if (!result.Allowed)
         {
             pendingAircraftSpawns.Remove(pendingSpawn);
@@ -124,76 +129,54 @@ internal sealed partial class CommanderSupplyHeliService
         ship.RequestRearm();
         if (!CommanderNetwork.IsHandlingGuest)
         {
-            SetStatus($"UH-90K naval supply dispatched to {CommanderGameAccess.GetUnitLabel(ship)}.");
+            SetStatus($"Naval supply dispatched to {CommanderGameAccess.GetUnitLabel(ship)}.");
         }
     }
 
-    private static bool TryFindNavalCargo(CargoAircraftOption option, out CargoSlotOption? selectedSlot, out WeaponMount? selectedMount)
+    /// <summary>
+    /// Naval supply is a crate with a naval <c>Rearmer</c> carried in a cargo bay now, the load the
+    /// helicopter AI itself flies to ships.
+    /// </summary>
+    private static bool TryFindNavalCargo(CargoAircraftOption option, out CargoSlotOption? selectedSlot, out CargoChoice? selectedChoice)
     {
         for (int slotIndex = 0; slotIndex < option.CargoSlots.Count; slotIndex++)
         {
             CargoSlotOption slot = option.CargoSlots[slotIndex];
-            for (int mountIndex = 0; mountIndex < slot.Mounts.Count; mountIndex++)
+            for (int i = 0; i < slot.Choices.Count; i++)
             {
-                WeaponMount mount = slot.Mounts[mountIndex];
-                if (mount?.info?.rearmShip == true)
+                Rearmer? rearmer = slot.Choices[i].Unit.unitPrefab != null
+                    ? slot.Choices[i].Unit.unitPrefab.GetComponent<Rearmer>()
+                    : null;
+                if (rearmer != null && rearmer.Naval)
                 {
                     selectedSlot = slot;
-                    selectedMount = mount;
+                    selectedChoice = slot.Choices[i];
                     return true;
                 }
             }
         }
 
         selectedSlot = null;
-        selectedMount = null;
+        selectedChoice = null;
         return false;
     }
 
-    private static bool TrySelectNavalSupplyStation(Aircraft aircraft)
-    {
-        for (int i = 0; i < aircraft.weaponStations.Count; i++)
-        {
-            WeaponStation station = aircraft.weaponStations[i];
-            if (station?.WeaponInfo?.rearmShip == true && station.Ammo > 0)
-            {
-                aircraft.weaponManager.currentWeaponStation = station;
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static bool OverrideNavalSupplyTarget(AIHeloTransportState state, Aircraft aircraft, CargoMission mission)
+    /// <summary>
+    /// Keeps a naval run's zone on its ship, led by 30 s of the ship's way like the state's own naval
+    /// mode, and the run an airdrop: the crate comes down under its canopy beside the ship.
+    /// </summary>
+    private static bool TrackNavalTarget(CargoMission mission)
     {
         Ship? ship = mission.NavalTarget;
-        if (ship == null || ship.disabled || ship.NetworkHQ != mission.Hq || !TrySelectNavalSupplyStation(aircraft))
+        if (ship == null || ship.disabled || ship.NetworkHQ != mission.Hq)
         {
             mission.TargetOverrideActive = false;
             return false;
         }
 
-        LastLandingSpotCheckField?.SetValue(state, Time.timeSinceLevelLoad);
-        TimeWithoutMissionField?.SetValue(state, 0f);
-        AirdropField?.SetValue(state, true);
-        TransportModeField?.SetValue(state, AIHeloTransportState.TransportMode.NavalSupply);
-        state.stateDisplayName = $"Supplying {CommanderGameAccess.GetUnitLabel(ship)}";
-        if (PilotField?.GetValue(state) is Pilot pilot)
-        {
-            pilot.flightInfo.EnemyContact = true;
-        }
-
-        object? destination = TransportDestinationField?.GetValue(state);
-        if (destination == null || UpdateLzForUnitMethod == null)
-        {
-            return false;
-        }
-
-        DestinationValidMissionField?.SetValue(destination, true);
-        DestinationDropConditionsField?.SetValue(destination, false);
-        UpdateLzForUnitMethod.Invoke(destination, new object[] { aircraft, ship });
-        TransportDestinationField?.SetValue(state, destination);
+        Vector3 lead = ship.rb != null ? ship.rb.linearVelocity * 30f : Vector3.zero;
+        mission.DeliveryTargets[0] = ship.GlobalPosition() + lead;
+        mission.Airdrop = true;
         return true;
     }
 
@@ -204,19 +187,28 @@ internal sealed partial class CommanderSupplyHeliService
             RefreshOptions();
         }
 
+        // The UH-90K first, as before the cargo rework; any other helicopter whose bay takes the
+        // naval crate after it.
+        CargoAircraftOption? fallback = null;
         for (int i = 0; i < aircraftOptions.Count; i++)
         {
             CargoAircraftOption option = aircraftOptions[i];
+            if (!option.Rotary || !TryFindNavalCargo(option, out _, out _))
+            {
+                continue;
+            }
+
             string identity = $"{option.Definition.unitName} {option.Definition.code} {option.Definition.jsonKey}";
-            if ((identity.IndexOf("UH-90K", StringComparison.OrdinalIgnoreCase) >= 0
-                    || identity.IndexOf("UtilityHelo1", StringComparison.OrdinalIgnoreCase) >= 0)
-                && TryFindNavalCargo(option, out _, out _))
+            if (identity.IndexOf("UH-90K", StringComparison.OrdinalIgnoreCase) >= 0
+                || identity.IndexOf("UtilityHelo1", StringComparison.OrdinalIgnoreCase) >= 0)
             {
                 return option;
             }
+
+            fallback ??= option;
         }
 
-        return null;
+        return fallback;
     }
 
     /// <summary>The host's half of a guest's REQUEST NAVAL SUPPLY, run with the guest's faction acting.</summary>

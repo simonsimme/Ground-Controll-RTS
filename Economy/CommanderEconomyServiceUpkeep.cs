@@ -127,8 +127,17 @@ internal sealed partial class CommanderEconomyService
                 || CommanderGameAccess.GetVehicleCategoryLabel(vehicle) == "Artillery");
     }
 
+    /// <summary>
+    /// The price upkeep is a share of. A vehicle depot's is 0: its prefab carries weapons, which
+    /// makes it an armed building that restocks, but it is production, not defence, and holds free.
+    /// </summary>
     internal static float GetDefencePrice(Unit unit)
     {
+        if (unit is Building && unit.GetComponentInChildren<VehicleDepot>() != null)
+        {
+            return 0f;
+        }
+
         return unit.definition is BuildingDefinition building
             ? GetStructureCost(building)
             : unit.definition != null ? unit.definition.value : 0f;

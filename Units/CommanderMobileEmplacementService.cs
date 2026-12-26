@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Reflection;
 using HarmonyLib;
-using NuclearOption.Networking;
 using UnityEngine;
 
 namespace GroundControlRts;
@@ -135,7 +134,9 @@ internal sealed class CommanderMobileEmplacementService : ICommanderActivate, IC
     internal static bool ShouldBlockDestination(UnitCommand command)
     {
         CommanderMobileEmplacementService? service = Instance;
-        return service != null && !service.issuingInternalHaulerCommand && IsReservedHauler(command.GetComponent<Unit>());
+
+        // RearmVehicleAI.LeaveDepot fires from an async delay, after the vehicle can already be destroyed.
+        return service != null && command != null && !service.issuingInternalHaulerCommand && IsReservedHauler(command.GetComponent<Unit>());
     }
 
     internal static bool IsMoveableTrailer(Unit? unit)
@@ -143,6 +144,34 @@ internal sealed class CommanderMobileEmplacementService : ICommanderActivate, IC
         return unit is GroundVehicle vehicle
             && CommanderGameAccess.IsFriendlyUnit(vehicle, CommanderGameAccess.GetLocalHq())
             && CommanderGameAccess.IsTrailerVehicleDefinition(vehicle.definition as VehicleDefinition);
+    }
+
+    /// <summary>
+    /// Sets every deployable part's staysDeployed flag: to the saved values, or all off when
+    /// <paramref name="values"/> is null. Returns what the flags were.
+    /// </summary>
+    internal static bool[] SetPartsStayDeployed(GroundVehicle vehicle, bool[]? values)
+    {
+        if (DeployablePartsField?.GetValue(vehicle) is not Array parts || parts.Length == 0)
+        {
+            return Array.Empty<bool>();
+        }
+
+        FieldInfo? flag = AccessTools.Field(parts.GetType().GetElementType(), "staysDeployed");
+        bool[] old = new bool[parts.Length];
+        for (int i = 0; i < parts.Length; i++)
+        {
+            object? part = parts.GetValue(i);
+            if (part == null || flag == null)
+            {
+                continue;
+            }
+
+            old[i] = (bool)flag.GetValue(part);
+            flag.SetValue(part, values != null && i < values.Length && values[i]);
+        }
+
+        return old;
     }
 
     /// <summary>Whether the trailer or hauler is in a hitch job, and whether that job is already towing.</summary>
@@ -174,8 +203,8 @@ internal sealed class CommanderMobileEmplacementService : ICommanderActivate, IC
     internal void BeginHitch()
     {
         // The tractor is driven by the host; a guest's hitch is asked for and the host picks the tractor.
-        if (NetworkManagerNuclearOption.i == null
-            || (!NetworkManagerNuclearOption.i.Server.Active && !CommanderNetwork.HostHasMod))
+        if (CommanderGameAccess.NetworkManager == null
+            || (!CommanderGameAccess.NetworkManager.Server.Active && !CommanderNetwork.HostHasMod))
         {
             SetStatus(CommanderNetwork.HostMissingReason);
             return;
@@ -384,34 +413,6 @@ internal sealed class CommanderMobileEmplacementService : ICommanderActivate, IC
                 RestoreLauncherElevation(job);
             }
         }
-    }
-
-    /// <summary>
-    /// Sets every deployable part's staysDeployed flag: to the saved values, or all off when
-    /// <paramref name="values"/> is null. Returns what the flags were.
-    /// </summary>
-    private static bool[] SetPartsStayDeployed(GroundVehicle vehicle, bool[]? values)
-    {
-        if (DeployablePartsField?.GetValue(vehicle) is not Array parts || parts.Length == 0)
-        {
-            return Array.Empty<bool>();
-        }
-
-        FieldInfo? flag = AccessTools.Field(parts.GetType().GetElementType(), "staysDeployed");
-        bool[] old = new bool[parts.Length];
-        for (int i = 0; i < parts.Length; i++)
-        {
-            object? part = parts.GetValue(i);
-            if (part == null || flag == null)
-            {
-                continue;
-            }
-
-            old[i] = (bool)flag.GetValue(part);
-            flag.SetValue(part, values != null && i < values.Length && values[i]);
-        }
-
-        return old;
     }
 
     private static void CaptureLauncherElevation(TowJob job)

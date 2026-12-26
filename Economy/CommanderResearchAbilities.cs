@@ -7,8 +7,7 @@ namespace GroundControlRts;
 /// Abilities: capstones that, once researched, give a power fired from the research window's
 /// ABILITIES tab, which runs for a while and then needs its cooldown. The host owns the timers and
 /// copies the guest's own faction's to it, as remaining seconds, since clocks differ between peers.
-/// The AI commander fires each one as soon as it is ready.
-/// </summary>
+/// The AI commander fires each one as soon as it is ready.</summary>
 internal sealed partial class CommanderEconomyService
 {
     /// <summary>Every ability: the tech that unlocks it, how long it runs (0 for at once), and its cooldown.</summary>
@@ -31,8 +30,7 @@ internal sealed partial class CommanderEconomyService
     /// <summary>
     /// What each plan needs from the lab first: the units it fields, then what makes them better.
     /// These jump the AI's order at HIGH (<see cref="PickAiResearch"/>), so a commander that turns to
-    /// air defence researches its radar SAMs next rather than whatever its list had come to.
-    /// </summary>
+    /// air defence researches its radar SAMs next rather than whatever its list had come to.</summary>
     private static readonly Dictionary<CommanderEnemyCommanderService.EnemyPlan, CommanderTech[]> AiPlanNeeds = new()
     {
         [CommanderEnemyCommanderService.EnemyPlan.Spearhead] = new[]
@@ -53,6 +51,14 @@ internal sealed partial class CommanderEconomyService
         {
             CommanderTech.RefineryOptimisation, CommanderTech.AssemblyLines, CommanderTech.RadarCalibration,
         },
+    };
+
+    /// <summary>Artillery a commander with a front researches whatever its plan.
+    /// An Inverno match's Boscali, on
+    /// SPEARHEAD all match, never researched a gun.</summary>
+    private static readonly CommanderTech[] AiFrontNeeds =
+    {
+        CommanderTech.MobileArtillery, CommanderTech.RocketArtillery, CommanderTech.ArtilleryMagazines,
     };
 
     /// <summary>Guest: until when the enemy's Blackout holds this guest's faction's radars.</summary>
@@ -147,13 +153,29 @@ internal sealed partial class CommanderEconomyService
         return false;
     }
 
+    /// <summary>The plan's needs, then <see cref="AiFrontNeeds"/> once it holds more than one land base.</summary>
+    private static IEnumerable<CommanderTech> GetAiNeeds(FactionHQ hq, CommanderEnemyCommanderService.EnemyPlan plan)
+    {
+        foreach (CommanderTech need in AiPlanNeeds[plan])
+        {
+            yield return need;
+        }
+
+        if (CountLandBases(hq) > 1)
+        {
+            foreach (CommanderTech need in AiFrontNeeds)
+            {
+                yield return need;
+            }
+        }
+    }
+
     /// <summary>
     /// An AI commander's research order: its starters, the first <see cref="AiBuildAfter"/> of
     /// <see cref="AiResearchOrder"/>, then its build (two doctrine lines and their synergy), then the rest.
     /// The build follows its plan (armour against a static line, guns against armour, the air
     /// defence net against air power) and is chosen afresh each time until its first doctrine is
-    /// queued; RECON SCREEN, with nothing to counter, picks by the faction's name.
-    /// </summary>
+    /// queued; RECON SCREEN, with nothing to counter, picks by the faction's name.</summary>
     private static List<CommanderTech> GetAiOrder(FactionHQ hq, ResearchState state)
     {
         if (state.AiOrder != null)
@@ -239,15 +261,15 @@ internal sealed partial class CommanderEconomyService
                 text = $"War Bonds Drive raised {FundsLabel(funds)}.";
                 break;
             case CommanderTech.FireMission:
-                RefreshMagazines();
+                QueueChangedSides();
                 text += $" Artillery fires and reloads twice as fast, carries 50% more rounds and its rounds are hardened for {ability.Duration:0} s.";
                 break;
             case CommanderTech.SaturationSalvo:
-                RefreshMagazines();
+                QueueChangedSides();
                 text += $" Fire and reload twice as fast for {ability.Duration:0} s.";
                 break;
             case CommanderTech.Blackout:
-                RefreshSensors();
+                QueueChangedSides();
                 text += $" Enemy radars see half as far for {ability.Duration:0} s.";
                 foreach (FactionHQ other in FactionRegistry.GetAllHQs())
                 {

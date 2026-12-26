@@ -32,6 +32,10 @@ internal sealed class CommanderFogShroud
     private const float LiftMeters = 30f;
     private const float StampSeconds = 0.5f;
     private const int ChunksBuiltPerFrame = 4;
+
+    /// <summary>Height-map rows folded into <see cref="peak"/> a frame: 16 frames for a 4096 px bake.</summary>
+    private const int PeakRowsPerFrame = 256;
+
     private const float MinimumSight = 500f;
 
     // Aircraft eyes reach far further than a vehicle's: a Cricket spotted targets well outside the old
@@ -100,6 +104,10 @@ internal sealed class CommanderFogShroud
     private float[]? roof;
     private float[]? floor;
     private float[]? raise;
+
+    // Per vertex, global y: the highest height pixel whose nearest vertex it is. Filled a few rows a frame.
+    private float[]? peak;
+    private int peakRow;
     private int built;
     private GameObject? root;
     private Material? material;
@@ -163,6 +171,8 @@ internal sealed class CommanderFogShroud
         roof = null;
         floor = null;
         raise = null;
+        peak = null;
+        peakRow = 0;
         current = null;
         built = 0;
         visibleNow.Clear();
@@ -207,7 +217,12 @@ internal sealed class CommanderFogShroud
             Stamp(local);
         }
 
-        for (int i = 0; built < meshes!.Length && i < ChunksBuiltPerFrame; i++)
+        if (peakRow < heightMap.ResolutionY)
+        {
+            FoldPeakRows();
+        }
+
+        for (int i = 0; peakRow >= heightMap.ResolutionY && built < meshes!.Length && i < ChunksBuiltPerFrame; i++)
         {
             BuildChunk(built++);
         }
@@ -266,6 +281,71 @@ internal sealed class CommanderFogShroud
         return material;
     }
 
+    /// <summary>A disabled or inactive renderer reports empty bounds; its mesh's box says where it stands.</summary>
+    private static Bounds WorldBounds(Renderer renderer)
+    {
+        Bounds bounds = renderer.bounds;
+        if (bounds.size != Vector3.zero || !renderer.TryGetComponent(out MeshFilter filter) || filter.sharedMesh == null)
+        {
+            return bounds;
+        }
+
+        Bounds local = filter.sharedMesh.bounds;
+        Matrix4x4 matrix = renderer.transform.localToWorldMatrix;
+        Bounds world = new(matrix.MultiplyPoint3x4(local.center), Vector3.zero);
+        for (int i = 0; i < 8; i++)
+        {
+            Vector3 corner = local.center + Vector3.Scale(local.extents, new Vector3((i & 1) == 0 ? -1 : 1, (i & 2) == 0 ? -1 : 1, (i & 4) == 0 ? -1 : 1));
+            world.Encapsulate(matrix.MultiplyPoint3x4(corner));
+        }
+
+        return world;
+    }
+
+    /// <summary>
+    /// Every height pixel raises the peak of its nearest vertex. The roof over a vertex is the highest peak
+    /// of it and its eight neighbours, which covers every pixel within a cell and a half: every point of a
+    /// cell is within a cell of its four corners, so the roof drawn between them clears every summit in it.
+    /// Nine samples at half a cell left sharp Inverno peaks (205 m cells, 40 m pixels) standing out of the black.
+    /// </summary>
+    private void FoldPeakRows()
+    {
+        int resX = heightMap.ResolutionX;
+        int resY = heightMap.ResolutionY;
+        float halfX = mapSize.x * 0.5f;
+        float halfZ = mapSize.y * 0.5f;
+        int end = Mathf.Min(resY, peakRow + PeakRowsPerFrame);
+        for (; peakRow < end; peakRow++)
+        {
+            float gz = ((peakRow / (float)(resY - 1)) - 0.5f) * mapSize.y;
+            int vz = Mathf.Clamp(Mathf.RoundToInt((gz + halfZ) / cell), 0, vertsZ - 1) * vertsX;
+            for (int x = 0; x < resX; x++)
+            {
+                float gx = ((x / (float)(resX - 1)) - 0.5f) * mapSize.x;
+                int v = vz + Mathf.Clamp(Mathf.RoundToInt((gx + halfX) / cell), 0, vertsX - 1);
+                float h = heightMap.GetPixelHeight(x, peakRow);
+                if (h > peak![v])
+                {
+                    peak[v] = h;
+                }
+            }
+        }
+    }
+
+    private float RoofPeak(int x, int z)
+    {
+        float top = 0f;
+        for (int oz = Mathf.Max(0, z - 1); oz <= Mathf.Min(vertsZ - 1, z + 1); oz++)
+        {
+            for (int ox = Mathf.Max(0, x - 1); ox <= Mathf.Min(vertsX - 1, x + 1); ox++)
+            {
+                top = Mathf.Max(top, peak![(oz * vertsX) + ox]);
+            }
+        }
+
+        return top;
+    }
+
     private bool TryInit()
     {
         MapSettings? map = NetworkSceneSingleton<LevelInfo>.i?.LoadedMapSettings;
@@ -305,6 +385,8 @@ internal sealed class CommanderFogShroud
         roof = new float[shade.Length];
         floor = new float[shade.Length];
         raise = new float[shade.Length];
+        peak = new float[shade.Length];
+        peakRow = 0;
         walls = new Mesh?[dirty.Length];
         RaiseOverStructures();
         root = new GameObject("GroundControl_FogShroud");
@@ -470,7 +552,7 @@ internal sealed class CommanderFogShroud
                 float localZ = z * cell;
                 int v = ((z0 + z) * vertsX) + x0 + x;
                 Measure(originX + localX, originZ + localZ, out float top, out float bottom);
-                roof![v] = Mathf.Max(top, raise![v]);
+                roof![v] = Mathf.Max(Mathf.Max(top, RoofPeak(x0 + x, z0 + z) + LiftMeters), raise![v]);
                 floor![v] = bottom;
                 vertices[(z * width) + x] = new Vector3(localX, roof[v], localZ);
             }
@@ -685,7 +767,9 @@ internal sealed class CommanderFogShroud
             }
         }
 
-        Renderer[] all = Object.FindObjectsOfType<Renderer>();
+        // Inactive and disabled ones too: a mesh the map switches on later (a level of detail, a part
+        // shown by distance) was never hidden, and stood lit in the black once it came on.
+        Renderer[] all = Object.FindObjectsByType<Renderer>(FindObjectsInactive.Include, FindObjectsSortMode.None);
         int raised = 0;
         int hiddenScenery = 0;
         sceneryHidden = true;
@@ -694,14 +778,14 @@ internal sealed class CommanderFogShroud
             Renderer renderer = all[i];
 
             // Meshes only: particles, trails and lines are smoke and tracers, not scenery.
-            if (!renderer.enabled || renderer is not MeshRenderer || terrain.Contains(renderer))
+            if (renderer is not MeshRenderer || terrain.Contains(renderer))
             {
                 continue;
             }
 
             // Terrain, sea and sky are wide both ways. A bridge is long but narrow and a city tower tall
             // but narrow: both stood lit in the black when this skipped anything 2 km long or 400 m tall.
-            Bounds bounds = renderer.bounds;
+            Bounds bounds = WorldBounds(renderer);
             if (Mathf.Min(bounds.size.x, bounds.size.z) > MaxStructureSpan)
             {
                 continue;
@@ -712,9 +796,11 @@ internal sealed class CommanderFogShroud
             GlobalPosition middle = bounds.center.ToGlobalPosition();
             float ground = heightMap.TryGetHeightNearest(middle.x, middle.z, out float h) ? Mathf.Max(h, 0f) : 0f;
 
-            // A unit, building or not, is the fog of war service's to hide: it knows who has seen it.
-            Unit? unit = renderer.GetComponentInParent<Unit>();
-            if (unit == null && IsScenery(renderer))
+            // A side's unit is the fog of war service's to hide: it knows who has seen it. A neutral
+            // building or scenery unit (bridges, stadiums) belongs to no side, so it is map scenery here.
+            Unit? unit = renderer.GetComponentInParent<Unit>(true);
+            bool neutral = unit != null && unit.NetworkHQ == null && (unit is Building || unit is Scenery);
+            if ((unit == null || neutral) && IsScenery(renderer))
             {
                 int at = NearestVertex(middle);
                 if (!scenery.TryGetValue(at, out List<Renderer> bucket))
@@ -729,7 +815,9 @@ internal sealed class CommanderFogShroud
             }
 
             // The roof only rises over what fits the old limits: a tower or bridge is hidden, not roofed.
-            if (high.y < ground + (LiftMeters * 0.8f)
+            if (!renderer.enabled
+                || !renderer.gameObject.activeInHierarchy
+                || high.y < ground + (LiftMeters * 0.8f)
                 || high.y > ground + MaxStructureHeight
                 || Mathf.Max(bounds.size.x, bounds.size.z) > MaxStructureSpan
                 || (unit != null && unit is not Building))
@@ -799,8 +887,8 @@ internal sealed class CommanderFogShroud
     }
 
     /// <summary>
-    /// The roof over a vertex, above the highest ground round it so a hill between two vertices stays
-    /// under it, and the lowest ground round it, where a wall stops.
+    /// The roof over a vertex from nine samples round it (the peak grid raises it further), and the
+    /// lowest ground round it, where a wall stops.
     /// </summary>
     private void Measure(float globalX, float globalZ, out float roofY, out float floorY)
     {

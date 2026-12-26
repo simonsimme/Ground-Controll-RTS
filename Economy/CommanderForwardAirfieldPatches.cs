@@ -23,7 +23,7 @@ internal static class CommanderForwardAirfieldPatches
     private static IEnumerable<MethodBase> TargetMethods()
     {
         yield return AsyncMoveNext(typeof(Aircraft), "EjectionSequence");
-        yield return AccessTools.Method(typeof(Aircraft), "ServerDisableUnit");
+        yield return AccessTools.Method(typeof(Aircraft), "ServerAfterDisableUnit");
         yield return AccessTools.Method(typeof(Aircraft), nameof(Aircraft.UnitDisabled));
         yield return AccessTools.Method(typeof(Aircraft), "UserCode_RpcJettisonCanopy_1196305304");
         yield return AsyncMoveNext(typeof(PilotDismounted), "CheckForCapture");

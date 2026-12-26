@@ -11,6 +11,7 @@ namespace GroundControlRts;
 /// </summary>
 [BepInPlugin(PluginInfo.Guid, PluginInfo.Name, PluginInfo.Version)]
 [BepInDependency(CommanderFactionsBridge.PluginId, BepInDependency.DependencyFlags.SoftDependency)]
+[BepInDependency(CommanderInfantryService.InfantryPluginId, BepInDependency.DependencyFlags.SoftDependency)]
 [SuppressMessage("Usage", "CA2243:Attribute string literals should parse correctly", Justification = "A BepInEx plugin GUID is a reverse-DNS name, not a System.Guid; changing it renames the player's config file.")]
 [SuppressMessage("Design", "CA1001:Types that own disposable fields should be disposable", Justification = "Unity owns a plugin's lifetime; OnDestroy unpatches Harmony.")]
 public sealed class CommanderPlugin : BaseUnityPlugin
@@ -66,12 +67,14 @@ public sealed class CommanderPlugin : BaseUnityPlugin
         RaiseAudioVoiceLimit();
         harmony = new Harmony(PluginInfo.Guid);
         harmony.PatchAll();
+        CommanderInfantryService.Install(harmony);
 
         CommanderNetwork.Initialize();
         CommanderPriceProfile.Initialize();
         CommanderMissionInstaller.InstallShippedMissions();
         CommanderServiceRegistryCheck.Run();
         CommanderScheduler.SelfCheck();
+        CommanderPhysicsRate.SelfCheck();
         CommanderNetwork.SelfCheck();
         CommanderEnemyCommanderService.SelfCheck();
         CommanderEconomyService.SelfCheck();
@@ -80,15 +83,18 @@ public sealed class CommanderPlugin : BaseUnityPlugin
         CommanderBuildPreview.SelfCheck();
         CommanderCameraTuning.SelfCheck();
         CommanderSupplyStoreService.SelfCheck();
+        CommanderHeloFlight.SelfCheck();
         CommanderAirCommandService.SelfCheck();
         CommanderLeviathanDeepService.SelfCheck();
         CommanderTerrainRouteService.SelfCheck();
+        CommanderInfantryService.SelfCheck();
         CommanderRepairRatePatches.SelfCheck();
         CommanderDraftService.SelfCheck();
         CommanderUnitBanService.SelfCheck();
         CommanderPingService.SelfCheck();
         CommanderFactionsBridge.Hook();
         CommanderMapSettings.SelfCheck();
+        CommanderUiSounds.SelfCheck();
         modeController = gameObject.AddComponent<CommanderModeController>();
         Log.LogInfo($"{PluginInfo.Name} {PluginInfo.Version} loaded.");
     }

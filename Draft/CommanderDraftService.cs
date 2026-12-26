@@ -822,7 +822,7 @@ internal sealed class CommanderDraftService : ICommanderTickPersistent, ICommand
         for (int i = 0; i < hqScratch.Count; i++)
         {
             if (CommanderVictoryService.CountBases(hqScratch[i]) == 0
-                || !hqScratch[i].TryGetNearestDepot(Vector3.zero, float.MaxValue, out _))
+                || !hqScratch[i].TryGetNearestDepot(Vector3.zero, out _, float.MaxValue))
             {
                 return false;
             }
@@ -861,13 +861,13 @@ internal sealed class CommanderDraftService : ICommanderTickPersistent, ICommand
         for (int i = 0; i < hqScratch.Count; i++)
         {
             FactionHQ hq = hqScratch[i];
-            if (kitPlaced.Contains(hq) || !hq.TryGetNearestDepot(Vector3.zero, float.MaxValue, out VehicleDepot depot))
+            if (kitPlaced.Contains(hq) || !hq.TryGetNearestDepot(Vector3.zero, out VehicleDepot depot, float.MaxValue))
             {
                 continue;
             }
 
             kitPlaced.Add(hq);
-            bool placed = economy.PlaceDraftKit(hq, depot.GlobalPosition());
+            bool placed = economy.PlaceDraftKit(hq, depot.attachedUnit.GlobalPosition());
             rosters.Remove(hq);
             CommanderPlugin.Log.LogInfo(placed
                 ? $"Draft: {hq.faction.factionName} given a munitions bunker beside {depot.name}."

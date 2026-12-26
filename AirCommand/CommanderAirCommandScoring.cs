@@ -68,9 +68,9 @@ internal sealed partial class CommanderAirCommandService
             AirCommandMode.Arad => IsAradWeapon(info),
 
             // STRIKE is a target class now (buildings and ships), so anything that hurts the
-            // surface counts, strategic stores included.
-            AirCommandMode.StrategicStrike => !info.nuclear
-                && !info.jammer
+            // surface counts, strategic stores included. Nuclear stores too: an area strike only
+            // releases on a target the faction has tracked and locked, unlike artillery area fire.
+            AirCommandMode.StrategicStrike => !info.jammer
                 && (IsStrategicStrikeWeapon(info) || info.effectiveness.antiSurface > 0.05f),
             AirCommandMode.Hybrid => !info.nuclear
                 && !info.jammer
@@ -230,9 +230,9 @@ internal sealed partial class CommanderAirCommandService
         float radarRange = 0f;
         float jammerRange = 0f;
         int remainingLaserTargets = GetLaserTargetCapacity(loadout, aircraftDefinition);
-        for (int i = 0; i < loadout.weapons.Count; i++)
+        for (int i = 0; i < loadout.mounts.Count; i++)
         {
-            WeaponMount? mount = loadout.weapons[i];
+            WeaponMount? mount = loadout.WeaponAt(i);
             if (mount == null)
             {
                 continue;
@@ -447,9 +447,9 @@ internal sealed partial class CommanderAirCommandService
             capacity = Mathf.Max(capacity, builtIn.GetMaxTargets());
         }
 
-        for (int i = 0; i < loadout.weapons.Count; i++)
+        for (int i = 0; i < loadout.mounts.Count; i++)
         {
-            LaserDesignator? mounted = loadout.weapons[i]?.prefab?.GetComponentInChildren<LaserDesignator>(true);
+            LaserDesignator? mounted = loadout.WeaponAt(i)?.prefab?.GetComponentInChildren<LaserDesignator>(true);
             if (mounted != null)
             {
                 capacity = Mathf.Max(capacity, mounted.GetMaxTargets());
@@ -539,15 +539,15 @@ internal sealed partial class CommanderAirCommandService
         Aircraft? aircraft = definition.unitPrefab != null
             ? definition.unitPrefab.GetComponent<Aircraft>()
             : null;
-        int hardpointCount = aircraft?.weaponManager?.hardpointSets?.Length ?? loadout.weapons.Count;
-        while (loadout.weapons.Count < hardpointCount)
+        int hardpointCount = aircraft?.weaponManager?.hardpointSets?.Length ?? loadout.mounts.Count;
+        while (loadout.mounts.Count < hardpointCount)
         {
-            loadout.weapons.Add(null!);
+            loadout.AddWeapon(null);
         }
 
-        if (loadout.weapons.Count > hardpointCount)
+        if (loadout.mounts.Count > hardpointCount)
         {
-            loadout.weapons.RemoveRange(hardpointCount, loadout.weapons.Count - hardpointCount);
+            loadout.mounts.RemoveRange(hardpointCount, loadout.mounts.Count - hardpointCount);
         }
     }
 

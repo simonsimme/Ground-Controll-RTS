@@ -40,6 +40,7 @@ internal sealed class CommanderResearchUi
     private static readonly Color DoctrineGold = new(1f, 0.78f, 0.25f, 1f);
 
     private static GUIStyle? rightCaption;
+    private static GUIStyle? tintCaption;
 
     private readonly CommanderEconomyService service;
     private bool helpVisible;
@@ -609,9 +610,12 @@ internal sealed class CommanderResearchUi
 
         int labelSize = CommanderUiTheme.Label.fontSize;
         int captionSize = CommanderUiTheme.Caption.fontSize;
-        rightCaption ??= new GUIStyle(CommanderUiTheme.Caption) { alignment = TextAnchor.MiddleRight };
+
+        // White text: contentColor multiplies the caption's grey, which turned the gold and accent tags muddy.
+        rightCaption ??= new GUIStyle(CommanderUiTheme.Caption) { alignment = TextAnchor.MiddleRight, normal = { textColor = Color.white } };
+        tintCaption ??= new GUIStyle(CommanderUiTheme.Caption) { normal = { textColor = Color.white } };
         CommanderUiTheme.Label.fontSize = Mathf.Max(1, Mathf.RoundToInt(labelSize * z));
-        CommanderUiTheme.Caption.fontSize = rightCaption.fontSize = Mathf.Max(1, Mathf.RoundToInt(captionSize * z));
+        CommanderUiTheme.Caption.fontSize = rightCaption.fontSize = tintCaption.fontSize = Mathf.Max(1, Mathf.RoundToInt(captionSize * z));
         for (int i = 0; i < count; i++)
         {
             if (slots[i].x >= 0)
@@ -621,7 +625,7 @@ internal sealed class CommanderResearchUi
         }
 
         CommanderUiTheme.Label.fontSize = labelSize;
-        CommanderUiTheme.Caption.fontSize = rightCaption.fontSize = captionSize;
+        CommanderUiTheme.Caption.fontSize = rightCaption.fontSize = tintCaption.fontSize = captionSize;
         GUI.EndScrollView();
 
         Rect zoomOut = new(rect.xMax - 78f, rect.y + 6f, 26f, 22f);
@@ -725,7 +729,8 @@ internal sealed class CommanderResearchUi
             GUI.contentColor = accent;
         }
 
-        GUI.Label(new Rect(x, rect.yMax - (17f * s), inner, 15f * s), tag, CommanderUiTheme.Caption);
+        bool tinted = state is NodeState.Done or NodeState.Active;
+        GUI.Label(new Rect(x, rect.yMax - (17f * s), inner, 15f * s), tag, tinted ? tintCaption! : CommanderUiTheme.Caption);
         GUI.contentColor = previousContent;
         if (state == NodeState.Active)
         {

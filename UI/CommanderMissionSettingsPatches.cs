@@ -212,7 +212,7 @@ internal static class CommanderMissionSettingsPatches
             forces,
             toggleTemplate,
             "Friendly AI off: only units you spawn",
-            () => Read(__instance, CommanderMapSettings.FriendlyAiOffPrefix, CommanderSettings.DisableFriendlyAi ? 1 : 0) != 0,
+            () => Read(__instance, CommanderMapSettings.FriendlyAiOffPrefix, 0) != 0,
             value => Write(__instance, CommanderMapSettings.FriendlyAiOffPrefix, value ? 1 : 0));
         AddToggle(
             refreshers,

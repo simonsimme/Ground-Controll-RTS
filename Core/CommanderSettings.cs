@@ -39,7 +39,8 @@ internal static class CommanderSettings
     // game's own escalation score, as in the base game.
     internal static bool ResearchEnabled { get => CommanderMapSettings.OverrideBool(CommanderMapSettings.ResearchPrefix) ?? Get("Gameplay", "ResearchEnabled", true); set => Set("Gameplay", "ResearchEnabled", value); }
 
-    internal static bool DisableFriendlyAi { get => CommanderMapSettings.OverrideBool(CommanderMapSettings.FriendlyAiOffPrefix) ?? Get("Gameplay", "DisableFriendlyAi", false); set => Set("Gameplay", "DisableFriendlyAi", value); }
+    // No config key: on for Ground Control maps, off elsewhere, unless the mission says otherwise.
+    internal static bool DisableFriendlyAi => CommanderMapSettings.OverrideBool(CommanderMapSettings.FriendlyAiOffPrefix) == true;
 
     // Off by default. One cap per side, both sides: see CommanderUnitCap.
     internal static bool UnitCapEnabled { get => CommanderMapSettings.OverrideInt(CommanderMapSettings.UnitCapPrefix) is int cap ? cap > 0 : Get("Gameplay", "UnitCapEnabled", false); set => Set("Gameplay", "UnitCapEnabled", value); }
@@ -83,6 +84,9 @@ internal static class CommanderSettings
     internal static bool ShowUnitListUi { get => Get("UI", "ShowUnitListUi", true); set => Set("UI", "ShowUnitListUi", value); }
 
     internal static bool ShowBuildUi { get => Get("UI", "ShowBuildUi", true); set => Set("UI", "ShowBuildUi", value); }
+
+    // Every sound the mod itself makes: interface, casino, Leviathan. 0 is silent.
+    internal static float SfxVolume { get => Get("Audio", "SfxVolume", 0.4f); set => Set("Audio", "SfxVolume", value); }
 
     // Plain UI is the accessibility mode: opaque plates, solid edges, no fades or gradients.
     internal static bool PlainUi { get => Get("Visuals", "PlainUi", false); set => Set("Visuals", "PlainUi", value); }
@@ -376,9 +380,9 @@ internal static class CommanderSettings
     // How long an aircraft sits on the deck being serviced before it launches again.
     internal static float AircraftResupplySeconds { get => Get("Supply", "AircraftResupplySeconds", 25f); set => Set("Supply", "AircraftResupplySeconds", value); }
 
-    // Fuel percentage at which a commanded aircraft breaks off and goes for a top-up. The base game
-    // sends an AI pilot home at 20 %, which is too late to reach a field that is not next door.
-    internal static float AircraftResupplyFuelPercent { get => Get("Supply", "AircraftResupplyFuelPercent", 25f); set => Set("Supply", "AircraftResupplyFuelPercent", value); }
+    // Fuel percentage at which an AI-flown aircraft breaks off and goes for a top-up. The key was
+    // renamed when the default went from 25 to 5, so saved configs pick up the new value.
+    internal static float AircraftResupplyFuelPercent { get => Get("Supply", "AircraftRefuelAtPercent", 5f); set => Set("Supply", "AircraftRefuelAtPercent", value); }
 
     internal static int SamScanQueriesPerFrame { get => Get("SAM Analyzer", "RaycastsPerFrame", 64); set => Set("SAM Analyzer", "RaycastsPerFrame", value); }
 
@@ -505,7 +509,6 @@ internal static class CommanderSettings
         config = configFile;
         _ = ModEnabled;
         _ = LimitToFactoryVehicles;
-        _ = DisableFriendlyAi;
         _ = UnitBansEnabled;
         _ = UnitBanVoteCount;
         _ = HostBannedUnits;
@@ -586,6 +589,7 @@ internal static class CommanderSettings
         _ = FollowSmoothing;
         _ = FollowLeadSeconds;
         _ = ShowBuildUi;
+        _ = SfxVolume;
         _ = PlainUi;
         _ = AccentColor;
         _ = BackgroundColor;

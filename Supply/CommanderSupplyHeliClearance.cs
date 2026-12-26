@@ -29,8 +29,92 @@ internal sealed partial class CommanderSupplyHeliService
     /// </summary>
     private const float StructureMarginMeters = 30f;
     private const float ScanRadiusMeters = 10f;
-    private const int TouchdownSearchesPerPass = 6;
-    private const int MaxRejectedTouchdowns = 36;
+    private const float HomeClearanceMeters = 45f;
+
+    /// <summary>The touchdown spiral: 190 spots 11 m apart reach 150 m out.</summary>
+    private const int TouchdownSpots = 190;
+    private const int TouchdownSpotsPerPass = 32;
+    private const float TouchdownSpotSpacingMeters = 11f;
+    private const int MaxRejectedTouchdowns = 3;
+
+    /// <summary>A landed run unloads only this close to its touchdown: an Ibis that bumped the ground on
+    /// its way out put its cargo down 5.8 km from the LZ.</summary>
+    private const float UnloadRadiusMeters = 60f;
+
+    /// <summary>
+    /// Flies a cargo run's helicopter in place of <c>AutopilotHelo.AutoAim</c>, out to the LZ down to the
+    /// touchdown and home again (<see cref="CommanderHeloFlight"/>). False leaves it to the game.
+    /// </summary>
+    /// <param name="autopilot">The autopilot asked to fly.</param>
+    /// <param name="steer">Where to head now: the next road point, or the goal.</param>
+    /// <param name="goal">Where the state is going in the end.</param>
+    /// <param name="altitudeHold">The height the state asked for.</param>
+    internal static bool TryFlyRun(AutopilotHelo autopilot, GlobalPosition steer, GlobalPosition goal, float altitudeHold)
+    {
+        Aircraft? aircraft = autopilot.aircraft;
+        if (Instance == null
+            || Instance.assignedMissions.Count == 0
+            || aircraft == null
+            || aircraft.Player != null
+            || aircraft.rb == null
+            || aircraft.pilots == null
+            || aircraft.pilots.Length == 0
+            || !Instance.assignedMissions.TryGetValue(aircraft, out CargoMission mission)
+            || mission.FixedWing)
+        {
+            return false;
+        }
+
+        float cruise = Mathf.Max(
+            aircraft.GetAircraftParameters().minimumRadarAlt,
+            Mathf.Min(mission.TerrainClearanceMeters, CommanderAirCommandService.MaxHeloAltitudeMeters));
+        bool direct = (steer - goal).sqrMagnitude < 1f;
+        PilotBaseState state = aircraft.pilots[0].currentState;
+        if (state is AIHeloLandingState)
+        {
+            // The state takes over from 200 m short of the pad.
+            CommanderHeloFlight.Fly(autopilot, steer, CommanderHeloFlight.Leg.Transit(aircraft, Mathf.Max(altitudeHold, HomeClearanceMeters), steer.y, land: false, arriveMeters: direct ? 100f : 0f));
+            return true;
+        }
+
+        // An ended run, until its landing approach starts 9 km out. Left to AutoAim, an Ibis taken over
+        // at 61 m/s and 200 m after its last airdrop was in the ground 3 s later.
+        if (state is AIHeloCombatState combat)
+        {
+            if (!CommanderAirCommandService.IsHeloInTransit(combat)
+                || !(mission.Cancelled || (mission.ReleasedCargoCount > 0 && !HasDeployableCargo(aircraft))))
+            {
+                return false;
+            }
+
+            CommanderAirCommandService.HoldHeloAltitude(autopilot, ref altitudeHold);
+            CommanderHeloFlight.Fly(autopilot, steer, CommanderHeloFlight.Leg.Transit(aircraft, Mathf.Max(altitudeHold, HomeClearanceMeters), steer.y, land: false));
+            return true;
+        }
+
+        if (state is not AIHeloTransportState || !mission.TargetOverrideActive || mission.Cancelled)
+        {
+            return false;
+        }
+
+        if (IsHoldingForFlight(mission) || mission.Airdrop)
+        {
+            float height = mission.DropRunActive ? altitudeHold : Mathf.Max(altitudeHold, cruise);
+            CommanderHeloFlight.Fly(autopilot, steer, CommanderHeloFlight.Leg.Transit(aircraft, height, steer.y, land: false));
+            return true;
+        }
+
+        if (mission.FoundationSiteId >= 0)
+        {
+            cruise = Mathf.Max(cruise, mission.SteepLanding ? 100f : 60f);
+        }
+
+        // A raised deck is first reached and crossed above it; only then is it a place to land.
+        bool overDeck = (mission.DepositSiteId >= 0 || mission.JacknifeSiteId >= 0) && !mission.PlatformApproachComplete;
+        bool land = direct && !mission.RouteTransitActive && !overDeck;
+        CommanderHeloFlight.Fly(autopilot, steer, CommanderHeloFlight.Leg.Transit(aircraft, overDeck && direct ? 20f : cruise, steer.y, land, hoverMeters: mission.Rope ? RopeHoverMeters : 0f));
+        return true;
+    }
 
     /// <summary>
     /// <c>AIHeloTransportState</c> cuts its terrain-following height to 30 % inside 1500 m of the
@@ -40,7 +124,7 @@ internal sealed partial class CommanderSupplyHeliService
     /// </summary>
     internal static void HoldCargoRunCruiseClearance(Autopilot autopilot, GlobalPosition destination, ref float altitudeHold, bool followTerrain)
     {
-        if (!followTerrain || !TryGetTransportRun(autopilot, out Aircraft? aircraft, out CargoMission? mission))
+        if (!followTerrain || autopilot is AutopilotHelo || !TryGetTransportRun(autopilot, out Aircraft? aircraft, out CargoMission? mission))
         {
             return;
         }
@@ -62,7 +146,7 @@ internal sealed partial class CommanderSupplyHeliService
     /// </summary>
     internal static void HoldCargoRunHoverClearance(Autopilot autopilot, GlobalPosition destination, ref float altitudeHold)
     {
-        if (!TryGetTransportRun(autopilot, out Aircraft? aircraft, out CargoMission? mission))
+        if (CommanderHeloFlight.Steering || !TryGetTransportRun(autopilot, out Aircraft? aircraft, out CargoMission? mission))
         {
             return;
         }
@@ -86,9 +170,16 @@ internal sealed partial class CommanderSupplyHeliService
             || Instance.assignedMissions.Count == 0
             || AircraftField?.GetValue(state) is not Aircraft aircraft
             || !Instance.assignedMissions.TryGetValue(aircraft, out CargoMission mission)
-            || !mission.HoverUnload
-            || !mission.TargetOverrideActive)
+            || !(mission.HoverUnload || mission.Rope)
+            || !mission.TargetOverrideActive
+            || mission.Cancelled)
         {
+            return;
+        }
+
+        if (mission.Rope)
+        {
+            Instance.TickRope(state, aircraft, mission);
             return;
         }
 
@@ -109,6 +200,17 @@ internal sealed partial class CommanderSupplyHeliService
 
     internal static bool IsFootprintLevel(GlobalPosition center, float radius)
     {
+        return IsLevelSpread(GetFootprintSpread(center, radius), radius);
+    }
+
+    private static bool IsLevelSpread(float spread, float radius)
+    {
+        return spread <= Mathf.Max(radius * LevelTolerancePerMeter, 0.75f);
+    }
+
+    /// <summary>Height difference between nine probes over the whole airframe; MaxValue off the map.</summary>
+    private static float GetFootprintSpread(GlobalPosition center, float radius)
+    {
         float low = float.MaxValue;
         float high = float.MinValue;
         Vector3 local = center.ToLocalPosition();
@@ -119,78 +221,81 @@ internal sealed partial class CommanderSupplyHeliService
             sample.y = Datum.LocalSeaY + 5000f;
             if (!Physics.Raycast(sample, Vector3.down, out RaycastHit hit, 10000f, PhysicsLayers.StaticsMask, QueryTriggerInteraction.Ignore))
             {
-                return false;
+                return float.MaxValue;
             }
 
             low = Mathf.Min(low, hit.point.y);
             high = Mathf.Max(high, hit.point.y);
         }
 
-        return high - low <= Mathf.Max(radius * LevelTolerancePerMeter, 0.75f);
+        return high - low;
     }
 
     /// <summary>
-    /// The game's touchdown search accepts any spot whose single ground probe reads under 20 deg, which
-    /// on a slope can leave the belly above the 2 m unload height forever. A spot is kept only if the
-    /// ground under the whole airframe is level to 2 m; otherwise the search is sent on (slope 90 makes
-    /// <c>UpdateTouchdownPoint</c> look again). A helicopter resting on its spot still above 2 m has
-    /// that spot thrown out the same way.
+    /// Finds the level spot nearest the LZ, walking a spiral outward from it <see cref="TouchdownSpotsPerPass"/>
+    /// spots a pass. The game's own search takes random points and keeps whichever single probe reads
+    /// flattest: it set Ibises down 60-140 m from the click, a wingtip on the slope, or on a hillside
+    /// with level ground beside it. With nothing level in reach the flattest spot seen is used. A
+    /// helicopter that comes to rest above its spot, which the probes can miss under trees or rocks, is
+    /// sent on to the next one, and unloads from the hover after <see cref="MaxRejectedTouchdowns"/>.
     /// </summary>
-    private static void KeepTouchdownLevel(object destination, Aircraft aircraft, CargoMission mission)
+    private static void FindLevelTouchdown(Aircraft aircraft, CargoMission mission)
     {
-        if (DestinationTouchdownField == null || DestinationSlopeField == null || UpdateTouchdownPointMethod == null)
+        if (mission.Touchdown is GlobalPosition current && IsRestingAbove(aircraft, mission, current) && !mission.HoverUnload)
+        {
+            mission.RejectedTouchdowns++;
+            if (mission.RejectedTouchdowns > MaxRejectedTouchdowns || mission.TouchdownAttempts >= TouchdownSpots)
+            {
+                mission.HoverUnload = true;
+                CommanderPlugin.Log.LogInfo(
+                    $"{CommanderGameAccess.GetUnitLabel(aircraft)} found no level ground near its LZ; unloading from {aircraft.radarAlt:0} m up.");
+                return;
+            }
+
+            CommanderPlugin.Log.LogInfo(
+                $"{CommanderGameAccess.GetUnitLabel(aircraft)} is resting {aircraft.radarAlt:0} m up on its touchdown spot; looking for another.");
+            mission.CheckedTouchdownLevel = false;
+            mission.TouchdownSlope = float.MaxValue;
+            mission.RestingPasses = 0;
+        }
+
+        FactionHQ? hq = aircraft.NetworkHQ;
+        if (mission.CheckedTouchdownLevel || hq == null)
         {
             return;
         }
 
         float radius = Mathf.Max(aircraft.maxRadius, 4f);
-        if (DestinationTouchdownField.GetValue(destination) is GlobalPosition current
-            && IsRestingAbove(aircraft, mission, current))
+        for (int i = 0; i < TouchdownSpotsPerPass && mission.TouchdownAttempts < TouchdownSpots; i++)
         {
-            // Nowhere level left to try: put the load down from where it is, 2-10 m up.
-            if (mission.RejectedTouchdowns >= MaxRejectedTouchdowns)
+            int index = mission.TouchdownAttempts++;
+            Vector3 offset = Quaternion.Euler(0f, index * 137.5f, 0f) * (Vector3.forward * (TouchdownSpotSpacingMeters * Mathf.Sqrt(index)));
+            Vector3 query = (mission.TouchdownCenter + offset).ToLocalPosition();
+            query.y = Datum.LocalSeaY + 5000f;
+            if (!Physics.Raycast(query, Vector3.down, out RaycastHit hit, 10000f, PhysicsLayers.StaticsMask, QueryTriggerInteraction.Ignore)
+                || WaterManager.IsUnderWater(hit.point))
             {
-                if (!mission.HoverUnload)
-                {
-                    mission.HoverUnload = true;
-                    CommanderPlugin.Log.LogInfo(
-                        $"{CommanderGameAccess.GetUnitLabel(aircraft)} found no level ground near its LZ; unloading from {aircraft.radarAlt:0} m up.");
-                }
-
-                return;
+                continue;
             }
 
+            GlobalPosition spot = hit.point.ToGlobalPosition();
+            float spread = GetFootprintSpread(spot, radius);
+            if (spread >= mission.TouchdownSlope || !hq.IsDropZoneClear(spot))
+            {
+                continue;
+            }
+
+            ReleaseTouchdown(aircraft, mission);
+            mission.Touchdown = spot;
+            mission.TouchdownSlope = spread;
+            mission.CheckedTouchdown = spot;
+            mission.CheckedTouchdownLevel = IsLevelSpread(spread, radius);
+            hq.RegisterDropZone(spot);
+            mission.TouchdownBooked = true;
             if (mission.CheckedTouchdownLevel)
             {
-                mission.CheckedTouchdownLevel = false;
-                CommanderPlugin.Log.LogInfo(
-                    $"{CommanderGameAccess.GetUnitLabel(aircraft)} is resting {aircraft.radarAlt:0} m up on its touchdown spot; looking for another.");
-            }
-        }
-
-        for (int i = 0; i < TouchdownSearchesPerPass; i++)
-        {
-            if (DestinationTouchdownField.GetValue(destination) is not GlobalPosition touchdown)
-            {
                 return;
             }
-
-            if (!CommanderGameAccess.ApproximatelyEqual(touchdown, mission.CheckedTouchdown, 0.5f))
-            {
-                mission.CheckedTouchdown = touchdown;
-                mission.CheckedTouchdownLevel = IsFootprintLevel(touchdown, radius);
-                mission.RestingPasses = 0;
-            }
-
-            // Nothing level within 150 m: take the base game's spot rather than wander for ever.
-            if (mission.CheckedTouchdownLevel || mission.RejectedTouchdowns >= MaxRejectedTouchdowns)
-            {
-                return;
-            }
-
-            mission.RejectedTouchdowns++;
-            DestinationSlopeField.SetValue(destination, 90f);
-            UpdateTouchdownPointMethod.Invoke(destination, new object[] { 150f, aircraft });
         }
     }
 

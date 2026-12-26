@@ -268,10 +268,35 @@ internal static class CommanderFireNow
             return false;
         }
 
+        // Boosters need no target. One slot a press, forward first: the held button
+        // repeats every 0.25 s and so empties them one by one.
+        if (station.WeaponInfo.jato && unit is Aircraft boosted)
+        {
+            if (!CommanderAirCommandService.FireBoosters(boosted, weaponKey))
+            {
+                failure = "CANNOT FIRE: NONE LEFT";
+                return false;
+            }
+
+            CommanderPlugin.Log.LogInfo($"FIRE order: {CommanderGameAccess.GetUnitLabel(unit)} fired {station.WeaponInfo.weaponName}.");
+            return true;
+        }
+
         if (!station.Ready())
         {
             failure = "CANNOT FIRE: RELOADING";
             return false;
+        }
+
+        if (unit is Aircraft carrier && CommanderInfantryService.IsDroneRack(station))
+        {
+            if (!CommanderInfantryService.TryLaunchDrone(carrier, station, out failure))
+            {
+                return false;
+            }
+
+            CommanderPlugin.Log.LogInfo($"FIRE order: {CommanderGameAccess.GetUnitLabel(unit)} launched {station.WeaponInfo.weaponName}.");
+            return true;
         }
 
         if (IsSettingUp(unit, station))
@@ -286,7 +311,14 @@ internal static class CommanderFireNow
         // is a direction to look in and no target at all is still a valid sortie. Everything else
         // needs something inside its reach.
         WeaponInfo info = station.WeaponInfo;
-        bool dropsAnyway = info.bomb || info.glideBomb || IsSensorStore(info);
+        if (unit is not Aircraft && !CommanderEscalationPatches.IsNuclearCleared(unit.NetworkHQ, info, strategic: true))
+        {
+            failure = "CANNOT FIRE: NO STRATEGIC NUCLEAR CLEARANCE";
+            return false;
+        }
+
+        // Cargo and drop-bay drones are released, not aimed: FIRE is a forced drop wherever it is.
+        bool dropsAnyway = info.bomb || info.glideBomb || info.cargo || info.mountedUnit || IsSensorStore(info);
 
         // Every target the unit has been ordered at, not just the first: the base game's own
         // multi-lock salvo puts one round on each of them, which is what a queued attack order is
@@ -479,7 +511,7 @@ internal static class CommanderFireNow
     /// </summary>
     private static bool LaunchOne(Unit unit, WeaponStation station, Unit target)
     {
-        Vector3 inherited = unit.rb != null ? unit.rb.velocity : default;
+        Vector3 inherited = unit.rb != null ? unit.rb.linearVelocity : default;
         for (int i = 0; i < station.Weapons.Count; i++)
         {
             Weapon weapon = station.Weapons[i];

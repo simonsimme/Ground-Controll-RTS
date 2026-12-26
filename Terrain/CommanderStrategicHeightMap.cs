@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
@@ -177,6 +177,12 @@ internal sealed class CommanderStrategicHeightMap
             ResolutionY - 1);
         height = Decode(heights[(y * ResolutionX) + x]);
         return true;
+    }
+
+    /// <summary>One baked pixel's height; <see cref="IsReady"/> first. Pixel (0, 0) is the map's south-west corner.</summary>
+    internal float GetPixelHeight(int x, int y)
+    {
+        return Decode(heights![(y * ResolutionX) + x]);
     }
 
     internal float EstimateNormalY(float globalX, float globalZ, float spacing = 25f)

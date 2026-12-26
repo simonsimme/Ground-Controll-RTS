@@ -327,6 +327,13 @@ internal sealed partial class CommanderEconomyService
             return;
         }
 
+        // A tech with no icon throws in the research window's draw, every frame it is open.
+        if (CommanderResearchIcons.IconCount != TechCount)
+        {
+            CommanderPlugin.Log.LogError($"Research self-check FAILED: {CommanderResearchIcons.IconCount} tech icons for {TechCount} techs. Add the new techs to CommanderResearchIcons.Shared.");
+            return;
+        }
+
         for (int i = 0; i < TechCount; i++)
         {
             TechInfo info = Techs[i];

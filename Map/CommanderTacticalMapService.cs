@@ -21,6 +21,7 @@ internal sealed class CommanderTacticalMapService : ICommanderTickActive, IComma
     private const float HeaderButtonStep = 2f;
 
     private static readonly MethodInfo? JumpCameraToMethod = AccessTools.Method(typeof(DynamicMap), "JumpCameraTo");
+    private static readonly Vector3[] MapCorners = new Vector3[4];
 
     private readonly CommanderCameraFollowService cameraFollowService;
     private readonly CommanderMapClickTracker cameraJumpTracker = new();
@@ -502,6 +503,24 @@ internal sealed class CommanderTacticalMapService : ICommanderTickActive, IComma
             origin.x + (offset.x * pixelsPerMeter),
             origin.y + (offset.z * pixelsPerMeter));
         return RectTransformUtility.RectangleContainsScreenPoint(map.mapBackground.rectTransform, screenPosition, null);
+    }
+
+    /// <summary>The map's visible rectangle in GUI coordinates, for clipping IMGUI drawn on it.</summary>
+    internal bool TryGetMapGuiRect(out Rect rect)
+    {
+        rect = default;
+        DynamicMap? map = activeMap ?? SceneSingleton<DynamicMap>.i;
+        if (map == null || !DynamicMap.mapMaximized || map.mapBackground == null)
+        {
+            return false;
+        }
+
+        // Screen-space overlay canvas: world corners are screen pixels (bottom-left, top-left, top-right, bottom-right).
+        map.mapBackground.rectTransform.GetWorldCorners(MapCorners);
+        Vector2 topLeft = CommanderUiScale.ScreenToGui(MapCorners[1]);
+        Vector2 bottomRight = CommanderUiScale.ScreenToGui(MapCorners[3]);
+        rect = Rect.MinMaxRect(topLeft.x, topLeft.y, bottomRight.x, bottomRight.y);
+        return true;
     }
 
     private static void RestoreScale(DynamicMap? dynamicMap)

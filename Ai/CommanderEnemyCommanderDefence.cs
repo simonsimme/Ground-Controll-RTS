@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using HarmonyLib;
 using UnityEngine;
 
@@ -51,8 +51,17 @@ internal sealed partial class CommanderEnemyCommanderService
     /// the forward posts. A ring of troop carriers does nothing at all to an air raid.</summary>
     private const int AirDefendersPerBase = 20;
 
-    /// <summary>The most of its combat vehicles a commander keeps at home as ground guard, in percent,
-    /// every difficulty. Air defence is on top.</summary>
+    /// <summary>An income building with no post this close gets one of its own.</summary>
+    private const float IncomePostCoverMeters = 400f;
+
+    /// <summary>How far the income building's post stands off it, on the base side.</summary>
+    private const float IncomePostOffsetMeters = 120f;
+
+    /// <summary>Income buildings further than this from every base get no post: they are not that base's.</summary>
+    private const float IncomePostBaseMeters = 4000f;
+
+    /// <summary>The most of its combat vehicles a commander keeps at home as ground guard, in
+    /// percent, every difficulty (was 50, GOD 25, CHALLENGING 20). Air defence is on top.</summary>
     private const int MaxHomeGuardPercent = 20;
 
     /// <summary>Stations on each base's ring, on top of the forward posts.</summary>
@@ -368,11 +377,11 @@ internal sealed partial class CommanderEnemyCommanderService
         return definition.vehicleType == VehicleType.ART
             && Instance != null
             && depot != null
-            && depot.NetworkHQ != null
-            && Instance.states.TryGetValue(depot.NetworkHQ, out CommanderState state)
+            && depot.HQ != null
+            && Instance.states.TryGetValue(depot.HQ, out CommanderState state)
             && state.ArtilleryDepot != null
-            && !state.ArtilleryDepot.disabled
-            && state.ArtilleryDepot.NetworkHQ == depot.NetworkHQ
+            && !state.ArtilleryDepot.Disabled
+            && state.ArtilleryDepot.HQ == depot.HQ
             && !ReferenceEquals(state.ArtilleryDepot, depot)
             && CanField(state.ArtilleryDepot, definition);
     }
@@ -398,11 +407,11 @@ internal sealed partial class CommanderEnemyCommanderService
         return definition.vehicleType == VehicleType.R_SAM
             && Instance != null
             && depot != null
-            && depot.NetworkHQ != null
-            && Instance.states.TryGetValue(depot.NetworkHQ, out CommanderState state)
+            && depot.HQ != null
+            && Instance.states.TryGetValue(depot.HQ, out CommanderState state)
             && state.SamDepot != null
-            && !state.SamDepot.disabled
-            && state.SamDepot.NetworkHQ == depot.NetworkHQ
+            && !state.SamDepot.Disabled
+            && state.SamDepot.HQ == depot.HQ
             && !ReferenceEquals(state.SamDepot, depot)
             && IsSamSiteLauncher(definition)
             && CanField(state.SamDepot, definition);
@@ -419,8 +428,8 @@ internal sealed partial class CommanderEnemyCommanderService
             || IsSamSiteLauncher(definition)
             || Instance == null
             || depot == null
-            || depot.NetworkHQ == null
-            || !Instance.states.TryGetValue(depot.NetworkHQ, out CommanderState state)
+            || depot.HQ == null
+            || !Instance.states.TryGetValue(depot.HQ, out CommanderState state)
             || state.AirShortDepots.Count == 0
             || state.AirShortDepots.Contains(depot))
         {
@@ -432,7 +441,7 @@ internal sealed partial class CommanderEnemyCommanderService
         for (int i = 0; i < state.AirShortDepots.Count; i++)
         {
             VehicleDepot shortDepot = state.AirShortDepots[i];
-            if (shortDepot != null && !shortDepot.disabled && shortDepot.NetworkHQ == depot.NetworkHQ && CanField(shortDepot, definition))
+            if (shortDepot != null && !shortDepot.Disabled && shortDepot.HQ == depot.HQ && CanField(shortDepot, definition))
             {
                 return true;
             }
@@ -450,8 +459,8 @@ internal sealed partial class CommanderEnemyCommanderService
     {
         if (Instance == null
             || depot == null
-            || depot.NetworkHQ == null
-            || !Instance.states.TryGetValue(depot.NetworkHQ, out CommanderState state))
+            || depot.HQ == null
+            || !Instance.states.TryGetValue(depot.HQ, out CommanderState state))
         {
             return false;
         }
@@ -460,8 +469,8 @@ internal sealed partial class CommanderEnemyCommanderService
             : IsFireControlVehicle(definition) ? state.SiteFireControlDepot
             : null;
         return wanted != null
-            && !wanted.disabled
-            && wanted.NetworkHQ == depot.NetworkHQ
+            && !wanted.Disabled
+            && wanted.HQ == depot.HQ
             && !ReferenceEquals(wanted, depot)
             && CanField(wanted, definition);
     }
@@ -477,34 +486,34 @@ internal sealed partial class CommanderEnemyCommanderService
         if (capture == null
             || Instance == null
             || depot == null
-            || depot.NetworkHQ == null
+            || depot.HQ == null
             || IsAirDefence(definition)
             || IsSupplyVehicle(definition)
             || definition.vehicleType == VehicleType.ART
             || definition.vehicleType == VehicleType.RDR
             || IsFireControlVehicle(definition)
-            || ReferenceEquals(definition, CommanderGameAccess.FindRepairVehicleDefinition(depot.NetworkHQ))
-            || !Instance.states.TryGetValue(depot.NetworkHQ, out CommanderState state)
+            || ReferenceEquals(definition, CommanderGameAccess.FindRepairVehicleDefinition(depot.HQ))
+            || !Instance.states.TryGetValue(depot.HQ, out CommanderState state)
             || (state.WantsDefenceUnit && state.DefencePosts.Count > 0)
-            || !capture.IsRearDepot(depot.NetworkHQ, depot))
+            || !capture.IsRearDepot(depot.HQ, depot))
         {
             return false;
         }
 
-        List<(VehicleDepot, float)>? depots = CommanderBaseScope.DepotsOf(depot.NetworkHQ);
+        List<(VehicleDepot, float)>? depots = CommanderBaseScope.DepotsOf(depot.HQ);
         for (int i = 0; depots != null && i < depots.Count; i++)
         {
             VehicleDepot other = depots[i].Item1;
             if (other != null
-                && !other.disabled
+                && !other.Disabled
                 && CanField(other, definition)
                 && !HoldsAssaultAtIsland(other, definition)
-                && !capture.IsRearDepot(depot.NetworkHQ, other))
+                && !capture.IsRearDepot(depot.HQ, other))
             {
                 if (LoggedRearHolds.Add(depot))
                 {
                     CommanderPlugin.Log.LogInfo(
-                        $"{depot.NetworkHQ.faction.factionName}'s {depot.name} is behind the front: its assault vehicles roll out at {other.name} instead.");
+                        $"{depot.HQ.faction.factionName}'s {depot.name} is behind the front: its assault vehicles roll out at {other.name} instead.");
                 }
 
                 return true;
@@ -529,7 +538,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// <c>holdPosition</c>, which nothing bought has, so no order of the commander's moves it.</summary>
     internal static bool IsPlacedGuard(Unit unit)
     {
-        return IsTeamDuelMission && unit is GroundVehicle vehicle && vehicle.GetHoldPosition();
+        return LineGuards.Contains(unit) || (IsTeamDuelMission && unit is GroundVehicle vehicle && vehicle.GetHoldPosition());
     }
 
     /// <summary>A munitions truck, and not a builder: the builder count owns those.</summary>
@@ -716,7 +725,7 @@ internal sealed partial class CommanderEnemyCommanderService
         }
 
         DepotScratch.Clear();
-        foreach (VehicleDepot depot in Object.FindObjectsOfType<VehicleDepot>())
+        foreach (VehicleDepot depot in CommanderGameAccess.GetSceneDepots())
         {
             if (depot != null)
             {
@@ -800,6 +809,62 @@ internal sealed partial class CommanderEnemyCommanderService
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// A post beside every income building, appended after the ring so the SAM site numbers keep
+    /// their posts. New posts are empty, so the next air defence recruited at that base goes there
+    /// first. In the Duel match 27 AA stood round the airstrip while the player
+    /// bombed every gas terminal and the gold mine in turn. The ring relaid on a base change drops
+    /// them, and the next review lays them again.
+    /// </summary>
+    private static void AddIncomePosts(FactionHQ hq, CommanderState state)
+    {
+        IReadOnlyList<PersistentID>? units = CommanderBaseScope.UnitsOf(hq);
+        if (units == null || state.DefencePostBases.Count == 0)
+        {
+            return;
+        }
+
+        foreach (PersistentID id in units)
+        {
+            if (!id.TryGetUnit(out Unit unit)
+                || unit == null
+                || unit.disabled
+                || !CommanderEconomyService.IsIncomeBuildingUnit(unit))
+            {
+                continue;
+            }
+
+            GlobalPosition at = unit.transform.GlobalPosition();
+            GlobalPosition centre = GetHomeBase(state, unit);
+            if (HasPostNear(state, at) || !FastMath.InRange(at, centre, IncomePostBaseMeters))
+            {
+                continue;
+            }
+
+            Vector3 toBase = centre.AsVector3() - at.AsVector3();
+            toBase.y = 0f;
+            float bearing = toBase.sqrMagnitude < 1f ? 0f : Mathf.Atan2(toBase.z, toBase.x);
+            if (TryPlacePost(at, IncomePostOffsetMeters, bearing, 0, out GlobalPosition post))
+            {
+                state.DefencePosts.Add(post);
+                state.DefencePostBases.Add(centre);
+            }
+        }
+    }
+
+    private static bool HasPostNear(CommanderState state, GlobalPosition at)
+    {
+        for (int i = 0; i < state.DefencePosts.Count; i++)
+        {
+            if (FastMath.InRange(state.DefencePosts[i], at, IncomePostCoverMeters))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>The same airbases, in any order; both lists hold a handful.</summary>
@@ -989,7 +1054,7 @@ internal sealed partial class CommanderEnemyCommanderService
         for (int d = 0; d < depots.Count; d++)
         {
             VehicleDepot depot = depots[d].Item1;
-            if (depot != null && !depot.disabled && FastMath.InRange(depot.GlobalPosition(), centre, RecruitRadiusMeters))
+            if (depot != null && !depot.Disabled && FastMath.InRange(depot.attachedUnit.GlobalPosition(), centre, RecruitRadiusMeters))
             {
                 into.Add(depot);
             }
@@ -1005,9 +1070,9 @@ internal sealed partial class CommanderEnemyCommanderService
         for (int d = 0; d < depots.Count; d++)
         {
             VehicleDepot depot = depots[d].Item1;
-            if (depot != null && !depot.disabled)
+            if (depot != null && !depot.Disabled)
             {
-                float to = FastMath.Distance(depot.GlobalPosition(), site);
+                float to = FastMath.Distance(depot.attachedUnit.GlobalPosition(), site);
                 if (to < distance)
                 {
                     distance = to;
@@ -1348,7 +1413,7 @@ internal sealed partial class CommanderEnemyCommanderService
     }
 
     /// <summary>Every combat ground vehicle this faction owns, home guard included.</summary>
-    private static int CountCombatVehicles(FactionHQ hq)
+    private static int CountCombatVehicles(FactionHQ hq, bool groundOnly = false)
     {
         int count = 0;
         if (CommanderBaseScope.UnitsOf(hq) == null)
@@ -1362,7 +1427,8 @@ internal sealed partial class CommanderEnemyCommanderService
                 && unit is GroundVehicle
                 && !unit.disabled
                 && unit.definition is VehicleDefinition definition
-                && IsCombatVehicle(definition))
+                && IsCombatVehicle(definition)
+                && !(groundOnly && IsAirDefence(definition)))
             {
                 count++;
             }
@@ -1371,13 +1437,14 @@ internal sealed partial class CommanderEnemyCommanderService
         return count;
     }
 
-    /// <summary>Fighting vehicles on the field plus those bought and waiting in the reserve.</summary>
-    private static int CountArmy(FactionHQ hq)
+    /// <summary>Fighting vehicles on the field plus those bought and waiting in the reserve;
+    /// <c>groundOnly</c> leaves the air defence out.</summary>
+    private static int CountArmy(FactionHQ hq, bool groundOnly = false)
     {
-        int count = CountCombatVehicles(hq);
+        int count = CountCombatVehicles(hq, groundOnly);
         foreach (KeyValuePair<VehicleDefinition, FactionHQ.RuntimeSupply> entry in CommanderBaseScope.VehicleReserveOf(hq))
         {
-            if (entry.Key != null && IsCombatVehicle(entry.Key))
+            if (entry.Key != null && IsCombatVehicle(entry.Key) && !(groundOnly && IsAirDefence(entry.Key)))
             {
                 count += entry.Value.Count;
             }
@@ -1600,6 +1667,7 @@ internal sealed partial class CommanderEnemyCommanderService
         }
 
         EnsureDefencePosts(hq, localHq, state);
+        AddIncomePosts(hq, state);
         PruneDefenders(hq, state);
         PruneSlots(state);
 
@@ -1632,6 +1700,7 @@ internal sealed partial class CommanderEnemyCommanderService
         // OrderDepotsForGuard puts its depot first, so what is bought rolls out there.
         bool groundShort = false;
         bool airShort = false;
+        int airDeficit = 0;
         state.AirShortDepots.Clear();
         for (int b = 0; b < guardCentres.Count; b++)
         {
@@ -1641,6 +1710,7 @@ internal sealed partial class CommanderEnemyCommanderService
                 if (guardAir[b] < state.AirPerBase)
                 {
                     airShort = true;
+                    airDeficit += state.AirPerBase - guardAir[b];
                     CollectBaseDepots(hq, guardCentres[b], state.AirShortDepots);
                 }
             }
@@ -1648,6 +1718,7 @@ internal sealed partial class CommanderEnemyCommanderService
 
         state.GuardShort = groundShort;
         state.AirGuardShort = airShort;
+        state.AirGuardDeficit = airDeficit;
         state.WantsDefenceUnit = groundShort || airShort;
 
         rearmRuns.Clear();
@@ -1912,7 +1983,7 @@ internal sealed partial class CommanderEnemyCommanderService
         // ground vehicle the faction owns, trucks included, so with no convoy out the aim point
         // would be whichever truck was parked nearest the player and the rest would drive into the
         // back of it — which is the depot the whole method exists to clear.
-        GlobalPosition playerBase = GetStrikeTarget(localHq);
+        GlobalPosition playerBase = GetStrikeTarget(localHq, hq);
         GlobalPosition convoy = default;
         bool hasConvoy = false;
         float closest = float.MaxValue;
@@ -2138,6 +2209,22 @@ internal sealed partial class CommanderEnemyCommanderService
         }
 
         CountGuardByBase(hq, state);
+
+        // A full set across the fields stops the buy, wherever they stand. A gun rolls out at the
+        // depot DeployVehicles picks, not the base that was short, and ChooseClusterPost keeps
+        // static air defence where it rolled out: the short base never filled and a Team Duel
+        // Inverno match bought a LADS every review, 45 of them parked at one base.
+        int fields = 0;
+        for (int b = 0; b < guardFields.Count; b++)
+        {
+            fields += guardFields[b] ? 1 : 0;
+        }
+
+        if (CountOwned(hq, definition) >= perBase * fields)
+        {
+            return false;
+        }
+
         for (int b = 0; b < guardCentres.Count; b++)
         {
             if (!guardFields[b])

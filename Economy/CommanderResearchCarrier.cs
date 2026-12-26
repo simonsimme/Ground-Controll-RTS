@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using UnityEngine;
 
 namespace GroundControlRts;
@@ -70,8 +70,13 @@ internal sealed partial class CommanderEconomyService
     /// <summary>The ships Fleet Tender works on now: alive, with the tech, near a carrier of their own.</summary>
     private static IEnumerable<Ship> TendedShips()
     {
-        foreach (Ship ship in Object.FindObjectsOfType<Ship>())
+        foreach (Unit unit in UnitRegistry.allUnits)
         {
+            if (unit is not Ship ship)
+            {
+                continue;
+            }
+
             FactionHQ? hq = ship.NetworkHQ;
             if (!ship.disabled && HasTech(hq, CommanderTech.FleetTender) && IsNearCarrier(hq, ship.GlobalPosition()))
             {
@@ -136,7 +141,7 @@ internal sealed partial class CommanderEconomyService
     }
 
     /// <summary>
-    /// Fleet Tender, every peer, with the sensors' 5 s refresh: hit points back on every part still
+    /// Fleet Tender, every peer, every 5 s: hit points back on every part still
     /// on the ship. Damage reaches each peer as its own <c>RpcDamage</c>, so every peer mends its own
     /// copy; a guest only knows its own side's research, so it mends only its own ships.
     /// </summary>
@@ -168,7 +173,21 @@ internal sealed partial class CommanderEconomyService
     private void RollDecoys()
     {
         decoyRolled.RemoveWhere(m => m == null || m.disabled);
-        foreach (Missile missile in Object.FindObjectsOfType<Missile>())
+
+        // Every missile in the scene, every second: 300-700 of them in a 2v2's late game, for a
+        // tech nobody may have researched.
+        bool anyDecoys = false;
+        foreach (FactionHQ hq in FactionRegistry.GetAllHQs())
+        {
+            anyDecoys |= hq != null && HasTech(hq, CommanderTech.DecoyLaunchers);
+        }
+
+        if (!anyDecoys)
+        {
+            return;
+        }
+
+        foreach (Missile missile in Object.FindObjectsByType<Missile>(FindObjectsSortMode.None))
         {
             if (missile.disabled || !decoyRolled.Add(missile))
             {

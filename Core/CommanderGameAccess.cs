@@ -1,5 +1,6 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using HarmonyLib;
 using NuclearOption.Networking;
 using UnityEngine;
@@ -14,14 +15,45 @@ internal static class CommanderGameAccess
     private static readonly FieldInfo? VehicleDepotSpawnTransformField = AccessTools.Field(typeof(VehicleDepot), "spawnTransform");
     private static readonly AccessTools.FieldRef<UnitPart, bool> UnitPartCriticalRef = AccessTools.FieldRefAccess<UnitPart, bool>("criticalPart");
     private static readonly MethodInfo? ServerSetDestinationMethod = AccessTools.Method(typeof(UnitCommand), "ServerSetDestination");
+    private static readonly AccessTools.FieldRef<Unit, System.Action<Unit>?> UnitDisabledEvent = AccessTools.FieldRefAccess<Unit, System.Action<Unit>?>("onDisableUnit");
     private static readonly List<VehicleDefinition> RepairVehicleScratch = new();
     private static readonly Dictionary<Faction, VehicleDefinition> RepairVehicleByFaction = new();
+    private static readonly ConditionalWeakTable<Unit, StrongBox<GlobalPosition>> SpawnPositions = new();
     private static bool loggedUntaggedGround;
+    private static VehicleDepot[]? sceneDepots;
+    private static float sceneDepotsUntil;
+
+    /// <summary>
+    /// <c>CommanderGameAccess.NetworkManager</c> without the error. Since the Unity 6 update that getter
+    /// logs "was not preloaded by menu" on every read before the menu has loaded it, and the per-frame
+    /// checks here logged ~1100 a second while the game started: a multi-second hitch at boot.</summary>
+    internal static NetworkManagerNuclearOption? NetworkManager => NetworkManagerNuclearOption.IsLoaded ? NetworkManagerNuclearOption.i : null;
+
+    /// <summary>
+    /// Records where a unit came into the world, on the host. The game dropped its own synced
+    /// start position in the Unity 6 update; a building still has its <c>RepairPosition</c>.</summary>
+    internal static void NoteSpawnPosition(Unit unit)
+    {
+        if (unit != null && !SpawnPositions.TryGetValue(unit, out _))
+        {
+            SpawnPositions.Add(unit, new StrongBox<GlobalPosition>(unit.transform.position.ToGlobalPosition()));
+        }
+    }
+
+    /// <summary>Where the unit was spawned (a building's repair position), else where it is now.</summary>
+    internal static GlobalPosition GetSpawnPosition(Unit unit)
+    {
+        if (unit is IRepairable repairable)
+        {
+            return repairable.RepairPosition;
+        }
+
+        return SpawnPositions.TryGetValue(unit, out StrongBox<GlobalPosition>? box) ? box.Value : unit.GlobalPosition();
+    }
 
     /// <summary>
     /// "My faction". While the host is carrying out a guest's request it is the guest's faction,
-    /// which is how every service's own rules apply to that guest. See <see cref="CommanderNetwork"/>.
-    /// </summary>
+    /// which is how every service's own rules apply to that guest. See <see cref="CommanderNetwork"/>.</summary>
     internal static FactionHQ? GetLocalHq()
     {
         return CommanderNetwork.ActingHq ?? (GameManager.GetLocalHQ(out FactionHQ localHq) ? localHq : null);
@@ -105,8 +137,7 @@ internal static class CommanderGameAccess
     /// Takes <paramref name="cost"/> from the faction only when it has that much, and says whether
     /// it did. Every enemy-commander purchase goes through this: several of its buy paths priced
     /// against a saved-up fund or a reserve rather than the live balance, and a multiplayer guest
-    /// came back from a disconnect to find the team at -90 M.
-    /// </summary>
+    /// came back from a disconnect to find the team at -90 M.</summary>
     internal static bool TrySpend(FactionHQ hq, float cost)
     {
         // what was paid. Store the paid price on the site if that ever matters.
@@ -130,8 +161,7 @@ internal static class CommanderGameAccess
     /// terrain in plain view), or a mobile contact while it is still being seen. Every hostile
     /// picker (world raycast, map icon) asks this, because a ray or a pick radius also reaches
     /// vehicles nobody has discovered. Buildings were gated on the tracking database too at first,
-    /// and a right-click on an enemy base's buildings then fell through to a capture order.
-    /// </summary>
+    /// and a right-click on an enemy base's buildings then fell through to a capture order.</summary>
     internal static bool IsKnownToFaction(Unit? unit, FactionHQ? localHq, bool includeLostContacts = false)
     {
         if (unit == null || unit.disabled || localHq == null)
@@ -201,8 +231,7 @@ internal static class CommanderGameAccess
     /// <summary>
     /// The hangar or landing pad component on a building, if it is one. A pad and a hangar are the
     /// same <c>Hangar</c> component in this game; what separates them is the airframes each one
-    /// lists, which is why "helicopters only at the pad" needs no aircraft-type test anywhere.
-    /// </summary>
+    /// lists, which is why "helicopters only at the pad" needs no aircraft-type test anywhere.</summary>
     internal static Hangar? GetHangar(Unit? unit)
     {
         if (unit == null || unit is not Building)
@@ -445,8 +474,7 @@ internal static class CommanderGameAccess
 
     /// <summary>
     /// Any hostile unit under the cursor, including structures and objectives that are not
-    /// eligible for Commander selection. Used to turn a right click into an attack order.
-    /// </summary>
+    /// eligible for Commander selection. Used to turn a right click into an attack order.</summary>
     internal static bool TryRaycastHostileUnit(Vector2 screenPosition, out Unit unit)
     {
         unit = null!;
@@ -504,10 +532,38 @@ internal static class CommanderGameAccess
     }
 
     /// <summary>
+    /// <see cref="TryRaycastWorldPosition"/>, but a click on water gives the sea surface. The sea has
+    /// no collider, so the plain raycast lands on the seabed, or on nothing far offshore.</summary>
+    internal static bool TryRaycastWorldOrSea(Vector2 screenPosition, out GlobalPosition position)
+    {
+        bool hitSomething = TryRaycastWorldPosition(screenPosition, out position);
+        if (hitSomething && !IsBelowSeaLevel(position))
+        {
+            return true;
+        }
+
+        Camera? camera = SceneSingleton<CameraStateManager>.i?.mainCamera;
+        if (camera == null)
+        {
+            return hitSomething;
+        }
+
+        Ray ray = camera.ScreenPointToRay(screenPosition);
+        Plane sea = new(Vector3.up, new Vector3(0f, Datum.LocalSeaY, 0f));
+        if (!sea.Raycast(ray, out float distance))
+        {
+            return hitSomething;
+        }
+
+        GlobalPosition surface = GlobalPositionExtensions.ToGlobalPosition(ray.GetPoint(distance));
+        position = new GlobalPosition(surface.x, 0f, surface.z);
+        return true;
+    }
+
+    /// <summary>
     /// Drops a position onto the terrain surface, probing a small ring of offsets so a point that
     /// lands inside a building or on water still finds ground nearby. Only hits carrying the
-    /// terrain material count: a roof is not ground.
-    /// </summary>
+    /// terrain material count: a roof is not ground.</summary>
     internal static GlobalPosition SnapToTerrain(GlobalPosition target)
     {
         Vector2[] offsets =
@@ -596,8 +652,14 @@ internal static class CommanderGameAccess
     }
 
     /// <summary>
-    /// Puts an aircraft somewhere else in one piece: the airframe and every jointed part with it.
-    /// </summary>
+    /// <c>Spawner.SpawnShip</c> at full skill. <see cref="CommanderShipSpawnPatches"/> puts the hull's body in place.</summary>
+    internal static Ship? SpawnShip(Spawner spawner, ShipDefinition definition, GlobalPosition position, Quaternion rotation, FactionHQ hq, string uniqueName, bool holdPosition)
+    {
+        return spawner.SpawnShip(definition.unitPrefab, position, rotation, hq, uniqueName, 1f, holdPosition);
+    }
+
+    /// <summary>
+    /// Puts an aircraft somewhere else in one piece: the airframe and every jointed part with it.</summary>
     /// <remarks>
     /// An aircraft is not one body. <c>AeroPart.CreateRB</c> detaches each jointed part (wings, tail,
     /// control surfaces) with <c>SetParent(null)</c> and gives it its own rigidbody on a breakable
@@ -632,7 +694,7 @@ internal static class CommanderGameAccess
             part.transform.SetPositionAndRotation(partPosition, partRotation);
             body.position = partPosition;
             body.rotation = partRotation;
-            body.velocity = velocity;
+            body.linearVelocity = velocity;
             body.angularVelocity = Vector3.zero;
         }
 
@@ -641,7 +703,7 @@ internal static class CommanderGameAccess
         {
             aircraft.rb.position = position;
             aircraft.rb.rotation = rotation;
-            aircraft.rb.velocity = velocity;
+            aircraft.rb.linearVelocity = velocity;
             aircraft.rb.angularVelocity = Vector3.zero;
         }
     }
@@ -650,8 +712,7 @@ internal static class CommanderGameAccess
     /// A land base: not disabled and not a carrier or frigate deck (an airbase attached to a unit).
     /// Anything the commanders build or park "at a base" needs this, because a ship sails away from
     /// what was put beside it and the base reads as uncovered again: 14 depots and 14 radars in one
-    /// Carrier Duel.
-    /// </summary>
+    /// Carrier Duel.</summary>
     internal static bool IsLandBase(Airbase? airbase)
     {
         return airbase != null && !airbase.disabled && airbase.center != null && !airbase.TryGetAttachedUnit(out _);
@@ -663,18 +724,37 @@ internal static class CommanderGameAccess
     /// plane expressed in the *local* frame, and the floating origin shifts that on every axis
     /// including y once the camera climbs past 1024 m. Comparing a global y against
     /// <c>LocalSeaY</c> therefore reads "underwater" as "below the camera", which is how the naval
-    /// dock's shoreline probes stopped finding water the moment the RTS camera gained any altitude.
-    /// </summary>
+    /// dock's shoreline probes stopped finding water the moment the RTS camera gained any altitude.</summary>
     internal static bool IsBelowSeaLevel(GlobalPosition position)
     {
         return position.y < 0f;
     }
 
     /// <summary>
+    /// A despawned scene unit is only deactivated (Mirage keeps scene objects for a respawn), so it
+    /// stayed in the unit registry, its side's list and on the map: the map depot the duel removes
+    /// was still selectable as an invisible depot. This is the bookkeeping <c>Unit.OnDestroy</c>
+    /// does, which never runs for it. Safe to call twice.</summary>
+    internal static void ForgetDeactivatedUnit(Unit unit)
+    {
+        if (!unit.disabled)
+        {
+            System.Action<Unit>? listeners = UnitDisabledEvent(unit);
+            UnitDisabledEvent(unit) = null;
+            listeners?.Invoke(unit);
+        }
+
+        UnitRegistry.UnregisterUnit(unit);
+        if (NetworkManager?.Server.Active == true)
+        {
+            unit.NetworkHQ?.factionUnits.Remove(unit.persistentID);
+        }
+    }
+
+    /// <summary>
     /// True when the first static surface under <paramref name="localPoint"/> (a local-frame point
     /// within a few metres of the ground) is bare terrain, which is how <c>LandingGear</c> tells
-    /// dirt from tarmac. Pavement, taxiways, runways and hangar floors are their own meshes.
-    /// </summary>
+    /// dirt from tarmac. Pavement, taxiways, runways and hangar floors are their own meshes.</summary>
     internal static bool IsDirtUnder(Vector3 localPoint)
     {
         return GameAssets.i != null
@@ -713,12 +793,12 @@ internal static class CommanderGameAccess
             return null;
         }
 
-        if (unit is VehicleDepot directDepot && IsFriendlyDepot(directDepot, localHq))
+        if ((unit != null && unit.TryGetComponent(out VehicleDepot directDepot)) && IsFriendlyDepot(directDepot, localHq))
         {
             return directDepot;
         }
 
-        VehicleDepot? childDepot = unit.GetComponentInChildren<VehicleDepot>();
+        VehicleDepot? childDepot = unit != null ? unit.GetComponentInChildren<VehicleDepot>() : null;
         return IsFriendlyDepot(childDepot, localHq) ? childDepot : null;
     }
 
@@ -735,8 +815,7 @@ internal static class CommanderGameAccess
     /// <summary>
     /// <c>UnitCommand.SetDestination</c>, except that a guest's order goes to the host in the
     /// frame's batch instead of as its own rate-limited RPC. See
-    /// <see cref="CommanderNetwork.TryQueueDestination"/>.
-    /// </summary>
+    /// <see cref="CommanderNetwork.TryQueueDestination"/>.</summary>
     internal static bool SendDestination(Unit unit, GlobalPosition destination, bool playerCommand)
     {
         UnitCommand? unitCommand = GetUnitCommand(unit);
@@ -755,8 +834,7 @@ internal static class CommanderGameAccess
 
     /// <summary>
     /// The host's half of <see cref="SendDestination"/>: the server-side call the game's own RPC
-    /// ends in, filed under the guest who gave the order (null for a non-player command).
-    /// </summary>
+    /// ends in, filed under the guest who gave the order (null for a non-player command).</summary>
     internal static void SetDestinationOnServer(Unit unit, GlobalPosition destination, Player? player)
     {
         UnitCommand? unitCommand = GetUnitCommand(unit);
@@ -765,7 +843,7 @@ internal static class CommanderGameAccess
             return;
         }
 
-        ServerSetDestinationMethod.Invoke(unitCommand, new object?[] { destination, player });
+        ServerSetDestinationMethod.Invoke(unitCommand, new object?[] { destination, player, false });
         if (player != null && unit is GroundVehicle vehicle)
         {
             CommanderRepairService.KeepAtCommandedDestination(vehicle);
@@ -777,12 +855,16 @@ internal static class CommanderGameAccess
         }
     }
 
-    internal static bool SetUnitHoldPosition(Unit unit, bool hold)
+    /// <summary>
+    /// Note the game's own rule since its Hold command: holding stops the vehicle on the spot, and
+    /// releasing clears its player order, so a released vehicle with no new order drives at the
+    /// nearest enemy. Release first, then send the order.</summary>
+    internal static bool SetUnitHoldPosition(Unit unit, bool hold, bool playerOrder = false)
     {
         switch (unit)
         {
             case GroundVehicle groundVehicle:
-                groundVehicle.SetHoldPosition(hold);
+                groundVehicle.SetHoldPosition(hold, playerOrder);
                 return true;
             case Ship ship:
                 ship.SetHoldPosition(hold);
@@ -887,9 +969,29 @@ internal static class CommanderGameAccess
         {
             vehicle.rb.position = local;
             vehicle.rb.rotation = rotation;
-            vehicle.rb.velocity = Vector3.zero;
-            vehicle.rb.angularVelocity = Vector3.zero;
+            if (!vehicle.rb.isKinematic)
+            {
+                vehicle.rb.linearVelocity = Vector3.zero;
+                vehicle.rb.angularVelocity = Vector3.zero;
+            }
         }
+
+        CommanderInfantryService.SettleAfterTeleport(vehicle);
+    }
+
+    /// <summary>
+    /// Every <c>VehicleDepot</c> in the scene, looked up at most once a second. A scene-wide search
+    /// costs ~10 ms with a big battle loaded, and finishing one blueprint asked for it up to 20 times.
+    /// Entries can be destroyed since: null-check each one.</summary>
+    internal static VehicleDepot[] GetSceneDepots()
+    {
+        if (sceneDepots == null || Time.unscaledTime >= sceneDepotsUntil)
+        {
+            sceneDepots = Object.FindObjectsByType<VehicleDepot>(FindObjectsSortMode.None);
+            sceneDepotsUntil = Time.unscaledTime + 1f;
+        }
+
+        return sceneDepots;
     }
 
     internal static Transform? GetDepotSpawnTransform(VehicleDepot depot)
@@ -907,8 +1009,7 @@ internal static class CommanderGameAccess
     /// Condition 0-1: the worst critical part or the average of all parts, whichever is lower.
     /// Parts start at 100 hit points, and Basegame only disables a unit when a critical part
     /// reaches 0. Non-critical parts (wings, engines, pylons, ship turrets) can be shot off and the
-    /// unit carries on, so they lower the average rather than zeroing it.
-    /// </summary>
+    /// unit carries on, so they lower the average rather than zeroing it.</summary>
     internal static float GetUnitCondition(Unit? unit)
     {
         if (unit == null || unit.disabled)
@@ -961,8 +1062,7 @@ internal static class CommanderGameAccess
     /// Fuel 0-1, or -1 for anything that carries no fuel tanks (every ground vehicle and ship —
     /// only <see cref="Aircraft"/> burns fuel in this game). Tanks only drain on the client that
     /// simulates the airframe, so on a pure multiplayer client a remote aircraft reads its spawn
-    /// level rather than a live one.
-    /// </summary>
+    /// level rather than a live one.</summary>
     internal static float GetUnitFuel(Unit? unit)
     {
         if (unit is not Aircraft aircraft || aircraft.disabled)
@@ -1031,7 +1131,7 @@ internal static class CommanderGameAccess
             return false;
         }
 
-        Factory[] factories = Object.FindObjectsOfType<Factory>();
+        Factory[] factories = Object.FindObjectsByType<Factory>(FindObjectsSortMode.None);
         for (int i = 0; i < factories.Length; i++)
         {
             Factory factory = factories[i];
@@ -1084,8 +1184,7 @@ internal static class CommanderGameAccess
     /// <summary>
     /// The faction's repair vehicle — the Jacknife on every stock faction. Matched by name first
     /// and by an actual <see cref="Repairer"/> component second, because a faction that renames
-    /// the truck still has to carry the component for the Basegame repair loop to work at all.
-    /// </summary>
+    /// the truck still has to carry the component for the Basegame repair loop to work at all.</summary>
     internal static VehicleDefinition? FindRepairVehicleDefinition(FactionHQ? hq = null)
     {
         // Cached per faction: the fallback below scans every vehicle asset in the game and walks
@@ -1304,8 +1403,7 @@ internal static class CommanderGameAccess
     /// Ground a custom map built without the game's terrain material or off the Statics layer. Such a
     /// landing gear still rolls on it, because the gear's linecast takes any layer, but the sea-level
     /// answer put a built hangar's floor under the land and its aircraft came out buried. The lowest
-    /// surface above the sea that is not a unit, so a tree or a roof is not taken for the ground.
-    /// </summary>
+    /// surface above the sea that is not a unit, so a tree or a roof is not taken for the ground.</summary>
     private static bool TryFindUntaggedGround(GlobalPosition target, out GlobalPosition ground)
     {
         ground = default;

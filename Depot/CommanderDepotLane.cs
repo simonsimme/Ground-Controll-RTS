@@ -1,3 +1,4 @@
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -44,6 +45,7 @@ internal static class CommanderDepotLane
     private static readonly HashSet<Unit> InsideNow = new();
     private static readonly List<Unit> Gone = new();
     private static readonly Collider[] RescueHits = new Collider[64];
+    private static readonly WaitForFixedUpdate WaitFixed = new();
     private static float nextStuckSweep;
 
     internal static void Reset()
@@ -55,7 +57,7 @@ internal static class CommanderDepotLane
 
     internal static void Clear(VehicleDepot depot)
     {
-        FactionHQ? hq = depot != null ? depot.NetworkHQ : null;
+        FactionHQ? hq = depot != null ? depot.HQ : null;
         if (hq == null || (NextCheck.TryGetValue(depot!, out float due) && Time.time < due))
         {
             return;
@@ -77,7 +79,8 @@ internal static class CommanderDepotLane
         {
             if (!id.TryGetUnit(out Unit unit) || unit is not GroundVehicle vehicle || vehicle.disabled
                 || CommanderMobileEmplacementService.IsReservedHauler(vehicle)
-                || (vehicle.rb != null && vehicle.rb.velocity.sqrMagnitude > StoppedSpeed * StoppedSpeed))
+                || CommanderInfantryService.IsLeavingDepot(vehicle)
+                || (vehicle.rb != null && vehicle.rb.linearVelocity.sqrMagnitude > StoppedSpeed * StoppedSpeed))
             {
                 continue;
             }
@@ -131,7 +134,7 @@ internal static class CommanderDepotLane
             for (int i = 0; i < depots.Count; i++)
             {
                 VehicleDepot depot = depots[i].Item1;
-                if (depot != null && !depot.disabled && depot.definition is BuildingDefinition definition)
+                if (depot != null && !depot.Disabled && depot.attachedUnit.definition is BuildingDefinition definition)
                 {
                     FreeStuckAt(depot, definition, preview);
                 }
@@ -174,6 +177,21 @@ internal static class CommanderDepotLane
 
         CommanderGameAccess.TeleportGroundVehicle(trailer, spot);
         CommanderRepairService.Instance?.SetHome(trailer, spot);
+    }
+
+    /// <summary>
+    /// Host, at spawn: holds a new vehicle's heading on the door's rail until it is
+    /// <see cref="LaneLengthMeters"/> out. The base game's push lets go at 25 m, and the rally order
+    /// follows at 30 m, which on a long ramp is still between its side walls: a vehicle that turned
+    /// there drove into the wall and stuck.
+    /// </summary>
+    internal static void HoldOnRamp(VehicleDepot depot, GroundVehicle vehicle)
+    {
+        Transform? door = CommanderGameAccess.GetDepotSpawnTransform(depot);
+        if (door != null && vehicle.rb != null && !CommanderInfantryService.TryWalkOutOfDepot(vehicle, door, LaneLengthMeters))
+        {
+            vehicle.StartCoroutine(RollOffRamp(vehicle, door.GlobalPosition(), door.forward));
+        }
     }
 
     internal static bool IsVehicleNear(GlobalPosition spot, Unit? except = null)
@@ -261,5 +279,48 @@ internal static class CommanderDepotLane
 
         spot = default;
         return false;
+    }
+
+    private static IEnumerator RollOffRamp(GroundVehicle vehicle, GlobalPosition door, Vector3 rail)
+    {
+        rail.y = 0f;
+        rail.Normalize();
+
+        // Blocked in the lane, it lets go rather than hold the vehicle for ever.
+        float until = Time.time + 20f;
+        while (vehicle != null && !vehicle.disabled && vehicle.rb != null && Time.time < until)
+        {
+            // The door is kept global: the floating origin can shift the scene mid roll-off.
+            Vector3 offset = vehicle.transform.position - door.ToLocalPosition();
+            offset.y = 0f;
+            float ahead = Vector3.Dot(offset, rail);
+            if (ahead > LaneLengthMeters)
+            {
+                yield break;
+            }
+
+            Rigidbody rb = vehicle.rb;
+            if (rb.isKinematic)
+            {
+                // Unity refuses (and logs) a velocity on a kinematic body; wait it out.
+                yield return null;
+                continue;
+            }
+
+            Vector3 heading = vehicle.transform.forward;
+            heading.y = 0f;
+            float error = Vector3.SignedAngle(heading, rail, Vector3.up) * Mathf.Deg2Rad;
+            Vector3 spin = rb.angularVelocity;
+            rb.angularVelocity = new Vector3(spin.x, error * 3f, spin.z);
+
+            // The base game pushes the first 25 m itself; past that, the same rail push keeps it centred.
+            if (ahead > 25f)
+            {
+                Vector3 drift = (rail * ahead) - offset;
+                rb.AddForce(drift + (rail * 20f) - (rb.linearVelocity * 3f), ForceMode.Acceleration);
+            }
+
+            yield return WaitFixed;
+        }
     }
 }

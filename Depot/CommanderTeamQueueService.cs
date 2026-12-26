@@ -241,7 +241,7 @@ internal sealed class CommanderTeamQueueService : ICommanderTickPersistent, ICom
         List<(VehicleDepot, float)>? depots = CommanderCaptureSpoils.DepotsRef(hq);
         for (int i = 0; depots != null && i < depots.Count && depot == null; i++)
         {
-            depot = depots[i].Item1 != null && !depots[i].Item1.disabled ? depots[i].Item1 : null;
+            depot = depots[i].Item1 != null && !depots[i].Item1.Disabled ? depots[i].Item1 : null;
         }
 
         if (depot == null)
@@ -272,7 +272,7 @@ internal sealed class CommanderTeamQueueService : ICommanderTickPersistent, ICom
             return false;
         }
 
-        args.Add(CommanderNetwork.Id(depot));
+        args.Add(CommanderNetwork.Id(depot.attachedUnit));
         args.Add(CommanderNetwork.Num(-1f));
         args.Add(runs.ToString());
         return true;

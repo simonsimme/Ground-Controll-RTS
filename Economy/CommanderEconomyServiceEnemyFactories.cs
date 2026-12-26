@@ -74,7 +74,7 @@ internal sealed partial class CommanderEconomyService
     {
         if (factoriesFrame != Time.frameCount)
         {
-            factoriesThisFrame = Object.FindObjectsOfType<Factory>();
+            factoriesThisFrame = Object.FindObjectsByType<Factory>(FindObjectsSortMode.None);
             factoriesFrame = Time.frameCount;
         }
 
@@ -116,8 +116,10 @@ internal sealed partial class CommanderEconomyService
     private bool TryBuildFundedFactory(FactionHQ hq)
     {
         float price = GetEnemyFactoryReserve(hq);
+
+        // In the Champions opening the head start pays, held back for exactly this by GetGodOpeningReserve.
         if (price <= 0f
-            || GetEnemyFactoryFund(hq) < price
+            || (GetEnemyFactoryFund(hq) < price && !IsChampionsOpening(hq))
             || hq.factionFunds < price
             || !HasAnyBlueprintRoom(hq)
             || !TryBuildEnemyFactory(hq))

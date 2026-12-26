@@ -77,11 +77,17 @@ internal sealed partial class CommanderMoveService : ICommanderTickPersistent, I
     private float nextRouteTickAt;
     private int routeTick;
 
+    // A guest's own stance click wins over the host's sync for a few seconds, so a sync built
+    // before the host heard the click does not flip the button back.
+    private float lastLocalStanceAt = -100f;
+
     internal CommanderMoveService(CommanderSelectionService selectionService)
     {
         this.selectionService = selectionService;
         Instance = this;
         CommanderNetwork.OnHost("stance", HostStance);
+        CommanderNetwork.OnSync(SyncStances);
+        CommanderNetwork.OnGuest("stances", ApplyStances);
         CommanderNetwork.OnHost("missileonly", HostMissileOnly);
         CommanderNetwork.OnHost("dest", HostDestinations);
         CommanderNetwork.OnHost("fire", CommanderFireNow.HostFire);
@@ -89,6 +95,7 @@ internal sealed partial class CommanderMoveService : ICommanderTickPersistent, I
         CommanderNetwork.OnHost("areafire.radius", CommanderAreaFire.HostAreaRadius);
         CommanderNetwork.OnHost("areafire.stop", CommanderAreaFire.HostAreaStop);
         CommanderNetwork.OnHost("areafire.target", CommanderAreaFire.HostTargetedFire);
+        CommanderNetwork.OnHost("areafire.queue", CommanderAreaFire.HostQueuedFire);
     }
 
     internal static CommanderMoveService? Instance { get; private set; }
@@ -232,12 +239,14 @@ internal sealed partial class CommanderMoveService : ICommanderTickPersistent, I
             // Only pin a unit that has already braked. Zeroing a moving one is a 100+ G stop in one
             // physics step, and a vehicle that was ever sling-lifted may still carry the game's
             // ImpactDetector, which destroys it for exactly that.
-            if (unit.rb.velocity.sqrMagnitude > StopPinSpeedSq)
+            // A kinematic body (parked units the game simplified) cannot take a velocity: Unity
+            // logs a warning per write, 400+ in a Champions match, and the unit is not moving anyway.
+            if (unit.rb.isKinematic || unit.rb.linearVelocity.sqrMagnitude > StopPinSpeedSq)
             {
                 continue;
             }
 
-            unit.rb.velocity = Vector3.zero;
+            unit.rb.linearVelocity = Vector3.zero;
             unit.rb.angularVelocity = Vector3.zero;
         }
     }
@@ -276,6 +285,28 @@ internal sealed partial class CommanderMoveService : ICommanderTickPersistent, I
     internal static bool IsMissileOnly(Unit? unit)
     {
         return unit != null && Instance != null && Instance.missileOnlyUnits.Contains(unit);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="shooter"/> has an ordered target at all. The focus-fire patch runs
+    /// for every turret and every candidate, 20,000-34,000 times a host frame in a big battle, so it
+    /// asks this first: one dictionary lookup and plain reference tests, no Unity null checks.
+    /// </summary>
+    internal static bool HasTargetOrder(Unit? shooter)
+    {
+        return Instance != null
+            && shooter is not null
+            && Instance.orders.TryGetValue(shooter, out UnitOrder order)
+            && (order.EffectiveTarget is not null || order.QueuedTargets.Count > 0);
+    }
+
+    /// <summary>True on an attack order the player gave, not a target picked up on the way.</summary>
+    internal static bool HasAttackOrder(Unit? unit)
+    {
+        return Instance != null
+            && unit is not null
+            && Instance.orders.TryGetValue(unit, out UnitOrder order)
+            && order.AttackTarget is not null;
     }
 
     /// <summary>True when <paramref name="candidate"/> is the unit that <paramref name="shooter"/> was ordered to attack.</summary>
@@ -384,7 +415,7 @@ internal sealed partial class CommanderMoveService : ICommanderTickPersistent, I
         bool append = CommanderShortcutInput.IsPressed(CommanderSettings.QueueWaypoint);
         FactionHQ? localHq = CommanderGameAccess.GetLocalHq();
 
-        // Only repair vehicles selected and the click on a blueprint: that is a build order.
+        // A click on a blueprint with repair vehicles selected: that is a build order for them.
         if (CommanderGameAccess.TryRaycastWorldPosition(screenPosition, out GlobalPosition buildPoint)
             && CommanderEconomyService.Instance?.TryAssignBuilders(selectionService.SelectedUnits, buildPoint, append) == true)
         {
@@ -471,8 +502,9 @@ internal sealed partial class CommanderMoveService : ICommanderTickPersistent, I
             ground = captureGround;
         }
 
+        // Far offshore the ray hits no terrain at all; an aircraft takes the sea surface there.
         ApplyOrder(
-            unit => unit is Ship ? (waterValid, water) : (groundValid, ground),
+            unit => unit is Ship || (unit is Aircraft && !groundValid) ? (waterValid, water) : (groundValid, ground),
             attackTarget,
             append,
             capture ? target : null);
@@ -703,6 +735,7 @@ internal sealed partial class CommanderMoveService : ICommanderTickPersistent, I
         }
 
         RefreshOrderFlags();
+        lastLocalStanceAt = Time.realtimeSinceStartup;
 
         // HOLD FIRE is a turret patch, and turrets are aimed on the host: a guest keeps its own copy
         // for the selection bar and route handling, and the host keeps the one that matters.
@@ -717,6 +750,7 @@ internal sealed partial class CommanderMoveService : ICommanderTickPersistent, I
     {
         ApplyStance(unit, stance);
         RefreshOrderFlags();
+        lastLocalStanceAt = Time.realtimeSinceStartup;
         CommanderNetwork.Forward("stance", CommanderNetwork.Num((int)stance), CommanderNetwork.Id(unit));
     }
 
@@ -831,6 +865,21 @@ internal sealed partial class CommanderMoveService : ICommanderTickPersistent, I
     }
 
     /// <summary>
+    /// <see cref="TryGetOrder"/> for the route markers, which also draw a ballistic launcher's attack
+    /// order: that one is held by <see cref="CommanderAreaFire"/>, with no travel points.
+    /// </summary>
+    internal bool TryGetDrawnOrder(Unit unit, out IReadOnlyList<GlobalPosition> waypoints, out int index, out Unit? attackTarget)
+    {
+        if (TryGetOrder(unit, out waypoints, out index, out attackTarget))
+        {
+            return true;
+        }
+
+        attackTarget = CommanderAreaFire.GetTarget(unit);
+        return attackTarget != null;
+    }
+
+    /// <summary>
     /// Every target this unit has been ordered at, the one it is working first: what FIRE reaches
     /// for and what the route line brackets. Dead entries are dropped on the way past.
     /// </summary>
@@ -845,6 +894,7 @@ internal sealed partial class CommanderMoveService : ICommanderTickPersistent, I
 
         if (!orders.TryGetValue(unit, out UnitOrder order))
         {
+            CommanderAreaFire.CollectTargets(unit, into);
             return;
         }
 
@@ -1074,6 +1124,9 @@ internal sealed partial class CommanderMoveService : ICommanderTickPersistent, I
         float condition = CommanderGameAccess.GetUnitCondition(unit);
         return CommanderSettings.AutoRetreatDamaged
             && order.GuardTarget == null
+
+            // Its condition is how many are left, which no repair truck brings back.
+            && !CommanderInfantryService.IsOnFoot(unit)
             && condition <= CommanderSettings.RetreatConditionPercent * 0.01f
             && condition < order.RetreatEndedCondition - RetreatAgainDamage;
     }
@@ -1266,7 +1319,7 @@ internal sealed partial class CommanderMoveService : ICommanderTickPersistent, I
 
     private static bool IsServer()
     {
-        return NetworkManagerNuclearOption.i != null && NetworkManagerNuclearOption.i.Server.Active;
+        return CommanderGameAccess.NetworkManager != null && CommanderGameAccess.NetworkManager.Server.Active;
     }
 
     /// <summary>
@@ -1369,7 +1422,7 @@ internal sealed partial class CommanderMoveService : ICommanderTickPersistent, I
 
     private static float ArrivalRadius(Unit unit)
     {
-        return unit is Ship
+        return unit is Ship && !CommanderBoatPatches.IsBoat(unit)
             ? Mathf.Max(150f, unit.maxRadius * 4f)
             : Mathf.Max(45f, unit.maxRadius * 4f);
     }
@@ -1742,7 +1795,13 @@ internal sealed partial class CommanderMoveService : ICommanderTickPersistent, I
             Unit unit = selectionService.SelectedUnits[i];
             if (unit is Aircraft aircraft)
             {
-                IssueAircraftOrder(aircraft, resolvePoint(unit).Point, attackTarget, append, capture);
+                // An invalid point is the default position, the map centre: no order at all is better.
+                (bool aircraftValid, GlobalPosition aircraftPoint) = resolvePoint(unit);
+                if (aircraftValid)
+                {
+                    IssueAircraftOrder(aircraft, aircraftPoint, attackTarget, append, capture);
+                }
+
                 continue;
             }
 
@@ -1828,7 +1887,7 @@ internal sealed partial class CommanderMoveService : ICommanderTickPersistent, I
 
         if (ballisticScratch.Count > 0)
         {
-            CommanderAreaFire.PlaceTargeted(ballisticScratch, attackTarget!);
+            CommanderAreaFire.PlaceTargeted(ballisticScratch, attackTarget!, append);
             ballisticScratch.Clear();
         }
 
@@ -2347,9 +2406,47 @@ internal sealed partial class CommanderMoveService : ICommanderTickPersistent, I
         RefreshOrderFlags();
     }
 
+    /// <summary>Host: every stance on the guest's team, so a teammate's HOLD FIRE shows on every screen.</summary>
+    private void SyncStances(FactionHQ hq, List<string[]> messages)
+    {
+        List<string> args = new() { "stances" };
+        foreach (KeyValuePair<Unit, CommanderStance> entry in stances)
+        {
+            if (entry.Key != null && ReferenceEquals(entry.Key.NetworkHQ, hq))
+            {
+                args.Add($"{CommanderNetwork.Id(entry.Key)} {CommanderNetwork.Num((int)entry.Value)}");
+            }
+        }
+
+        messages.Add(args.ToArray());
+    }
+
+    /// <summary>Guest: the host's list replaces ours, since the host holds the copy the turrets obey.</summary>
+    private void ApplyStances(string[] args)
+    {
+        if (Time.realtimeSinceStartup - lastLocalStanceAt < 4f)
+        {
+            return;
+        }
+
+        stances.Clear();
+        for (int i = 1; i < args.Length; i++)
+        {
+            string[] fields = args[i].Split(' ');
+            CommanderStance stance = (CommanderStance)CommanderNetwork.Int(fields, 1);
+            if (CommanderNetwork.TryUnit(fields[0], out Unit unit) && System.Enum.IsDefined(typeof(CommanderStance), stance))
+            {
+                stances[unit] = stance;
+            }
+        }
+
+        RefreshOrderFlags();
+    }
+
     private void HoldInPlace(Unit unit)
     {
-        CommanderGameAccess.SetUnitHoldPosition(unit, true);
+        // A player's hold, so the game's own Hold button and its readout show it.
+        CommanderGameAccess.SetUnitHoldPosition(unit, true, playerOrder: true);
         CommanderGameAccess.SendDestination(unit, unit.transform.GlobalPosition(), playerCommand: false);
         stoppedUnits.Add(unit);
         playerDestinations.Remove(unit);
@@ -2394,9 +2491,12 @@ internal sealed partial class CommanderMoveService : ICommanderTickPersistent, I
                 continue;
             }
 
-            if (entry.Value == CommanderStance.HoldPosition && !stoppedUnits.Contains(entry.Key))
+            if (entry.Value == CommanderStance.HoldPosition
+                && !stoppedUnits.Contains(entry.Key)
+                && !CommanderNetwork.HostHasMod)
             {
-                // Hold Position is sticky: reassert it if anything else moved the unit.
+                // Hold Position is sticky: reassert it if anything else moved the unit. A modded
+                // host already does this for every team, synced teammates' units included.
                 HoldInPlace(entry.Key);
             }
         }

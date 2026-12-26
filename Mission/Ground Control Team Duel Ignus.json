@@ -1,0 +1,683 @@
+{
+  "JsonVersion": 6,
+  "MapKey": {
+    "Type": "GameWorldPrefab",
+    "Path": "Terrain_naval"
+  },
+  "missionSettings": {
+    "description": "Team commander battle on the Ignus Archipelago. Boscali holds Cliffline Airbase, Primeva holds Broken Atoll Airbase, and every other airbase on the map is neutral and capturable.\n\nEach side starts with one home base, a vehicle depot, a radar and two dozers. There is no pre-placed army and no pre-placed industry: build your economy with the Ground Control (RTS) BUILD window, buy forces at your depots and docks, and take the fight across the islands.\n\nWin by capturing the enemy home base.\n\nRequires the Ground Control (RTS) mod on every player.",
+    "allowEventContent": false,
+    "Tags": [],
+    "playerMode": "SingleAndMultiplayer",
+    "allowRespawn": true,
+    "playerStartingRank": 0,
+    "rankMultiplier": 0.5,
+    "successfulSortieBonus": 0.5,
+    "nuclearEscalationThreshold": 500.0,
+    "strategicEscalationThreshold": 1200.0,
+    "minRankTacticalWarhead": 0,
+    "minRankStrategicWarhead": 0,
+    "cameraStartPosition": {
+      "IsOverride": false,
+      "Value": {
+        "Position": {
+          "x": -18632.0,
+          "y": 1036.16,
+          "z": 32049.0
+        },
+        "Rotation": {
+          "x": 0.0,
+          "y": 0.9986,
+          "z": 0.0,
+          "w": 0.0523
+        }
+      }
+    },
+    "missionRoads": {
+      "roads": []
+    },
+    "missionSeaLanes": {
+      "roads": []
+    },
+    "wrecksMaxNumber": 10,
+    "wrecksDecayTime": 1.0
+  },
+  "environment": {
+    "timeOfDay": 9.5,
+    "timeFactor": 1.0,
+    "weatherIntensity": 0.1,
+    "cloudAltitude": 2400.0,
+    "windSpeed": 3.0,
+    "windTurbulence": 0.0,
+    "windHeading": 90.0,
+    "windRandomHeading": 0.0,
+    "moonPhase": 14.0
+  },
+  "aircraft": [],
+  "vehicles": [],
+  "ships": [],
+  "buildings": [
+    {
+      "type": "VehicleDepot1",
+      "faction": "Boscali",
+      "UniqueName": "boscali_VehicleDepot1_0",
+      "globalPosition": {
+        "x": 70450.78,
+        "y": 10.46347,
+        "z": 26821.1289
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": -0.6824313,
+        "z": 0.0,
+        "w": 0.7309498
+      },
+      "CaptureStrength": {
+        "IsOverride": false,
+        "Value": 0.0
+      },
+      "CaptureDefense": {
+        "IsOverride": false,
+        "Value": 0.0
+      },
+      "capturable": true,
+      "factoryOptions": {
+        "productionType": "",
+        "productionTime": 900.0
+      }
+    },
+    {
+      "type": "radarStation1",
+      "faction": "Boscali",
+      "UniqueName": "boscali_radarStation1_1",
+      "globalPosition": {
+        "x": 69088.28,
+        "y": 13.44487,
+        "z": 25403.1465
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 0.9881402,
+        "z": 0.0,
+        "w": -0.153554454
+      },
+      "CaptureStrength": {
+        "IsOverride": false,
+        "Value": 0.0
+      },
+      "CaptureDefense": {
+        "IsOverride": false,
+        "Value": 0.0
+      },
+      "capturable": true,
+      "factoryOptions": {
+        "productionType": "",
+        "productionTime": 900.0
+      }
+    },
+    {
+      "type": "VehicleDepot1",
+      "faction": "Primeva",
+      "UniqueName": "primeva_VehicleDepot1_0",
+      "globalPosition": {
+        "x": -68122.78,
+        "y": 8.357086,
+        "z": -23189.9238
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 0.33322534,
+        "z": 0.0,
+        "w": -0.9428472
+      },
+      "CaptureStrength": {
+        "IsOverride": false,
+        "Value": 0.0
+      },
+      "CaptureDefense": {
+        "IsOverride": false,
+        "Value": 0.0
+      },
+      "capturable": true,
+      "factoryOptions": {
+        "productionType": "",
+        "productionTime": 900.0
+      }
+    },
+    {
+      "type": "radarStation1",
+      "faction": "Primeva",
+      "UniqueName": "primeva_radarStation1_1",
+      "globalPosition": {
+        "x": -68018.35,
+        "y": 35.0078125,
+        "z": -23132.4063
+      },
+      "rotation": {
+        "x": 0.0,
+        "y": 0.707107067,
+        "z": 0.0,
+        "w": -0.7071066
+      },
+      "CaptureStrength": {
+        "IsOverride": false,
+        "Value": 0.0
+      },
+      "CaptureDefense": {
+        "IsOverride": false,
+        "Value": 0.0
+      },
+      "capturable": true,
+      "factoryOptions": {
+        "productionType": "",
+        "productionTime": 900.0
+      }
+    }
+  ],
+  "scenery": [],
+  "containers": [],
+  "missiles": [],
+  "pilots": [],
+  "factions": [
+    {
+      "factionName": "Boscali",
+      "preventJoin": false,
+      "preventDonation": true,
+      "ignoreCargoSupply": true,
+      "supplies": [
+        {
+          "UnitType": "COIN",
+          "Count": 0
+        },
+        {
+          "UnitType": "trainer",
+          "Count": 0
+        },
+        {
+          "UnitType": "VTOLTrainer1",
+          "Count": 0
+        },
+        {
+          "UnitType": "SmallFighter1",
+          "Count": 0
+        },
+        {
+          "UnitType": "Fighter1",
+          "Count": 0
+        },
+        {
+          "UnitType": "Multirole1",
+          "Count": 0
+        },
+        {
+          "UnitType": "CAS1",
+          "Count": 0
+        },
+        {
+          "UnitType": "FastBomber1",
+          "Count": 0
+        },
+        {
+          "UnitType": "AttackHelo1",
+          "Count": 0
+        },
+        {
+          "UnitType": "UtilityHelo1",
+          "Count": 0
+        },
+        {
+          "UnitType": "QuadVTOL1",
+          "Count": 0
+        },
+        {
+          "UnitType": "EW1",
+          "Count": 0
+        },
+        {
+          "UnitType": "Darkreach",
+          "Count": 0
+        }
+      ],
+      "startingBalance": 500.0,
+      "playerJoinAllowance": 9.931189,
+      "playerTaxRate": 0.25,
+      "regularIncome": 3.0,
+      "excessFundsDistributePercent": 0.0,
+      "killReward": 1.98705685,
+      "airSkillMultiplier": 2.0,
+      "surfaceSkillMultiplier": 2.0,
+      "startingWarheads": 0,
+      "reserveWarheads": 0,
+      "reserveAirframes": 0,
+      "extraReservesPerPlayer": 0,
+      "AIAircraftLimit": 0,
+      "reduceAIPerFriendlyPlayer": 0.0,
+      "addAIPerEnemyPlayer": 0.0,
+      "restrictions": {
+        "aircraft": [
+          "UFO"
+        ],
+        "weapons": [
+          "AIR-2_Genie_single"
+        ]
+      },
+      "cameraStartPosition": {
+        "IsOverride": true,
+        "Value": {
+          "Position": {
+            "x": 42140.1,
+            "y": 1040.0,
+            "z": -213.2
+          },
+          "Rotation": {
+            "x": 0.0,
+            "y": 0.9986,
+            "z": 0.0,
+            "w": 0.0523
+          }
+        }
+      }
+    },
+    {
+      "factionName": "Primeva",
+      "preventJoin": false,
+      "preventDonation": true,
+      "ignoreCargoSupply": true,
+      "supplies": [
+        {
+          "UnitType": "COIN",
+          "Count": 0
+        },
+        {
+          "UnitType": "trainer",
+          "Count": 0
+        },
+        {
+          "UnitType": "VTOLTrainer1",
+          "Count": 0
+        },
+        {
+          "UnitType": "SmallFighter1",
+          "Count": 0
+        },
+        {
+          "UnitType": "Fighter1",
+          "Count": 0
+        },
+        {
+          "UnitType": "Multirole1",
+          "Count": 0
+        },
+        {
+          "UnitType": "CAS1",
+          "Count": 0
+        },
+        {
+          "UnitType": "FastBomber1",
+          "Count": 0
+        },
+        {
+          "UnitType": "AttackHelo1",
+          "Count": 0
+        },
+        {
+          "UnitType": "UtilityHelo1",
+          "Count": 0
+        },
+        {
+          "UnitType": "QuadVTOL1",
+          "Count": 0
+        },
+        {
+          "UnitType": "EW1",
+          "Count": 0
+        },
+        {
+          "UnitType": "Darkreach",
+          "Count": 0
+        }
+      ],
+      "startingBalance": 500.0,
+      "playerJoinAllowance": 9.931189,
+      "playerTaxRate": 0.25,
+      "regularIncome": 3.0,
+      "excessFundsDistributePercent": 0.0,
+      "killReward": 1.98705685,
+      "airSkillMultiplier": 2.0,
+      "surfaceSkillMultiplier": 2.0,
+      "startingWarheads": 0,
+      "reserveWarheads": 0,
+      "reserveAirframes": 0,
+      "extraReservesPerPlayer": 0,
+      "AIAircraftLimit": 0,
+      "reduceAIPerFriendlyPlayer": 0.0,
+      "addAIPerEnemyPlayer": 0.0,
+      "restrictions": {
+        "aircraft": [
+          "UFO"
+        ],
+        "weapons": [
+          "AIR-2_Genie_single"
+        ]
+      },
+      "cameraStartPosition": {
+        "IsOverride": true,
+        "Value": {
+          "Position": {
+            "x": -74591.8,
+            "y": 1040.0,
+            "z": -28639.36
+          },
+          "Rotation": {
+            "x": 0.0,
+            "y": 0.0,
+            "z": 0.0,
+            "w": 1.0
+          }
+        }
+      }
+    }
+  ],
+  "airbases": [
+    {
+      "IsOverride": true,
+      "faction": "None",
+      "UniqueName": "City Airport",
+      "DisplayName": "Feldspar International Airport",
+      "Disabled": false,
+      "Capturable": true,
+      "CaptureDefense": 100.0,
+      "CaptureRange": 2100.0,
+      "Center": {
+        "x": 2206.0,
+        "y": 8.08,
+        "z": 4153.0
+      },
+      "SelectionPosition": {
+        "x": 1847.0,
+        "y": 8.975,
+        "z": 3635.0
+      },
+      "Tower": "",
+      "VerticalLandingPoints": [],
+      "ServicePoints": [],
+      "roads": {
+        "roads": []
+      },
+      "runways": []
+    },
+    {
+      "IsOverride": true,
+      "faction": "None",
+      "UniqueName": "Island14 Airstrip",
+      "DisplayName": "Ashwood Auxiliary Airstrip",
+      "Disabled": false,
+      "Capturable": true,
+      "CaptureDefense": 10.0,
+      "CaptureRange": 1032.0,
+      "Center": {
+        "x": 55365.0,
+        "y": 10.0,
+        "z": -27038.0
+      },
+      "SelectionPosition": {
+        "x": 55121.8,
+        "y": 9.84,
+        "z": -27373.5
+      },
+      "Tower": "",
+      "VerticalLandingPoints": [],
+      "ServicePoints": [],
+      "roads": {
+        "roads": []
+      },
+      "runways": []
+    },
+    {
+      "IsOverride": true,
+      "faction": "None",
+      "UniqueName": "Island5 Airstrip",
+      "DisplayName": "Opal Airport",
+      "Disabled": false,
+      "Capturable": true,
+      "CaptureDefense": 10.0,
+      "CaptureRange": 879.0,
+      "Center": {
+        "x": 42140.1,
+        "y": 9.64,
+        "z": -213.2
+      },
+      "SelectionPosition": {
+        "x": 42324.8,
+        "y": 6.65000057,
+        "z": 95.2
+      },
+      "Tower": "",
+      "VerticalLandingPoints": [],
+      "ServicePoints": [],
+      "roads": {
+        "roads": []
+      },
+      "runways": []
+    },
+    {
+      "IsOverride": true,
+      "faction": "None",
+      "UniqueName": "Island7 Airstrip",
+      "DisplayName": "Bifurca Airport",
+      "Disabled": false,
+      "Capturable": true,
+      "CaptureDefense": 10.0,
+      "CaptureRange": 713.0,
+      "Center": {
+        "x": -37929.875,
+        "y": 14.6,
+        "z": 11240.9443
+      },
+      "SelectionPosition": {
+        "x": -38201.08,
+        "y": 14.6,
+        "z": 11257.0439
+      },
+      "Tower": "",
+      "VerticalLandingPoints": [],
+      "ServicePoints": [],
+      "roads": {
+        "roads": []
+      },
+      "runways": []
+    },
+    {
+      "IsOverride": true,
+      "faction": "None",
+      "UniqueName": "Island9 Airstrip",
+      "DisplayName": "Hogshead Airbase",
+      "Disabled": false,
+      "Capturable": true,
+      "CaptureDefense": 10.0,
+      "CaptureRange": 1100.0,
+      "Center": {
+        "x": -13454.6,
+        "y": 11.0,
+        "z": 30503.2
+      },
+      "SelectionPosition": {
+        "x": -13327.36,
+        "y": 11.038,
+        "z": 31289.8
+      },
+      "Tower": "",
+      "VerticalLandingPoints": [],
+      "ServicePoints": [],
+      "roads": {
+        "roads": []
+      },
+      "runways": []
+    },
+    {
+      "IsOverride": true,
+      "faction": "Boscali",
+      "UniqueName": "NE Airbase",
+      "DisplayName": "Cliffline Airbase",
+      "Disabled": false,
+      "Capturable": true,
+      "CaptureDefense": 10.0,
+      "CaptureRange": 1592.0,
+      "Center": {
+        "x": 69687.6,
+        "y": 11.58,
+        "z": 26056.8
+      },
+      "SelectionPosition": {
+        "x": 70792.99,
+        "y": 7.72999954,
+        "z": 26749.83
+      },
+      "Tower": "",
+      "VerticalLandingPoints": [],
+      "ServicePoints": [],
+      "roads": {
+        "roads": []
+      },
+      "runways": []
+    },
+    {
+      "IsOverride": true,
+      "faction": "None",
+      "UniqueName": "NW Airbase",
+      "DisplayName": "Harmony Sands Airstrip",
+      "Disabled": false,
+      "Capturable": true,
+      "CaptureDefense": 10.0,
+      "CaptureRange": 2283.0,
+      "Center": {
+        "x": -75861.8359,
+        "y": 13.6,
+        "z": 33605.4922
+      },
+      "SelectionPosition": {
+        "x": -76375.8359,
+        "y": 10.97,
+        "z": 33652.69
+      },
+      "Tower": "",
+      "VerticalLandingPoints": [],
+      "ServicePoints": [],
+      "roads": {
+        "roads": []
+      },
+      "runways": []
+    },
+    {
+      "IsOverride": true,
+      "faction": "None",
+      "UniqueName": "SE Airbase",
+      "DisplayName": "Ashwood Airbase",
+      "Disabled": false,
+      "Capturable": true,
+      "CaptureDefense": 10.0,
+      "CaptureRange": 2600.0,
+      "Center": {
+        "x": 74648.0,
+        "y": 0.0,
+        "z": -28520.0
+      },
+      "SelectionPosition": {
+        "x": 73798.7,
+        "y": 13.29,
+        "z": -30105.7
+      },
+      "Tower": "",
+      "VerticalLandingPoints": [],
+      "ServicePoints": [],
+      "roads": {
+        "roads": []
+      },
+      "runways": []
+    },
+    {
+      "IsOverride": true,
+      "faction": "Primeva",
+      "UniqueName": "SW Airbase",
+      "DisplayName": "Broken Atoll Airbase",
+      "Disabled": false,
+      "Capturable": true,
+      "CaptureDefense": 10.0,
+      "CaptureRange": 1394.0,
+      "Center": {
+        "x": -74591.8,
+        "y": 12.5,
+        "z": -28639.36
+      },
+      "SelectionPosition": {
+        "x": -75528.51,
+        "y": 9.38,
+        "z": -28557.09
+      },
+      "Tower": "",
+      "VerticalLandingPoints": [],
+      "ServicePoints": [],
+      "roads": {
+        "roads": []
+      },
+      "runways": []
+    }
+  ],
+  "objectives": [
+    {
+      "Type": "None",
+      "UniqueName": "Mission Start",
+      "Faction": "",
+      "DisplayName": "",
+      "Hidden": true,
+      "Outcomes": []
+    },
+    {
+      "Type": "CaptureAirbase",
+      "UniqueName": "BDF_Capture_Enemy_Strip",
+      "Faction": "Boscali",
+      "DisplayName": "Capture Broken Atoll Airbase",
+      "Hidden": false,
+      "Outcomes": [
+        "Duel_Victory",
+        "Duel_Victory_Message"
+      ],
+      "completeOrder": "CompleteAll",
+      "completeSomePercent": 0.5,
+      "targetAirbases": [
+        "SW Airbase"
+      ]
+    },
+    {
+      "Type": "CaptureAirbase",
+      "UniqueName": "PALA_Capture_Enemy_Strip",
+      "Faction": "Primeva",
+      "DisplayName": "Capture Cliffline Airbase",
+      "Hidden": false,
+      "Outcomes": [
+        "Duel_Victory",
+        "Duel_Victory_Message"
+      ],
+      "completeOrder": "CompleteAll",
+      "completeSomePercent": 0.5,
+      "targetAirbases": [
+        "NE Airbase"
+      ]
+    }
+  ],
+  "outcomes": [
+    {
+      "Type": "EndGame",
+      "UniqueName": "Duel_Victory",
+      "endType": "Victory",
+      "endDelay": 5.0
+    },
+    {
+      "Type": "ShowMessage",
+      "UniqueName": "Duel_Victory_Message",
+      "Message": "The enemy home base has fallen.",
+      "PlaySound": true,
+      "ObjectiveFactionOnly": true
+    }
+  ]
+}

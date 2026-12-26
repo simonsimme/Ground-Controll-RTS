@@ -31,8 +31,8 @@ internal sealed partial class CommanderEnemyCommanderService
         if (depot == null
             || IsAirDefence(definition)
             || IsSupplyVehicle(definition)
-            || ReferenceEquals(definition, CommanderGameAccess.FindRepairVehicleDefinition(depot.NetworkHQ))
-            || !CommanderUnitCap.IsAiSide(depot.NetworkHQ))
+            || ReferenceEquals(definition, CommanderGameAccess.FindRepairVehicleDefinition(depot.HQ))
+            || !CommanderUnitCap.IsAiSide(depot.HQ))
         {
             return false;
         }
@@ -40,7 +40,7 @@ internal sealed partial class CommanderEnemyCommanderService
         if (!IslandDepots.TryGetValue(depot, out bool island))
         {
             // Until the height map is baked nothing is known, and nothing is cached.
-            if (!TryIsOnIsland(depot.GlobalPosition(), out island))
+            if (!TryIsOnIsland(depot.attachedUnit.GlobalPosition(), out island))
             {
                 return false;
             }
@@ -48,7 +48,7 @@ internal sealed partial class CommanderEnemyCommanderService
             IslandDepots[depot] = island;
             if (island)
             {
-                CommanderPlugin.Log.LogInfo($"{depot.NetworkHQ?.faction.factionName}'s {depot.name} is on an island: it fields air defence and support only.");
+                CommanderPlugin.Log.LogInfo($"{depot.HQ?.faction.factionName}'s {depot.name} is on an island: it fields air defence and support only.");
             }
         }
 
@@ -111,6 +111,31 @@ internal sealed partial class CommanderEnemyCommanderService
     internal static bool CanDriveBetween(GlobalPosition from, GlobalPosition to)
     {
         return CommanderGameAccess.ApproximatelyEqual(from, to, 1f) || (!IsIslandAt(from) && !IsIslandAt(to));
+    }
+
+    /// <summary>
+    /// Every land base this side holds is on an island, so no depot of its can field an army. False
+    /// with no land base (that is landless) and until the height map is baked.
+    /// </summary>
+    internal static bool IsIslandBound(FactionHQ hq)
+    {
+        bool any = false;
+        foreach (Airbase airbase in hq.GetAirbases())
+        {
+            if (airbase == null || airbase.center == null || !CommanderGameAccess.IsLandBase(airbase))
+            {
+                continue;
+            }
+
+            if (!IsIslandAt(airbase.center.GlobalPosition()))
+            {
+                return false;
+            }
+
+            any = true;
+        }
+
+        return any;
     }
 
     /// <summary>A base centre on an island, cached: the guard asks for every post it weighs.</summary>

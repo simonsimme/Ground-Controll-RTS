@@ -57,6 +57,38 @@ internal static class CommanderEscalationPatches
         Announce(hq, strategic ? StrategicMessage : TacticalMessage, strategic ? "strategic" : "tactical");
     }
 
+    /// <summary>
+    /// Whether <paramref name="hq"/> may fire this nuclear round now: tactical clearance, and strategic
+    /// too when <paramref name="strategic"/>. The mod's own fire paths (area fire, FIRE, AI loadouts)
+    /// call this because they fire the station directly and skip every base-game escalation gate;
+    /// nukes went up at the start of an Escalation match that way. Research on (duel), clearance is
+    /// that side's research; off, it is the game's shared escalation score. GOD's armed nukes pass.
+    /// </summary>
+    internal static bool IsNuclearCleared(FactionHQ? hq, WeaponInfo? info, bool strategic)
+    {
+        return info == null || !info.nuclear || IsCleared(hq, strategic || info.strategic);
+    }
+
+    /// <summary>Whether <paramref name="hq"/> has reached the tactical, or with <paramref name="strategic"/>
+    /// the strategic, escalation level.</summary>
+    internal static bool IsCleared(FactionHQ? hq, bool strategic)
+    {
+        if (NetworkSceneSingleton<MissionManager>.i == null || CommanderEnemyCommanderService.IsNuclearArmed(hq))
+        {
+            return true;
+        }
+
+        Enter(hq, out FactionHQ? previous);
+        try
+        {
+            return MissionManager.AllowTactical() && (!strategic || MissionManager.AllowStrategic());
+        }
+        finally
+        {
+            askingHq = previous;
+        }
+    }
+
     [HarmonyPatch(typeof(MissionManager), nameof(MissionManager.AllowTactical))]
     [HarmonyPrefix]
     private static bool AllowTacticalPrefix(ref bool __result)

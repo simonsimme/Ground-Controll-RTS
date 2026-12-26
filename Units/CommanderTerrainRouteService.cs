@@ -252,7 +252,8 @@ internal sealed class CommanderTerrainRouteService : ICommanderTickPersistent, I
     /// here: a capture wave issues twenty orders a frame, and this sits on the game's own path.</summary>
     internal void Enqueue(PathfindingAgent agent, GlobalPosition to)
     {
-        if (Owner(agent) is GroundVehicle)
+        // Soldiers climb what a vehicle cannot, and have a detour search of their own.
+        if (Owner(agent) is GroundVehicle vehicle && !CommanderInfantryService.IsOnFoot(vehicle))
         {
             pending.Enqueue((agent, to));
         }

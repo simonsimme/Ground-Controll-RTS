@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using System.Text;
 using HarmonyLib;
 using NuclearOption.SavedMission;
@@ -7,8 +7,7 @@ using UnityEngine;
 namespace GroundControlRts;
 
 /// <summary>
-/// The enemy commander's air force: buying airframes, launching them, and telling them what to bomb.
-/// </summary>
+/// The enemy commander's air force: buying airframes, launching them, and telling them what to bomb.</summary>
 /// <remarks>
 /// <c>AIPilotCombatModes.NoTarget</c> switches to landing after fifteen ticks without a target,
 /// which a fresh launch hits long before it finds the player. Enemy airframes therefore get Air
@@ -19,13 +18,24 @@ internal sealed partial class CommanderEnemyCommanderService
 {
     /// <summary>
     /// Radius of the strike box the enemy works over. Wide enough to cover a base and the ground
-    /// around it, because the mission area is also the target filter for a strike sortie.
-    /// </summary>
+    /// around it, because the mission area is also the target filter for a strike sortie.</summary>
     private const float StrikeRadiusMeters = 25000f;
 
     /// <summary>Added to an income building's price when a bomber picks its target, more than any
     /// building costs, so a mine always comes first.</summary>
     private const float IncomeTargetBonus = 100000f;
+
+    /// <summary>The same for a munitions bunker.
+    /// Equal to the income bonus, so the dearer of the two wins.</summary>
+    private const float AmmoTargetBonus = 100000f;
+
+    /// <summary>Strike airframes a wave waits for before it leaves on its timer. One striker at a time
+    /// was the match's picture: lone Brawlers that never got through.</summary>
+    private const int MinStrikersInWave = 2;
+
+    /// <summary>Scaled seconds a lone striker waits for a second one before it goes anyway, so a poor
+    /// commander's only striker does not circle staging for good.</summary>
+    private const float LoneStrikerWaitSeconds = 300f;
 
     /// <summary>A glide-bomb carrier aims at the densest knot of the player's known ground targets
     /// within this of itself or of the strike box, convoys included, and its pass spreads over every
@@ -45,8 +55,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// the commander's own ground, between these distances from the player's base, and its station is
     /// pushed out whenever anything of the player's comes within <see cref="PicketSafeMeters"/> of it.
     /// Its radar feeds the tracking database the whole enemy fights from. One is kept up once the
-    /// wing has <see cref="PicketAfterAirframes"/> airframes.
-    /// </summary>
+    /// wing has <see cref="PicketAfterAirframes"/> airframes.</summary>
     private const float PicketMinStandoffMeters = 35000f;
     private const float PicketMaxStandoffMeters = 60000f;
     private const float PicketSafeMeters = 25000f;
@@ -124,8 +133,7 @@ internal sealed partial class CommanderEnemyCommanderService
 
     /// <summary>
     /// How far either side of the cheapest (or dearest) airframe a buy will look, so the same
-    /// airframe is not picked every time.
-    /// </summary>
+    /// airframe is not picked every time.</summary>
     private const float AirPriceBand = 1.7f;
 
     /// <summary>Rotary airframes the commander keeps in the air at once: one gunship riding the
@@ -153,18 +161,24 @@ internal sealed partial class CommanderEnemyCommanderService
 
     private const int MaxCaptureLanders = 2;
 
-    /// <summary>A loss this soon after launch means the airframe never did its job.</summary>
-    private const float QuickLossSeconds = 240f;
-
-    /// <summary>How far back quick losses are counted, and how long a type sits out.</summary>
+    /// <summary>How far back losses on one target are counted, and how long it is then skipped.</summary>
     private const float QuickLossWindowSeconds = 600f;
 
-    /// <summary>Quick losses inside the window that bench a type.</summary>
-    private const int QuickLossesToBench = 3;
+    /// <summary>Aircraft lost striking one building before the AI gives up on it for a while.</summary>
+    private const int CostlyTargetLosses = 2;
 
     private static readonly Dictionary<AircraftDefinition, float> RadarRanges = new();
 
+    /// <summary>Player buildings that cost the AI aircraft: losses and when the last one came. Static
+    /// because the target picks are; cleared with the session.</summary>
+    private static readonly Dictionary<Unit, (int Losses, float At)> CostlyTargets = new();
+
     private static readonly List<WeaponMount> LegalMounts = new();
+
+    /// <summary>Airframes the enemy never sends up with glide bombs. A loaded A-19 Brawler tops out
+    /// near 3.5 km and crawls there, so its PAB-80LRs went off a long way short of the depot they
+    /// were thrown at; its AGMs do the job better.</summary>
+    private static readonly HashSet<string> NoGlideBombAirframes = new() { "A-19 Brawler" };
 
     private static readonly List<GlobalPosition> PicketBases = new();
 
@@ -211,8 +225,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// <summary>
     /// The airframes an enemy factory may make: this faction's roster that some field it holds
     /// could launch, less the radar picket (one or two a match). Only a type in
-    /// <c>Encyclopedia.Lookup</c>, the table <c>Factory.SetFactory</c> resolves its product in.
-    /// </summary>
+    /// <c>Encyclopedia.Lookup</c>, the table <c>Factory.SetFactory</c> resolves its product in.</summary>
     internal static void CollectFactoryAirframes(FactionHQ hq, List<UnitDefinition> into)
     {
         if (Encyclopedia.Lookup == null)
@@ -241,8 +254,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// slice never added up to an aircraft once the commander was also buying convoys — it kept the
     /// balance too low for its own air share to ever clear a purchase price. Saving is the whole fix:
     /// it is the difference between an enemy that flew for the first few minutes and then never
-    /// again, and one that keeps a wing up all match.
-    /// </summary>
+    /// again, and one that keeps a wing up all match.</summary>
     private static float AccrueFund(ref float fund, float share, float floor = 0f)
     {
         // The ceiling is six reviews' share *or* the price of the dearest airframe this commander
@@ -271,8 +283,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// <summary>
     /// What a live aircraft is doing, which for a multirole hull is what it was armed with. The
     /// Compass and the Vagrant are Strike by their role data, so a Compass sent up with nothing but
-    /// air-to-air missiles must still count (and be tasked) as a fighter.
-    /// </summary>
+    /// air-to-air missiles must still count (and be tasked) as a fighter.</summary>
     private static AirRole GetAirRole(Aircraft aircraft)
     {
         AirRole role = GetAirRole(aircraft.definition);
@@ -310,8 +321,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// How well an airframe can be armed to kill aircraft: the best air-to-air store each hardpoint
     /// set offers, summed. Asset data off the prefab, so it needs no name table; the roster log
     /// prints it. This is what lets the Compass, Vagrant and Ifrit (Scythes, heat seekers,
-    /// Scimitars) be bought as interceptors on a strip that takes no dedicated fighter.
-    /// </summary>
+    /// Scimitars) be bought as interceptors on a strip that takes no dedicated fighter.</summary>
     private static float GetInterceptorScore(AircraftDefinition definition)
     {
         if (InterceptorScores.TryGetValue(definition, out float cached))
@@ -348,8 +358,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// <see cref="InterceptorPricePower"/>. Score alone made the 8-credit Cricket (3.68) an even
     /// roll with the 30-credit Compass (3.74), and an AI-against-AI log launched 60 Cricket
     /// fighters, the most of any type. With price the Cricket still beats the Brawler (1.84) but
-    /// sits well under the Compass and Vagrant; <see cref="CheckInterceptorWeights"/> pins that.
-    /// </summary>
+    /// sits well under the Compass and Vagrant; <see cref="CheckInterceptorWeights"/> pins that.</summary>
     private static float InterceptorWeight(float score, float value)
     {
         score = Mathf.Max(0.1f, score);
@@ -386,8 +395,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// <summary>
     /// Every airframe this faction may buy: what its held fields' hangars list (the same list the
     /// player's AIR window offers), plus anything already in stock. <c>hq.AircraftSupply</c> alone is
-    /// only the mission's authored supplies. Built once per frame and shared within a review.
-    /// </summary>
+    /// only the mission's authored supplies. Built once per frame and shared within a review.</summary>
     private static List<AircraftDefinition> GetAirRoster(FactionHQ hq)
     {
         if (!AirRosters.TryGetValue(hq, out (int Frame, List<AircraftDefinition> List) cached))
@@ -453,10 +461,12 @@ internal sealed partial class CommanderEnemyCommanderService
             (strike + 1) / 2,
             playerForce.HomeAfloat ? 0 : Mathf.Min(playerForce.Aircraft, MaxFightersForPlayerAir));
 
-        // Past the first two fighters, one strike airframe for every two fighters comes ahead of any
-        // more of them, and a gunship only while there are no more gunships than strikers, so a poor
-        // air fund replacing lost fighters still buys the strike airframes a wave needs.
-        if (fighters >= MinFighters && strike * 2 < fighters)
+        // Past the first two fighters, a strike airframe for every fighter comes ahead of any more of
+        // them, and a gunship only while there are no more gunships than strikers. Fighters
+        // first, then CHALLENGING's six gunships, then strike: with fighters shot down as fast as a
+        // poor air fund replaced them, a 25-minute match bought no strike airframe at all,
+        // and a strike wave cannot form without one.
+        if (fighters >= MinFighters && strike < fighters)
         {
             return AirRole.Strike;
         }
@@ -526,8 +536,7 @@ internal sealed partial class CommanderEnemyCommanderService
 
     /// <summary>
     /// Whether an aircraft was fitted out to carry things — a cargo pylon, loaded or already
-    /// emptied.
-    /// </summary>
+    /// emptied.</summary>
     /// <remarks>
     /// Deliberately not the base game's own test, which is <c>station.Cargo &amp;&amp; Ammo &gt; 0</c>:
     /// that one is right for <c>AssessHQTargets</c>, which asks "is there something to deliver right
@@ -576,8 +585,7 @@ internal sealed partial class CommanderEnemyCommanderService
     }
 
     /// <summary>
-    /// Picks what an airframe leaves the strip carrying, instead of taking the dice.
-    /// </summary>
+    /// Picks what an airframe leaves the strip carrying, instead of taking the dice.</summary>
     /// <remarks>
     /// <paramref name="wantCargo"/> is only meaningful for rotary airframes, and it decides which of
     /// two completely different aircraft the commander is buying, because the base game branches on
@@ -601,7 +609,7 @@ internal sealed partial class CommanderEnemyCommanderService
         for (int i = 0; i < loadouts.Length; i++)
         {
             StandardLoadout? candidate = loadouts[i];
-            List<WeaponMount>? mounts = candidate?.loadout?.weapons;
+            List<WeaponMount>? mounts = candidate?.loadout?.ToWeaponMounts();
             if (candidate == null || candidate.disabled || mounts == null)
             {
                 continue;
@@ -637,8 +645,7 @@ internal sealed partial class CommanderEnemyCommanderService
 
     /// <summary>
     /// An allowed standard loadout that scores well for the job: rolled, weighted by score, among
-    /// those within <see cref="LoadoutRollShare"/> of the best, for variety.
-    /// </summary>
+    /// those within <see cref="LoadoutRollShare"/> of the best, for variety.</summary>
     private static StandardLoadout? PickRoleLoadout(
         AircraftDefinition definition, FactionHQ hq, System.Func<WeaponMount, float> scoreStore)
     {
@@ -652,7 +659,7 @@ internal sealed partial class CommanderEnemyCommanderService
         for (int i = 0; i < count; i++)
         {
             StandardLoadout? candidate = loadouts![i];
-            List<WeaponMount>? mounts = candidate?.loadout?.weapons;
+            List<WeaponMount>? mounts = candidate?.loadout?.ToWeaponMounts();
             if (candidate == null
                 || candidate.disabled
                 || mounts == null
@@ -664,6 +671,12 @@ internal sealed partial class CommanderEnemyCommanderService
             for (int m = 0; m < mounts.Count; m++)
             {
                 WeaponMount? mount = mounts[m];
+                if (mount?.info != null && RefusesStore(definition, mount.info))
+                {
+                    scores[i] = 0f;
+                    break;
+                }
+
                 scores[i] += mount?.info != null ? ScoreMount(mount, scoreStore) : 0f;
             }
 
@@ -720,6 +733,11 @@ internal sealed partial class CommanderEnemyCommanderService
         return CommanderFireNow.IsSensorStore(mount.info) ? Mathf.Min(score, 0.01f) : score;
     }
 
+    private static bool RefusesStore(AircraftDefinition definition, WeaponInfo info)
+    {
+        return info.glideBomb && NoGlideBombAirframes.Contains(definition.unitName);
+    }
+
     /// <summary>A close-support sortie against vehicles: guided missiles first, then rockets and
     /// guns, not bombs. A free-fall bomb has to be dropped from overhead, through the air defence the
     /// convoy brought.</summary>
@@ -739,8 +757,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// A close-support loadout built pylon by pylon (<see cref="ScoreCasStore"/>, so AGMs where a
     /// pylon takes them), with the one hardpoint set that gives up the least ground punch carrying the
     /// best air-to-air store instead, a pair of IRM-S1/S2 on a Cricket. Null when the airframe offers
-    /// nothing for the job here.
-    /// </summary>
+    /// nothing for the job here.</summary>
     private static Loadout? BuildCasLoadout(AircraftDefinition definition, FactionHQ hq, Airbase airbase)
     {
         Loadout? loadout = BuildRoleLoadout(definition, hq, airbase, ScoreCasStore);
@@ -755,7 +772,7 @@ internal sealed partial class CommanderEnemyCommanderService
         float leastLost = float.MaxValue;
         for (int i = 0; i < sets.Length; i++)
         {
-            WeaponMount? current = loadout.weapons[i];
+            WeaponMount? current = loadout.WeaponAt(i);
             if (current != null && IsAirOnlyStore(current))
             {
                 return loadout;
@@ -786,11 +803,11 @@ internal sealed partial class CommanderEnemyCommanderService
 
         if (swapAt >= 0)
         {
-            WeaponMount previous = loadout.weapons[swapAt];
-            loadout.weapons[swapAt] = swapIn!;
+            WeaponMount? previous = loadout.WeaponAt(swapAt);
+            loadout.SetWeapon(swapAt, swapIn!);
             if (sets[swapAt].BlockedByOtherHardpoint(loadout))
             {
-                loadout.weapons[swapAt] = previous;
+                loadout.SetWeapon(swapAt, previous);
             }
         }
 
@@ -802,8 +819,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// hardpoint set, the store the airbase may issue that scores best for the job, else empty.
     /// Without it the launch passed no loadout at all, and <c>Hangar.SpawnAircraft</c> falls back on
     /// <c>SelectAIAircraftWeapons</c>, a random store per pylon: that is every Ifrit that went up on
-    /// AIR SUPERIORITY with PAB bombs, a GBM and an AShM-300 aboard, whatever the strip said.
-    /// </summary>
+    /// AIR SUPERIORITY with PAB bombs, a GBM and an AShM-300 aboard, whatever the strip said.</summary>
     private static Loadout? BuildRoleLoadout(
         AircraftDefinition definition, FactionHQ hq, Airbase airbase, System.Func<WeaponMount, float> scoreStore)
     {
@@ -816,7 +832,7 @@ internal sealed partial class CommanderEnemyCommanderService
         Loadout loadout = new();
         for (int i = 0; i < sets.Length; i++)
         {
-            loadout.weapons.Add(null!);
+            loadout.AddWeapon(null);
         }
 
         for (int i = 0; i < sets.Length; i++)
@@ -827,7 +843,9 @@ internal sealed partial class CommanderEnemyCommanderService
             for (int m = 0; m < LegalMounts.Count; m++)
             {
                 WeaponMount mount = LegalMounts[m];
-                float score = mount?.info == null || mount.info.nuclear ? 0f : ScoreMount(mount, scoreStore);
+                float score = mount?.info == null || mount.info.nuclear || RefusesStore(definition, mount.info)
+                    ? 0f
+                    : ScoreMount(mount, scoreStore);
                 if (score > bestScore)
                 {
                     bestScore = score;
@@ -840,10 +858,10 @@ internal sealed partial class CommanderEnemyCommanderService
                 continue;
             }
 
-            loadout.weapons[i] = best;
+            loadout.SetWeapon(i, best);
             if (sets[i].BlockedByOtherHardpoint(loadout))
             {
-                loadout.weapons[i] = null!;
+                loadout.SetWeapon(i, null);
             }
         }
 
@@ -852,9 +870,9 @@ internal sealed partial class CommanderEnemyCommanderService
 
     private static bool HasAnyStore(Loadout? loadout)
     {
-        for (int i = 0; loadout?.weapons != null && i < loadout.weapons.Count; i++)
+        for (int i = 0; loadout?.mounts != null && i < loadout.mounts.Count; i++)
         {
-            if (loadout.weapons[i] != null)
+            if (loadout.WeaponAt(i) != null)
             {
                 return true;
             }
@@ -866,21 +884,21 @@ internal sealed partial class CommanderEnemyCommanderService
     /// <summary>A copy of the loadout with every pylon that cannot fight aircraft left empty.</summary>
     private static Loadout? StripSurfaceStores(Loadout? source)
     {
-        if (source?.weapons == null)
+        if (source?.mounts == null)
         {
             return source;
         }
 
         Loadout stripped = new();
-        for (int i = 0; i < source.weapons.Count; i++)
+        for (int i = 0; i < source.mounts.Count; i++)
         {
-            WeaponMount? mount = source.weapons[i];
+            WeaponMount? mount = source.WeaponAt(i);
             bool keep = mount == null
                 || IsAirOnlyStore(mount)
                 || mount.radar
                 || IsJammerMount(mount)
                 || mount.info?.gun == true;
-            stripped.weapons.Add(keep ? mount! : null!);
+            stripped.AddWeapon(keep ? mount! : null!);
         }
 
         return stripped;
@@ -889,8 +907,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// <summary>
     /// An air-to-air store and nothing else. Stricter than the AIR window's test on purpose: the
     /// first strip kept PAB, GPO-500 and Tusko-B on Revokers, so a bomb never counts here whatever
-    /// its authored anti-air figure says, and a store has to be better against aircraft than ground.
-    /// </summary>
+    /// its authored anti-air figure says, and a store has to be better against aircraft than ground.</summary>
     private static bool IsAirOnlyStore(WeaponMount mount)
     {
         return mount.info != null && IsAirOnlyInfo(mount.info);
@@ -944,8 +961,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// the base game's own gate (<c>CombatAI.AnalyzeTarget</c> never fires a store below the target's
     /// armour tier, so rockets, cannon and light bombs are dead weight against a warship). Reach
     /// counts double at 20 km: a ship is a moving SAM site, and a store fired from outside its
-    /// umbrella arrives with its carrier still flying.
-    /// </summary>
+    /// umbrella arrives with its carrier still flying.</summary>
     private static float ScoreAntiShipStore(WeaponMount mount, float shipArmour)
     {
         WeaponInfo info = mount.info;
@@ -969,8 +985,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// <summary>
     /// The longest reach of any store this airframe can carry that pierces <paramref name="shipArmour"/>,
     /// from the prefab's hardpoint options; below zero when none does. Reach keeps strike aircraft
-    /// outside a warship's missile envelope.
-    /// </summary>
+    /// outside a warship's missile envelope.</summary>
     private static float GetAntiShipReach(AircraftDefinition definition, float shipArmour)
     {
         if (!AntiShipStores.TryGetValue(definition, out List<WeaponInfo> stores))
@@ -1011,8 +1026,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// Narrows this buy's candidates to the airframes that can carry something that hurts the
     /// fleet, when any can; <paramref name="standoff"/> (CHALLENGING) narrows them again to the ones
     /// that hurt it from furthest away. Returns the price reference the band is measured from,
-    /// recomputed over what is left.
-    /// </summary>
+    /// recomputed over what is left.</summary>
     private static float KeepAntiShipCandidates(
         List<(AircraftDefinition Definition, Airbase Field)> airCandidates, float shipArmour, bool standoff, bool escalate, float reference)
     {
@@ -1043,8 +1057,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// The player's ship this airframe should go after, or null when it carries nothing that pierces
     /// any of them. CHALLENGING goes for the dearest hull it can hurt, which on Carrier Duel is the
     /// carrier that decides the match; NORMAL takes the nearest one. Positions are the last known
-    /// ones (<c>TryGetKnownPosition</c>), never the live hull.
-    /// </summary>
+    /// ones (<c>TryGetKnownPosition</c>), never the live hull.</summary>
     private static Unit? PickShipTarget(FactionHQ hq, FactionHQ localHq, Aircraft aircraft, out GlobalPosition at)
     {
         at = default;
@@ -1142,6 +1155,7 @@ internal sealed partial class CommanderEnemyCommanderService
                 && !unit.disabled
                 && !CommanderFreeAiPilots.IsFree(aircraft)
                 && !IsRadarPicket(aircraft.definition, hq)
+                && !CommanderSupplyHeliService.IsMercator(aircraft.definition)
                 && GetAirRole(aircraft) == role)
             {
                 count++;
@@ -1157,8 +1171,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// The first attempt keyed on jamming pods in a standard loadout and picked the Alkyon AB-4,
     /// whose "Tuskos" fit carries one: the enemy bought three 390 bombers to circle and jam with eight
     /// bombs each still aboard, while the Medusa (no pod in any standard loadout) flew a fighter's
-    /// mission straight at the player's base.
-    /// </summary>
+    /// mission straight at the player's base.</summary>
     private static bool IsRadarPicket(AircraftDefinition definition, FactionHQ hq)
     {
         float own = GetRadarRange(definition);
@@ -1230,14 +1243,13 @@ internal sealed partial class CommanderEnemyCommanderService
     /// <summary>
     /// The picket's fit: its standard loadout with the dome, then ARADs, then a jamming pod on every
     /// hardpoint that offers one, so the dome watches and its RADAR mission shoots back at the
-    /// emitters it finds. The Medusa's standard loadouts carry neither.
-    /// </summary>
+    /// emitters it finds. The Medusa's standard loadouts carry neither.</summary>
     private static Loadout? BuildPicketLoadout(AircraftDefinition definition, FactionHQ hq, out int pods)
     {
         StandardLoadout? standard = PickStandardLoadout(definition, hq, null);
         pods = 0;
         HardpointSet[]? sets = definition.unitPrefab?.GetComponent<Aircraft>()?.weaponManager?.hardpointSets;
-        List<WeaponMount>? standardMounts = standard?.loadout?.weapons;
+        List<WeaponMount>? standardMounts = standard?.loadout?.ToWeaponMounts();
         if (sets == null)
         {
             return standard?.loadout;
@@ -1246,7 +1258,7 @@ internal sealed partial class CommanderEnemyCommanderService
         Loadout loadout = new();
         for (int i = 0; i < sets.Length; i++)
         {
-            loadout.weapons.Add(standardMounts != null && i < standardMounts.Count ? standardMounts[i] : null!);
+            loadout.AddWeapon(standardMounts != null && i < standardMounts.Count ? standardMounts[i] : null!);
         }
 
         for (int i = 0; i < sets.Length; i++)
@@ -1263,11 +1275,11 @@ internal sealed partial class CommanderEnemyCommanderService
             }
 
             // A pylon that another loaded pylon rules out stays as it was.
-            WeaponMount previous = loadout.weapons[i];
-            loadout.weapons[i] = jammer;
+            WeaponMount? previous = loadout.WeaponAt(i);
+            loadout.SetWeapon(i, jammer);
             if (sets[i].BlockedByOtherHardpoint(loadout))
             {
-                loadout.weapons[i] = previous;
+                loadout.SetWeapon(i, previous);
                 continue;
             }
 
@@ -1344,8 +1356,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// Price of the dearest airframe any field this commander holds would actually accept. Used as
     /// the air fund's save-up target: a strip that takes nothing heavy keeps the target low, and
     /// capturing a real airfield raises it on its own. With <paramref name="dearest"/> false, the
-    /// cheapest instead (0 if none), which is what sizes a strike wave the fund can reach.
-    /// </summary>
+    /// cheapest instead (0 if none), which is what sizes a strike wave the fund can reach.</summary>
     private static float GetSpawnableAirframeValue(FactionHQ hq, bool dearest)
     {
         float best = dearest ? 0f : float.MaxValue;
@@ -1440,11 +1451,11 @@ internal sealed partial class CommanderEnemyCommanderService
     /// airborne any more, so a field where this type has already failed its takeoff roll (Ifrits at
     /// the naval base: new, full of fuel, stuck on the ground) is passed over while another field
     /// can launch it. It is not banned outright: a duel has one field per side, and a ban there
-    /// emptied the roster down to helicopters.
-    /// </summary>
+    /// emptied the roster down to helicopters.</summary>
     private static bool CanLaunchFrom(Airbase airbase, FactionHQ hq, AircraftDefinition definition)
     {
         return CanRollOffFrom(airbase, hq, definition)
+            && CommanderAirCommandService.HasWorkingHangar(airbase, definition)
             && (!CommanderAirCommandService.HasFailedTakeoff(airbase, definition)
                 || !HasCleanLaunchField(hq, definition));
     }
@@ -1479,15 +1490,13 @@ internal sealed partial class CommanderEnemyCommanderService
     /// Asserts the role rule still reads the way the buy loop assumes. It is two comparisons on
     /// asset data, so a game patch that retunes an airframe's role identity, or an edit that flips
     /// the comparison, silently turns the mixed wing back into a monoculture with nothing to notice
-    /// it. Run once at plugin load beside the plan self-check.
-    /// </summary>
+    /// it. Run once at plugin load beside the plan self-check.</summary>
     /// <summary>
     /// Asserts the cargo/gunship split still reads the way the buy loop assumes. This is the pivot
     /// of the whole rotary wing — a loadout counted as cargo becomes a delivery flight and one
     /// counted as clean becomes the convoy escort — and it is two field reads on asset data, so a
     /// game patch that moves a troop bay onto a different flag, or an edit that flips the
-    /// comparison, would silently buy two of the same aircraft with nothing to notice it.
-    /// </summary>
+    /// comparison, would silently buy two of the same aircraft with nothing to notice it.</summary>
     private static void CheckLoadoutCounting()
     {
         WeaponMount troopBay = ScriptableObject.CreateInstance<WeaponMount>();
@@ -1565,8 +1574,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// <summary>
     /// Every closed hangar the faction holds and what is keeping it shut. A hangar reopens only once
     /// the last aircraft it spawned is clear of it (<c>Hangar.WaitForUnitToLeave</c>), so one that
-    /// stalls on a carrier's elevator ends that carrier's launches for good.
-    /// </summary>
+    /// stalls on a carrier's elevator ends that carrier's launches for good.</summary>
     private static string DescribeClosedHangars(FactionHQ hq)
     {
         StringBuilder text = new();
@@ -1617,8 +1625,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// Cruise height from the situation, never a fixed number per type: above any known air defence
     /// near the aircraft (and, for bomb carriers, near the target); a radar picket as high as its radar
     /// needs; otherwise 0, which leaves it to the base game. <c>GovernClimb</c> decides how much of it
-    /// a given airframe reaches.
-    /// </summary>
+    /// a given airframe reaches.</summary>
     private static float GetCruiseHeight(FactionHQ hq, Aircraft aircraft)
     {
         // Bombers go in at 10 km and up to stay above guns; glide bombers as high as they can, since
@@ -1661,7 +1668,17 @@ internal sealed partial class CommanderEnemyCommanderService
             }
         }
 
-        return Mathf.Min(height, CruiseCeilingMeters);
+        height = Mathf.Min(height, CruiseCeilingMeters);
+        if (CommanderSupplyHeliService.IsMercator(aircraft.definition))
+        {
+            // Never under 2.5 km on any job, radar watch at 7 km, a drop
+            // run between 3 and 6 km (higher only as far as the defences it knows of need).
+            return IsMercatorRadar(aircraft)
+                ? Mathf.Max(height, MercatorRadarCruiseMeters)
+                : Mathf.Clamp(height, MercatorDropMinMeters, MercatorDropMaxMeters);
+        }
+
+        return height;
     }
 
     /// <summary>A launcher or gun vehicle, or a building or ship that carries anti-air weapons.</summary>
@@ -1683,8 +1700,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// furthest from it, <see cref="PicketMinStandoffMeters"/> to <see cref="PicketMaxStandoffMeters"/>
     /// out, then pushed to <see cref="PicketSafeMeters"/> from the nearest thing of the player's that
     /// can hurt it. Not the average of the commander's bases: in Champions those surround the player,
-    /// so their average sat beside the player's own field.
-    /// </summary>
+    /// so their average sat beside the player's own field.</summary>
     /// <remarks>Backs away from the single nearest threat, so it can back toward a second
     /// one. Weigh every threat in reach if a picket is seen doing that.</remarks>
     private static GlobalPosition GetPicketStation(FactionHQ hq, GlobalPosition playerBase, int index)
@@ -1733,6 +1749,7 @@ internal sealed partial class CommanderEnemyCommanderService
             // Radar hunters fly their own sorties and never wait for the wave.
             if (!CommanderAirCommandService.HasPlanePilot(aircraft)
                 || IsRadarPicket(aircraft.definition, hq)
+                || CommanderSupplyHeliService.IsMercator(aircraft.definition)
                 || IsRadarHunter(aircraft, hq))
             {
                 continue;
@@ -1756,8 +1773,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// <paramref name="saveCap"/> over <paramref name="cheapest"/> is how many airframes the air fund
     /// buys in the reviews it saves over, and <paramref name="room"/> is what the airborne ceiling
     /// leaves the wing, so a poor fund does not wait for a wave it can never field. Never below two,
-    /// so a wave is still more than one aircraft.
-    /// </summary>
+    /// so a wave is still more than one aircraft.</summary>
     private static int ReachableWaveSize(int wanted, float saveCap, float cheapest, int room)
     {
         int reach = Mathf.Min(wanted, room);
@@ -1772,8 +1788,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// <summary>
     /// Where a wave turns in from, or null for straight in: a point part way along the run from the
     /// staging base, swung out to a random side. Every wave flying the same line from the same base
-    /// met the player's air defence where it was the previous time.
-    /// </summary>
+    /// met the player's air defence where it was the previous time.</summary>
     private static GlobalPosition? PickWaveFlank(GlobalPosition staging, GlobalPosition target, out string approach)
     {
         approach = "straight in";
@@ -1820,8 +1835,7 @@ internal sealed partial class CommanderEnemyCommanderService
 
     /// <summary>
     /// The nearest thing of the player's inside <paramref name="radius"/> that can hurt an aircraft:
-    /// anything mobile seen lately, or a building with weapons on it (an air-defence post).
-    /// </summary>
+    /// anything mobile seen lately, or a building with weapons on it (an air-defence post).</summary>
     private static bool TryGetNearestThreat(FactionHQ hq, GlobalPosition point, float radius, out GlobalPosition threat)
     {
         threat = point;
@@ -1861,8 +1875,31 @@ internal sealed partial class CommanderEnemyCommanderService
     /// The player's building this commander most wants bombed, of those it knows of inside the strike
     /// box that something aboard can actually hurt: an income building first, then the dearest. A
     /// munitions bunker is the dearest building on a base and armoured past every missile, so without
-    /// the armour test every bomber was sent at it.
-    /// </summary>
+    /// the armour test every bomber was sent at it.</summary>
+    private static void NoteCostlyTarget(FactionHQ hq, Unit target)
+    {
+        int losses = CostlyTargets.TryGetValue(target, out (int Losses, float At) seen) && Time.time - seen.At <= QuickLossWindowSeconds
+            ? seen.Losses
+            : 0;
+
+        CostlyTargets[target] = (losses + 1, Time.time);
+        if (losses + 1 == CostlyTargetLosses)
+        {
+            CommanderPlugin.Log.LogInfo(
+                $"Enemy commander ({hq.faction.name}) stops striking {CommanderGameAccess.GetUnitLabel(target)} for a while: "
+                    + $"{CostlyTargetLosses} aircraft lost on it.");
+        }
+    }
+
+    /// <summary>A building the Duel match's AI kept feeding: eleven Crickets went at one
+    /// gas terminal under the player's SAMs, one after another.</summary>
+    private static bool IsCostlyTarget(Unit unit)
+    {
+        return CostlyTargets.TryGetValue(unit, out (int Losses, float At) seen)
+            && seen.Losses >= CostlyTargetLosses
+            && Time.time - seen.At < QuickLossWindowSeconds;
+    }
+
     private static Unit? PickPriorityTarget(FactionHQ hq, FactionHQ localHq, GlobalPosition playerBase, Aircraft aircraft)
     {
         // Same priority table every AI weapon uses (CommanderTargetPriorityPatches): income first.
@@ -1875,13 +1912,15 @@ internal sealed partial class CommanderEnemyCommanderService
                 || unit.disabled
                 || unit is not Building
                 || !ReferenceEquals(unit.NetworkHQ, localHq)
-                || unit.definition == null)
+                || unit.definition == null
+                || IsCostlyTarget(unit))
             {
                 continue;
             }
 
             float score = unit.definition.value
-                + (CommanderEconomyService.IsIncomeBuildingUnit(unit) ? IncomeTargetBonus : 0f);
+                + (CommanderEconomyService.IsIncomeBuildingUnit(unit) ? IncomeTargetBonus : 0f)
+                + (unit.definition is BuildingDefinition { buildingType: BuildingType.AMMO } ? AmmoTargetBonus : 0f);
             if (score <= bestScore
                 || !CanAnyStoreDefeat(aircraft, unit)
                 || !FastMath.InRange(entry.Value.lastKnownPosition, playerBase, StrikeRadiusMeters))
@@ -1899,8 +1938,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// <summary>
     /// The known player building or ground vehicle with the most of the same within
     /// <see cref="SalvoClusterMeters"/>, each weighed 1 + sqrt(price)/5 so a column of tanks can
-    /// outweigh a hangar, an income building +5. Only targets a store aboard can defeat count.
-    /// </summary>
+    /// outweigh a hangar, an income building +5. Only targets a store aboard can defeat count.</summary>
     private static Unit? PickSalvoTarget(FactionHQ hq, FactionHQ localHq, GlobalPosition playerBase, Aircraft aircraft)
     {
         SalvoCandidates.Clear();
@@ -1920,6 +1958,7 @@ internal sealed partial class CommanderEnemyCommanderService
                 || !ReferenceEquals(unit.NetworkHQ, localHq)
                 || unit.definition == null
                 || !(FastMath.InRange(at, from, SalvoSearchMeters) || FastMath.InRange(at, playerBase, StrikeRadiusMeters))
+                || IsCostlyTarget(unit)
                 || !CanAnyStoreDefeat(aircraft, unit))
             {
                 continue;
@@ -1993,8 +2032,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// <summary>
     /// Whether this airframe is actually carrying bombs right now. Read off the live weapon stations
     /// rather than off the airframe's role, because what a bought aeroplane came out of the door
-    /// with is a standard loadout the mod does not choose for a fixed-wing buy.
-    /// </summary>
+    /// with is a standard loadout the mod does not choose for a fixed-wing buy.</summary>
     private static bool HasBombLoadout(Aircraft aircraft)
     {
         // Glide and laser-guided bombs count too: the Alkyon's glide bombs were not a "bomb" here.
@@ -2005,8 +2043,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// CAS, unless something aboard is a strategic store (CAS never fires one), or nothing is a CAS
     /// weapon and something is a strategic one. STRATEGIC STRIKE fires every store that hurts the
     /// surface. CAS refuses standoff and strategic stores, so an airframe carrying only those would
-    /// never attack. The tasking line logs what each airframe carries.
-    /// </summary>
+    /// never attack. The tasking line logs what each airframe carries.</summary>
     private static CommanderAirCommandService.AirCommandMode PickStrikeMode(Aircraft aircraft)
     {
         return CommanderAirCommandService.CarriesStrategicStore(aircraft)
@@ -2038,8 +2075,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// The leading edge of the commander's own ground push: the vehicle it owns that has got
     /// nearest to <paramref name="target"/>. <paramref name="pastHalfway"/> says whether that
     /// vehicle is more than half the way there, which is the difference between a convoy that has
-    /// actually set off and one still milling around its own base.
-    /// </summary>
+    /// actually set off and one still milling around its own base.</summary>
     /// <remarks>
     /// This is the whole of the ground/air coordination, and it is deliberately one position rather
     /// than a schedule. The ground half of the enemy needs no steering — the base game drives every
@@ -2102,14 +2138,12 @@ internal sealed partial class CommanderEnemyCommanderService
     /// steering, so it shoots at what is near the vehicles it is riding with instead of whatever
     /// <c>ChooseHQTarget</c> finds across the map. The area is re-pointed every review because the
     /// convoy drives away, and <c>CommanderAirCommandPatches.HeloNoTargetPostfix</c> is what makes
-    /// it follow rather than land itself out at home.
-    /// </summary>
+    /// it follow rather than land itself out at home.</summary>
     /// <summary>
     /// When the player is down to one base, gunships and strike aircraft land on it to take it, up
     /// to <see cref="MaxCaptureLanders"/> at a time; a fixed-wing only where its takeoff roll fits.
     /// Buildings still standing there only slow a capture (they add to the base's capture
-    /// defence); they never block it. Returns whether this aircraft was sent.
-    /// </summary>
+    /// defence); they never block it. Returns whether this aircraft was sent.</summary>
     private static bool TrySendCaptureLanding(
         CommanderAirCommandService airCommand, FactionHQ hq, FactionHQ localHq, Aircraft aircraft)
     {
@@ -2155,8 +2189,7 @@ internal sealed partial class CommanderEnemyCommanderService
     }
 
     /// <summary>
-    /// Names the cargo and gunship loadouts a rotary airframe actually has, once per mission.
-    /// </summary>
+    /// Names the cargo and gunship loadouts a rotary airframe actually has, once per mission.</summary>
     /// <remarks>
     /// The escort/delivery split is only real if the airframe owns a standard loadout of each kind,
     /// and standard loadouts are asset data a decompile cannot read — so this is the only way to
@@ -2179,7 +2212,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// <summary>The loadout's name, or why it is not the kind that was asked for.</summary>
     private static string DescribeLoadoutKind(StandardLoadout? loadout, bool wantCargo)
     {
-        List<WeaponMount>? mounts = loadout?.loadout?.weapons;
+        List<WeaponMount>? mounts = loadout?.loadout?.ToWeaponMounts();
         if (loadout == null || mounts == null)
         {
             return "none";
@@ -2212,8 +2245,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// Aircraft this commander may have in the world at once: 30 on the duel, 100 in Champions.
     /// Flat on purpose. It is there to keep the frame rate survivable, and wealth is felt in how fast
     /// the wing is bought and how dear the airframes are, which is the buy loop's business, not this
-    /// one's. See <see cref="DuelAirborneLimit"/>.
-    /// </summary>
+    /// one's. See <see cref="DuelAirborneLimit"/>.</summary>
     private static int GetAirborneLimit()
     {
         return IsChampionsMission ? ChampionsAirborneLimit : DuelAirborneLimit;
@@ -2242,8 +2274,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// How high each of this commander's aeroplanes cruises between attacks, re-read every ten
     /// seconds from the situation rather than fixed per airframe or per price. Only a cruise height:
     /// the moment a pilot has a target, Air Command stops writing altitude and the base game flies
-    /// the attack, multi-kilometre dives for speed included (ApplyMissionTargetAltitude).
-    /// </summary>
+    /// the attack, multi-kilometre dives for speed included (ApplyMissionTargetAltitude).</summary>
     private static void UpdateCruiseHeights(FactionHQ hq)
     {
         CommanderAirCommandService? airCommand = CommanderAirCommandService.Instance;
@@ -2292,12 +2323,34 @@ internal sealed partial class CommanderEnemyCommanderService
             EscortRadiusMeters);
     }
 
+    /// <summary>True when a held field can launch an airframe built for bombing (Alkyon, Darkreach).</summary>
+    private static bool HasBomberOnOffer(FactionHQ hq)
+    {
+        foreach (AircraftDefinition definition in GetAirRoster(hq))
+        {
+            if (GetJobFit(definition, AirRole.Strike, bombing: true) < 3
+                || !IsInDraftStock(hq, definition))
+            {
+                continue;
+            }
+
+            foreach (Airbase airbase in hq.GetAirbases())
+            {
+                if (airbase != null && !airbase.disabled && airbase.center != null && CanLaunchFrom(airbase, hq, definition))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>
     /// Buys one aircraft and launches it directly, instead of topping up stock and relying on
     /// <c>FactionHQ.DeployAIAircraft</c> (free pilots only in the duel, see <c>CommanderFreeAiPilots</c>), which picks a random
     /// airframe and a random field. Here the field is chosen first and only aircraft it accepts are
-    /// considered. Returns what it spent.
-    /// </summary>
+    /// considered. Returns what it spent.</summary>
     /// <remarks>
     /// <para>
     /// The wing is composed by role. Within a role it buys the cheapest airframe until it runs
@@ -2400,8 +2453,10 @@ internal sealed partial class CommanderEnemyCommanderService
     /// the strips, and never past <see cref="MaxLiveCrickets"/> alive. A Cricket line's stock, free to
     /// launch, sent six up in one review and kept the wing all Crickets after better airframes were
     /// affordable. Stocked Crickets still fly once the fund is empty, since nothing else fits then.
-    /// </summary>
-    private float DropCrickets(FactionHQ hq, bool escalate, float reference)
+    /// Once <c>outclassed</c> (the opponent flies radar aircraft, fighter and any-role buys only) it is
+    /// not bought: a Cricket has no radar, so no jammer and no warning, and the Duel match
+    /// lost 22 of them for 470. Strike buys keep it.</summary>
+    private float DropCrickets(FactionHQ hq, bool escalate, float reference, bool outclassed)
     {
         bool cricket = false;
         bool other = false;
@@ -2422,7 +2477,7 @@ internal sealed partial class CommanderEnemyCommanderService
             return reference;
         }
 
-        if (!other)
+        if (!other && !outclassed)
         {
             CountAirframesOwned(hq);
             int live = 0;
@@ -2453,8 +2508,7 @@ internal sealed partial class CommanderEnemyCommanderService
 
     /// <summary>
     /// Narrows the candidates to the ones in stock when there are any, so a factory's output flies
-    /// before the commander pays for another airframe, and gives back the price band's new reference.
-    /// </summary>
+    /// before the commander pays for another airframe, and gives back the price band's new reference.</summary>
     private float KeepStockedCandidates(FactionHQ hq, bool escalate, float reference)
     {
         bool anyStocked = false;
@@ -2484,8 +2538,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// <see cref="AirPriceBand"/> of the cheapest (or, once the wing is spending up, the dearest) one
     /// it can afford, each candidate divided by how many of that type are already flying. Taking the
     /// single cheapest airframe in the role is what made the wing a monoculture, and it is the same
-    /// fault the ground convoys had.
-    /// </summary>
+    /// fault the ground convoys had.</summary>
     private AircraftDefinition? PickFromPriceBand(
         FactionHQ hq, float reference, bool escalate, bool interceptor, bool byJob, out Airbase? field)
     {
@@ -2530,30 +2583,6 @@ internal sealed partial class CommanderEnemyCommanderService
         }
 
         return pick;
-    }
-
-    /// <summary>True when a held field can launch an airframe built for bombing (Alkyon, Darkreach).</summary>
-    private bool HasBomberOnOffer(FactionHQ hq)
-    {
-        foreach (AircraftDefinition definition in GetAirRoster(hq))
-        {
-            if (GetJobFit(definition, AirRole.Strike, bombing: true) < 3
-                || IsBenched(definition)
-                || !IsInDraftStock(hq, definition))
-            {
-                continue;
-            }
-
-            foreach (Airbase airbase in hq.GetAirbases())
-            {
-                if (airbase != null && !airbase.disabled && airbase.center != null && CanLaunchFrom(airbase, hq, definition))
-                {
-                    return true;
-                }
-            }
-        }
-
-        return false;
     }
 
     private bool IsAirCandidate(AircraftDefinition definition)
@@ -2638,7 +2667,6 @@ internal sealed partial class CommanderEnemyCommanderService
                 if (definition == null
                     || (noRotary && !CommanderAirCommandService.HasPlanePilot(definition))
                     || IsRadarPicket(definition, hq)
-                    || IsBenched(definition)
                     || !IsInDraftStock(hq, definition)
                     || !CanLaunchFrom(airbase, hq, definition))
                 {
@@ -2697,7 +2725,8 @@ internal sealed partial class CommanderEnemyCommanderService
             }
         }
 
-        reference = DropCrickets(hq, escalate, reference);
+        state.FacesRadarAir |= playerForce.RadarAircraft > 0;
+        reference = DropCrickets(hq, escalate, reference, state.FacesRadarAir && role != AirRole.Strike);
 
         if (antiShip)
         {
@@ -2773,7 +2802,18 @@ internal sealed partial class CommanderEnemyCommanderService
             string theme = string.Empty;
             bool interceptor = wantCargo == null
                 && (role == AirRole.Fighter || GetAirRole(choice) == AirRole.Fighter);
-            if (interceptor)
+            if (interceptor
+                && CommanderEconomyService.IsCricket(choice)
+                && BuildCasLoadout(choice, hq, bestAirbase) is Loadout mixed)
+            {
+                // A Cricket goes up with AGMs and one pair of IRM-S2s, never S2s alone:
+                // it has no radar, so an all-S2 Cricket was only ever a target. The AGMs
+                // make it a striker (GetAirRole(Aircraft)), so it flies with the strike wing.
+                standard = null;
+                loadout = mixed;
+                interceptor = false;
+            }
+            else if (interceptor)
             {
                 // A fighter flies AIR SUPERIORITY, which fires nothing at the ground. The random
                 // standard loadout put bombs and an anti-ship missile on the Ifrit, dead weight the
@@ -2899,7 +2939,8 @@ internal sealed partial class CommanderEnemyCommanderService
         AircraftDefinition choice,
         Loadout? loadout,
         string job,
-        out float cost)
+        out float cost,
+        float fuel = 1f)
     {
         cost = 0f;
         LiveryKey livery = new(choice.aircraftParameters.GetRandomLiveryForFaction(hq.faction));
@@ -2931,7 +2972,7 @@ internal sealed partial class CommanderEnemyCommanderService
         // Full tanks, as the player's launches get. A standard loadout's fuel ratio is part-filled,
         // and the Darkreach flew eight minutes, hit the game's own 20 % return-to-base and landed
         // at home without ever reaching the player: "it only defends its own base".
-        if (!CommanderAirCommandService.LaunchAiAircraft(hq, airbase, choice, livery, loadout!, 1f))
+        if (!CommanderAirCommandService.LaunchAiAircraft(hq, airbase, choice, livery, loadout!, fuel))
         {
             return false;
         }
@@ -2969,8 +3010,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// <summary>
     /// Buys the radar picket and launches it with a jamming pod on every hardpoint that offers one.
     /// <paramref name="available"/> says whether any field could launch one at all, which decides
-    /// between saving up for it and buying something else.
-    /// </summary>
+    /// between saving up for it and buying something else.</summary>
     private float TryBuyPicket(FactionHQ hq, CommanderState state, float budget, out bool available)
     {
         available = false;
@@ -3009,8 +3049,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// <summary>
     /// Names, once per mission, every airframe on this faction's list with the three things the buy
     /// loop decides on: the pilot type the Basegame AI will fly it with, the role this reads off its
-    /// role identity, and its price.
-    /// </summary>
+    /// role identity, and its price.</summary>
     /// <remarks>
     /// All three live in the game's asset files, not in its code, so a decompile cannot answer any
     /// of them and neither can reasoning about aircraft names. This line in the BepInEx console is
@@ -3052,8 +3091,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// Gives every airframe this faction owns that is not already on a mission something to do.
     /// A strike box over the player's territory by default; air superiority over the same box for
     /// part of the wing once the player is actually flying, because a strike package with nothing
-    /// escorting it is a free kill.
-    /// </summary>
+    /// escorting it is a free kill.</summary>
     private void TaskAirWing(FactionHQ hq, FactionHQ localHq)
     {
         ReportLostAircraft(hq);
@@ -3064,7 +3102,7 @@ internal sealed partial class CommanderEnemyCommanderService
         }
 
         GlobalPosition homeCentre = CommanderCaptureService.GetTerritoryCenter(hq);
-        GlobalPosition playerBase = GetStrikeTarget(localHq);
+        GlobalPosition playerBase = GetStrikeTarget(localHq, hq);
         bool hasSpearhead = TryGetSpearhead(hq, playerBase, out GlobalPosition spearhead, out bool pastHalfway);
 
         // The convoy is where the escort lives, wherever it has got to. The strike box only follows
@@ -3133,7 +3171,8 @@ internal sealed partial class CommanderEnemyCommanderService
         }
 
         int waveGoal = wingState != null ? Mathf.Min(wingState.WaveGoal, waveSize) : waveSize;
-        bool waveDue = waveStrike + escorts >= waveGoal;
+        bool enoughStrikers = waveStrike >= MinStrikersInWave;
+        bool waveDue = enoughStrikers && waveStrike + escorts >= waveGoal;
         if (wingState != null && !wingState.WaveOut && strikeWing >= 1 && !waveDue)
         {
             if (wingState.WaveWaitSince <= 0f)
@@ -3141,7 +3180,8 @@ internal sealed partial class CommanderEnemyCommanderService
                 wingState.WaveWaitSince = Time.time;
             }
 
-            waveDue = Time.time - wingState.WaveWaitSince >= wingState.WaveWaitLimit;
+            float waited = Time.time - wingState.WaveWaitSince;
+            waveDue = (enoughStrikers && waited >= wingState.WaveWaitLimit) || waited >= LoneStrikerWaitSeconds;
         }
 
         GlobalPosition waveTarget = wrath ? wingState!.WrathTarget : playerBase;
@@ -3186,6 +3226,10 @@ internal sealed partial class CommanderEnemyCommanderService
                 : $"Enemy commander ({hq.faction.name}) pulls its strike wing back ({strikeWing} left) to wait for the next wave.");
         }
 
+        // One building for the whole wave, picked by its first striker that can hurt one, so two or
+        // three go at it together instead of each at its own.
+        Unit? waveFocus = null;
+        GlobalPosition waveFocusAt = default;
         foreach (PersistentID id in CommanderBaseScope.UnitsOf(hq))
         {
             if (!id.TryGetUnit(out Unit unit) || unit is not Aircraft aircraft || unit.disabled || CommanderFreeAiPilots.IsFree(aircraft))
@@ -3198,6 +3242,14 @@ internal sealed partial class CommanderEnemyCommanderService
             // The airlift helicopter carries a hook and nothing to fight with; ReviewAirlift flies it.
             if (CommanderSlingLiftService.GetHook(aircraft) != null)
             {
+                continue;
+            }
+
+            // A C-75 flies the job it was fitted for: the radar one watches from the back line,
+            // a drop run flies its run and goes home (CommanderEnemyCommanderMercator.cs).
+            if (CommanderSupplyHeliService.IsMercator(aircraft.definition))
+            {
+                TaskMercator(airCommand, hq, aircraft, playerBase);
                 continue;
             }
 
@@ -3306,6 +3358,20 @@ internal sealed partial class CommanderEnemyCommanderService
                     salvoTarget = salvo;
                     centre = salvoAt;
                 }
+                else if (inWave && !wrath)
+                {
+                    if (waveFocus == null
+                        && PickPriorityTarget(hq, localHq, waveTarget, aircraft) is Unit focus
+                        && hq.TryGetKnownPosition(focus, out waveFocusAt))
+                    {
+                        waveFocus = focus;
+                    }
+
+                    if (waveFocus != null)
+                    {
+                        centre = waveFocusAt;
+                    }
+                }
 
                 radius = inWave ? StrikeRadiusMeters : HomeGuardRadiusMeters;
                 where = wrath
@@ -3370,10 +3436,14 @@ internal sealed partial class CommanderEnemyCommanderService
 
             // One target at a time, re-picked each review once the last is destroyed. An Alkyon
             // left to the box search circled the player's base with eight bombs and dropped none.
-            if (bomber
-                && (salvoTarget ?? PickPriorityTarget(hq, localHq, waveTarget, aircraft)) is Unit priority
+            // Rocket and missile strikers in the wave go at the wave's building too, when they can hurt it.
+            bool focusStriker = inWave && !wrath && shipTarget == null && waveFocus != null && CanAnyStoreDefeat(aircraft, waveFocus);
+            if ((bomber || focusStriker)
+                && (salvoTarget
+                    ?? (waveFocus != null && CanAnyStoreDefeat(aircraft, waveFocus) ? waveFocus : PickPriorityTarget(hq, localHq, waveTarget, aircraft))) is Unit priority
                 && airCommand.TrySetAiForcedTarget(aircraft, priority))
             {
+                strikeTargets[aircraft] = priority;
                 CommanderPlugin.Log.LogInfo(
                     $"Enemy commander ({hq.faction.name}) sends {CommanderGameAccess.GetUnitLabel(aircraft)} "
                         + $"at {CommanderGameAccess.GetUnitLabel(priority)} (armour {priority.definition.armorTier:0.#}, "
@@ -3384,8 +3454,7 @@ internal sealed partial class CommanderEnemyCommanderService
 
     /// <summary>
     /// Re-points each radar picket's station on the ten-second defence clock, so it backs away from
-    /// anything of the player's that comes near instead of waiting half a minute for the next review.
-    /// </summary>
+    /// anything of the player's that comes near instead of waiting half a minute for the next review.</summary>
     private void SteerPickets(FactionHQ hq, FactionHQ localHq)
     {
         CommanderAirCommandService? airCommand = CommanderAirCommandService.Instance;
@@ -3394,7 +3463,8 @@ internal sealed partial class CommanderEnemyCommanderService
             return;
         }
 
-        GlobalPosition playerBase = GetStrikeTarget(localHq);
+        GlobalPosition playerBase = GetStrikeTarget(localHq, hq);
+        SteerMercatorRadars(airCommand, hq, playerBase);
         int index = 0;
         foreach (Aircraft aircraft in EnumerateAircraft(hq))
         {
@@ -3410,15 +3480,49 @@ internal sealed partial class CommanderEnemyCommanderService
     }
 
     /// <summary>
-    /// Where the enemy sends its strikes: the airbase the player started the mission holding.
-    /// </summary>
+    /// Where the enemy sends its strikes: the airbase the player started the mission holding.</summary>
     /// <remarks>
-    /// The centre of the player's territory drifts into empty ground between bases. The opening base
-    /// does not move, the enemy learns of it at the first review (see <c>RevealPlayerBase</c>), so it is
-    /// remembered once and only re-picked if the player loses it.
+    /// This used to be <c>GetTerritoryCenter</c> — the average position of every airbase the player
+    /// holds. On a duel that starts one-base-each it is the right answer for about five minutes, and
+    /// then the player takes Maris or Sandrift and the "target" slides off into open desert halfway
+    /// between their bases, so a strike package flies to an empty patch of ground, finds nothing
+    /// inside its area filter and goes home. The opening base does not move, the enemy is told about
+    /// it at the first review (see <c>RevealPlayerBase</c>), and it is what the player means by
+    /// their main base — so it is remembered once and kept. It is only re-picked if the player loses
+    /// it outright.
+    /// Now the foe's base nearest any base this commander holds, i.e. the front, which is still a real
+    /// base and not open desert. On Team Duel Inverno the opening base was 140 km off: bombers held
+    /// their climb circles for minutes on the way and fighters ran dry coming home.
+    /// On a small map the front base is the opening base anyway.
     /// </remarks>
-    private GlobalPosition GetStrikeTarget(FactionHQ localHq)
+    private GlobalPosition GetStrikeTarget(FactionHQ localHq, FactionHQ hq)
     {
+        Airbase? front = null;
+        float nearest = float.MaxValue;
+        foreach (Airbase airbase in localHq.GetAirbases())
+        {
+            if (airbase == null || airbase.disabled || airbase.center == null)
+            {
+                continue;
+            }
+
+            GlobalPosition at = airbase.center.GlobalPosition();
+            foreach (Airbase own in hq.GetAirbases())
+            {
+                if (own != null && !own.disabled && own.center != null
+                    && FastMath.Distance(own.center.GlobalPosition(), at) is float distance && distance < nearest)
+                {
+                    nearest = distance;
+                    front = airbase;
+                }
+            }
+        }
+
+        if (front != null)
+        {
+            return front.center.GlobalPosition();
+        }
+
         if (playerHomeBase == null
             || playerHomeBase.disabled
             || playerHomeBase.center == null
@@ -3451,8 +3555,7 @@ internal sealed partial class CommanderEnemyCommanderService
 
     /// <summary>
     /// Logs how long each enemy airframe lasted once it leaves the world, and whether it was lost
-    /// or recovered.
-    /// </summary>
+    /// or recovered.</summary>
     private void ReportLostAircraft(FactionHQ hq)
     {
         lostAircraft.Clear();
@@ -3472,9 +3575,14 @@ internal sealed partial class CommanderEnemyCommanderService
             // Named, so two identical losses are not read as one logged twice. A recovery into stock also
             // removes the airframe; unitState is a plain field, so it is still readable after destruction.
             bool recovered = aircraft.unitState == Unit.UnitState.Returned;
-            if (!recovered && Time.time - since < QuickLossSeconds && aircraft.definition is AircraftDefinition type)
+
+            if (strikeTargets.TryGetValue(aircraft, out Unit struck))
             {
-                NoteQuickLoss(hq, type);
+                strikeTargets.Remove(aircraft);
+                if (!recovered && struck != null && !struck.disabled)
+                {
+                    NoteCostlyTarget(hq, struck);
+                }
             }
 
             CommanderPlugin.Log.LogInfo(recovered
@@ -3484,37 +3592,5 @@ internal sealed partial class CommanderEnemyCommanderService
         }
 
         lostAircraft.Clear();
-    }
-
-    /// <summary>
-    /// True while an airframe type keeps dying within minutes of launch, so money is not wasted on it.
-    /// A benched type is skipped until its losses age out.
-    /// </summary>
-    private bool IsBenched(AircraftDefinition definition)
-    {
-        if (!quickLosses.TryGetValue(definition, out List<float> times))
-        {
-            return false;
-        }
-
-        times.RemoveAll(time => Time.time - time > QuickLossWindowSeconds);
-        return times.Count >= QuickLossesToBench;
-    }
-
-    private void NoteQuickLoss(FactionHQ hq, AircraftDefinition definition)
-    {
-        if (!quickLosses.TryGetValue(definition, out List<float> times))
-        {
-            times = new List<float>();
-            quickLosses[definition] = times;
-        }
-
-        times.Add(Time.time);
-        if (IsBenched(definition) && times.Count == QuickLossesToBench)
-        {
-            CommanderPlugin.Log.LogInfo(
-                $"Enemy commander ({hq.faction.name}) stops buying {definition.unitName} for a while: "
-                    + $"{QuickLossesToBench} lost within {QuickLossSeconds:0} s of launch.");
-        }
     }
 }

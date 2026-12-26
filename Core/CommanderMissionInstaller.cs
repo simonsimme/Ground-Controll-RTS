@@ -23,6 +23,12 @@ internal static class CommanderMissionInstaller
         "Ground Control Champions",
         "Ground Control Team Duel",
 
+        // Team Duel on Ignus (Terrain_naval); the name contains "Ground Control Team Duel", so every Team Duel rule matches it.
+        "Ground Control Team Duel Ignus",
+
+        // Team Duel on Inverno Highlands (Inland). It sets no Ground Control Factions tags.
+        "Ground Control Team Duel Inverno",
+
         // The duel's map against a passive enemy, with the step card of CommanderTutorialService.
         "Ground Control Tutorial",
 

@@ -78,9 +78,9 @@ internal sealed partial class CommanderAirCommandService
         }
 
         float cost = 0f;
-        for (int i = 0; i < loadout.weapons.Count && i < sets.Length; i++)
+        for (int i = 0; i < loadout.mounts.Count && i < sets.Length; i++)
         {
-            WeaponMount? mount = loadout.weapons[i];
+            WeaponMount? mount = loadout.WeaponAt(i);
             if (mount == null)
             {
                 continue;
@@ -169,6 +169,39 @@ internal sealed partial class CommanderAirCommandService
         return GetMountName(mount) + suffix;
     }
 
+    /// <summary>One group per set of hardpoints, a mirrored pair as one, with every store this
+    /// faction may hang there. Shared with the TRANSPORT window's loadout rows.</summary>
+    internal static List<AirHardpointGroup> BuildHardpointGroups(HardpointSet[] sets, FactionHQ hq)
+    {
+        List<AirHardpointGroup> groups = new();
+        for (int i = 0; i < sets.Length; i++)
+        {
+            List<int> indices = new() { i };
+            string label = GetHardpointSetName(sets[i], i);
+            if (i + 1 < sets.Length && sets[i + 1].SymmetryWithPrev)
+            {
+                indices.Add(i + 1);
+                if (!string.IsNullOrWhiteSpace(sets[i + 1].SymmetryName))
+                {
+                    label = sets[i + 1].SymmetryName;
+                }
+
+                i++;
+            }
+
+            List<WeaponMount> mounts = GetCommonMounts(sets, indices, hq);
+            int physicalMounts = 0;
+            for (int index = 0; index < indices.Count; index++)
+            {
+                physicalMounts += Mathf.Max(sets[indices[index]].hardpoints?.Count ?? 0, 1);
+            }
+
+            groups.Add(new AirHardpointGroup(label, indices, mounts, physicalMounts));
+        }
+
+        return groups;
+    }
+
     internal string GetMissionWeaponLabel(WeaponMount mount)
     {
         return weaponLabels.TryGetValue(mount, out string label) ? label : GetWeaponTypeName(mount);
@@ -198,33 +231,7 @@ internal sealed partial class CommanderAirCommandService
             return null;
         }
 
-        List<AirHardpointGroup> groups = new();
-        for (int i = 0; i < sets.Length; i++)
-        {
-            List<int> indices = new() { i };
-            string label = GetHardpointSetName(sets[i], i);
-            if (i + 1 < sets.Length && sets[i + 1].SymmetryWithPrev)
-            {
-                indices.Add(i + 1);
-                if (!string.IsNullOrWhiteSpace(sets[i + 1].SymmetryName))
-                {
-                    label = sets[i + 1].SymmetryName;
-                }
-
-                i++;
-            }
-
-            List<WeaponMount> mounts = GetCommonMounts(sets, indices, hq);
-            int physicalMounts = 0;
-            for (int index = 0; index < indices.Count; index++)
-            {
-                physicalMounts += Mathf.Max(sets[indices[index]].hardpoints?.Count ?? 0, 1);
-            }
-
-            groups.Add(new AirHardpointGroup(label, indices, mounts, physicalMounts));
-        }
-
-        AirMissionOption option = new(definition, mode, sets, groups);
+        AirMissionOption option = new(definition, mode, sets, BuildHardpointGroups(sets, hq));
         return option;
     }
 
@@ -297,10 +304,13 @@ internal sealed partial class CommanderAirCommandService
             }
         }
 
-        List<int> best = new();
-        int bestCapacity = 0;
-        FindMaximumWeaponGroupsRecursive(option, weapon, candidates, 0, new List<int>(), 0, ref bestCapacity, ref best);
-        return bestCapacity;
+        int capacity = 0;
+        foreach (int group in FillGroups(option, weapon, candidates))
+        {
+            capacity += GetGroupWeaponCapacity(option.HardpointGroups[group], weapon);
+        }
+
+        return capacity;
     }
 
     /// <summary>Area missions that pick their weapons by class. RADAR flies its own radar and
@@ -313,9 +323,9 @@ internal sealed partial class CommanderAirCommandService
     /// <summary>Whether a mission of this mode will fire anything on this loadout.</summary>
     private static bool CarriesWeaponFor(Loadout loadout, AirCommandMode mode)
     {
-        for (int i = 0; i < loadout.weapons.Count; i++)
+        for (int i = 0; i < loadout.mounts.Count; i++)
         {
-            WeaponMount? mount = loadout.weapons[i];
+            WeaponMount? mount = loadout.WeaponAt(i);
             if (mount?.info != null && !IsCargoMount(mount) && IsWeaponEligible(mount.info, mode))
             {
                 return true;
@@ -517,23 +527,72 @@ internal sealed partial class CommanderAirCommandService
         float targetPrimaryShare)
     {
         int count = option.HardpointGroups.Count;
-        int[] current = new int[count];
-        int[] best = new int[count];
+        int[] primaryStores = new int[count];
+        int[] secondaryStores = new int[count];
+        for (int i = 0; i < count; i++)
+        {
+            primaryStores[i] = GetGroupWeaponCapacity(option.HardpointGroups[i], primary);
+            secondaryStores[i] = GetGroupWeaponCapacity(option.HardpointGroups[i], secondary);
+        }
+
+        return FindBalancedSet(primaryStores, secondaryStores, targetPrimaryShare, (first, second) => GroupsConflict(
+            option.HardpointSets, option.HardpointGroups[first], option.HardpointGroups[second]));
+    }
+
+    /// <summary>0 empty, 1 primary, 2 secondary for each station: the most stores nearest the wanted share.</summary>
+    private static int[] FindBalancedSet(int[] primary, int[] secondary, float targetPrimaryShare, Func<int, int, bool> clash)
+    {
+        // One bit per station that clashes with another. An airframe has a handful, far below 64.
+        ulong[] clashBits = new ulong[primary.Length];
+        int clashing = 0;
+        for (int i = 0; i < primary.Length; i++)
+        {
+            for (int other = 0; other < primary.Length; other++)
+            {
+                if (other != i && clash(i, other))
+                {
+                    clashBits[i] = 1UL << clashing++;
+                    break;
+                }
+            }
+        }
+
+        int[] best = new int[primary.Length];
         float bestScore = float.MinValue;
-        FindBalancedWeaponAllocationRecursive(
-            option, primary, secondary, targetPrimaryShare, 0, current, 0, 0, ref bestScore, best);
+        SearchBalanced(
+            primary,
+            secondary,
+            targetPrimaryShare,
+            clash,
+            clashBits,
+            new HashSet<(int Index, int Primary, int Secondary, ulong Taken)>(),
+            0,
+            new int[primary.Length],
+            0,
+            0,
+            0UL,
+            ref bestScore,
+            best);
         return best;
     }
 
-    private static void FindBalancedWeaponAllocationRecursive(
-        AirMissionOption option,
-        WeaponMount primary,
-        WeaponMount secondary,
+    /// <summary>
+    /// What the remaining stations can add depends only on the stores so far and which clashing
+    /// stations are taken, so each such state is searched once. Without that, the infantry mod's 30 to
+    /// 60 seat slots make more combinations than a match has time for.
+    /// </summary>
+    private static void SearchBalanced(
+        int[] primary,
+        int[] secondary,
         float targetPrimaryShare,
+        Func<int, int, bool> clash,
+        ulong[] clashBits,
+        HashSet<(int Index, int Primary, int Secondary, ulong Taken)> searched,
         int index,
         int[] current,
         int primaryStores,
         int secondaryStores,
+        ulong taken,
         ref float bestScore,
         int[] best)
     {
@@ -545,13 +604,8 @@ internal sealed partial class CommanderAirCommandService
             }
 
             int total = primaryStores + secondaryStores;
-            float share = (float)primaryStores / Mathf.Max(total, 1);
+            float share = (float)primaryStores / total;
             float score = total - (Mathf.Abs(share - targetPrimaryShare) * total * 2f);
-            if (secondaryStores > 0)
-            {
-                score += 0.01f;
-            }
-
             if (score > bestScore)
             {
                 bestScore = score;
@@ -561,74 +615,74 @@ internal sealed partial class CommanderAirCommandService
             return;
         }
 
-        current[index] = 0;
-        FindBalancedWeaponAllocationRecursive(
-            option,
-            primary,
-            secondary,
-            targetPrimaryShare,
-            index + 1,
-            current,
-            primaryStores,
-            secondaryStores,
-            ref bestScore,
-            best);
-
-        if (ConflictsWithCurrentSelection(option, index, current))
+        if (!searched.Add((index, primaryStores, secondaryStores, taken)))
         {
             return;
         }
 
-        int primaryCapacity = GetGroupWeaponCapacity(option.HardpointGroups[index], primary);
-        if (primaryCapacity > 0)
+        current[index] = 0;
+        SearchBalanced(
+            primary,
+            secondary,
+            targetPrimaryShare,
+            clash,
+            clashBits,
+            searched,
+            index + 1,
+            current,
+            primaryStores,
+            secondaryStores,
+            taken,
+            ref bestScore,
+            best);
+
+        for (int i = 0; i < index && clashBits[index] != 0UL; i++)
+        {
+            if (current[i] != 0 && clash(index, i))
+            {
+                return;
+            }
+        }
+
+        if (primary[index] > 0)
         {
             current[index] = 1;
-            FindBalancedWeaponAllocationRecursive(
-                option,
+            SearchBalanced(
                 primary,
                 secondary,
                 targetPrimaryShare,
+                clash,
+                clashBits,
+                searched,
                 index + 1,
                 current,
-                primaryStores + primaryCapacity,
+                primaryStores + primary[index],
                 secondaryStores,
+                taken | clashBits[index],
                 ref bestScore,
                 best);
         }
 
-        int secondaryCapacity = GetGroupWeaponCapacity(option.HardpointGroups[index], secondary);
-        if (secondaryCapacity > 0)
+        if (secondary[index] > 0)
         {
             current[index] = 2;
-            FindBalancedWeaponAllocationRecursive(
-                option,
+            SearchBalanced(
                 primary,
                 secondary,
                 targetPrimaryShare,
+                clash,
+                clashBits,
+                searched,
                 index + 1,
                 current,
                 primaryStores,
-                secondaryStores + secondaryCapacity,
+                secondaryStores + secondary[index],
+                taken | clashBits[index],
                 ref bestScore,
                 best);
         }
 
         current[index] = 0;
-    }
-
-    private static bool ConflictsWithCurrentSelection(AirMissionOption option, int groupIndex, int[] current)
-    {
-        AirHardpointGroup candidate = option.HardpointGroups[groupIndex];
-        for (int i = 0; i < groupIndex; i++)
-        {
-            if (current[i] != 0
-                && GroupsConflict(option.HardpointSets, candidate, option.HardpointGroups[i]))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     private static List<int> FindMaximumWeaponGroups(
@@ -661,26 +715,74 @@ internal sealed partial class CommanderAirCommandService
             }
         }
 
-        // Aircraft have few logical station groups, so an exact search is cheap
-        // and avoids combined bays accidentally reducing the primary store count.
-        List<int> best = new();
-        int bestCapacity = -1;
-        FindMaximumWeaponGroupsRecursive(
-            option, weaponType, candidates, 0, new List<int>(), 0, ref bestCapacity, ref best);
-        return best;
+        return FillGroups(option, weaponType, candidates);
     }
 
-    private static void FindMaximumWeaponGroupsRecursive(
-        AirMissionOption option,
-        WeaponMount weaponType,
-        List<int> candidates,
-        int candidateIndex,
+    private static List<int> FillGroups(AirMissionOption option, WeaponMount weapon, List<int> candidates)
+    {
+        int[] capacities = new int[candidates.Count];
+        for (int i = 0; i < capacities.Length; i++)
+        {
+            capacities[i] = GetGroupWeaponCapacity(option.HardpointGroups[candidates[i]], weapon);
+        }
+
+        List<int> filled = FindFullestSet(capacities, (first, second) => GroupsConflict(
+            option.HardpointSets, option.HardpointGroups[candidates[first]], option.HardpointGroups[candidates[second]]));
+        for (int i = 0; i < filled.Count; i++)
+        {
+            filled[i] = candidates[filled[i]];
+        }
+
+        return filled;
+    }
+
+    /// <summary>
+    /// The stations to fill for the most stores, no two of them clashing. Only stations that clash
+    /// with another are searched, which is exact and cheap for the few combined bays an airframe has.
+    /// The rest are simply filled: the infantry mod gives a transport 30 to 60 seat slots, and trying
+    /// every combination of those froze the game for good.
+    /// </summary>
+    private static List<int> FindFullestSet(int[] capacities, Func<int, int, bool> clash)
+    {
+        List<int> filled = new();
+        List<int> contested = new();
+        for (int i = 0; i < capacities.Length; i++)
+        {
+            bool clashes = false;
+            for (int other = 0; other < capacities.Length && !clashes; other++)
+            {
+                clashes = other != i && clash(i, other);
+            }
+
+            (clashes ? contested : filled).Add(i);
+        }
+
+        List<int> best = new();
+        int bestCapacity = -1;
+        SearchContested(
+            capacities,
+            clash,
+            contested,
+            0,
+            new List<int>(),
+            0,
+            ref bestCapacity,
+            ref best);
+        filled.AddRange(best);
+        return filled;
+    }
+
+    private static void SearchContested(
+        int[] capacities,
+        Func<int, int, bool> clash,
+        List<int> contested,
+        int index,
         List<int> selected,
         int capacity,
         ref int bestCapacity,
         ref List<int> best)
     {
-        if (candidateIndex >= candidates.Count)
+        if (index >= contested.Count)
         {
             if (capacity > bestCapacity)
             {
@@ -691,30 +793,70 @@ internal sealed partial class CommanderAirCommandService
             return;
         }
 
-        FindMaximumWeaponGroupsRecursive(
-            option, weaponType, candidates, candidateIndex + 1, selected, capacity, ref bestCapacity, ref best);
+        SearchContested(
+            capacities,
+            clash,
+            contested,
+            index + 1,
+            selected,
+            capacity,
+            ref bestCapacity,
+            ref best);
 
-        int groupIndex = candidates[candidateIndex];
-        AirHardpointGroup group = option.HardpointGroups[groupIndex];
+        int station = contested[index];
         for (int i = 0; i < selected.Count; i++)
         {
-            if (GroupsConflict(option.HardpointSets, group, option.HardpointGroups[selected[i]]))
+            if (clash(station, selected[i]))
             {
                 return;
             }
         }
 
-        selected.Add(groupIndex);
-        FindMaximumWeaponGroupsRecursive(
-            option,
-            weaponType,
-            candidates,
-            candidateIndex + 1,
+        selected.Add(station);
+        SearchContested(
+            capacities,
+            clash,
+            contested,
+            index + 1,
             selected,
-            capacity + GetGroupWeaponCapacity(group, weaponType),
+            capacity + capacities[station],
             ref bestCapacity,
             ref best);
         selected.RemoveAt(selected.Count - 1);
+    }
+
+    /// <summary>A combined bay (0) against the two it covers (1, 2), beside 60 free seat slots. A search
+    /// over all of them would never return, so a regression hangs at startup instead of mid-match.</summary>
+    private static bool FullestSetIsRight()
+    {
+        int[] capacities = new int[63];
+        for (int i = 0; i < capacities.Length; i++)
+        {
+            capacities[i] = 1;
+        }
+
+        static bool Clash(int first, int second)
+        {
+            return first != second && Math.Min(first, second) == 0 && Math.Max(first, second) <= 2;
+        }
+
+        List<int> pair = FindFullestSet(capacities, Clash);
+        capacities[0] = 3;
+        List<int> combined = FindFullestSet(capacities, Clash);
+
+        // The combined bay's 3 stores and 60 seats, split three to one.
+        int[] mixed = FindBalancedSet(capacities, capacities, 0.75f, Clash);
+        int first = 0;
+        int second = 0;
+        for (int i = 0; i < mixed.Length; i++)
+        {
+            first += mixed[i] == 1 ? capacities[i] : 0;
+            second += mixed[i] == 2 ? capacities[i] : 0;
+        }
+
+        return pair.Count == 62 && !pair.Contains(0)
+            && combined.Count == 61 && combined.Contains(0) && !combined.Contains(1) && !combined.Contains(2)
+            && mixed[0] != 0 && mixed[1] == 0 && mixed[2] == 0 && first + second == 63 && (first == 47 || first == 48);
     }
 
     private static void SelectEquivalentMount(AirHardpointGroup group, WeaponMount requested)
@@ -946,7 +1088,7 @@ internal sealed partial class CommanderAirCommandService
     private static float ScoreMount(WeaponMount mount, AirCommandMode mode)
     {
         Loadout loadout = new();
-        loadout.weapons.Add(mount);
+        loadout.AddWeapon(mount);
         return ScoreLoadout(loadout, mode);
     }
 
@@ -1032,9 +1174,9 @@ internal sealed partial class CommanderAirCommandService
     private static bool ValidateMounts(
         Loadout loadout, HardpointSet[] sets, Airbase airbase, FactionHQ hq, out string error)
     {
-        for (int i = 0; i < loadout.weapons.Count; i++)
+        for (int i = 0; i < loadout.mounts.Count; i++)
         {
-            WeaponMount? mount = loadout.weapons[i];
+            WeaponMount? mount = loadout.WeaponAt(i);
             if (mount == null)
             {
                 continue;

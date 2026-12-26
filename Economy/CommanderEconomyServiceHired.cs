@@ -143,8 +143,9 @@ internal sealed partial class CommanderEconomyService
     }
 
     /// <summary>What one level of <paramref name="trait"/> is worth, in percent: the full step for a
-    /// commander whose own trait it is, about 60% of it for anyone else (80% with Cross-Training).</summary>
-    internal static int GetTraitStep(HiredTrait trait, bool own)
+    /// commander whose own trait it is, about 60% of it for anyone else (80% with Cross-Training,
+    /// read from <paramref name="hq"/>, the side the commander serves: on a host it is not always the local one).</summary>
+    internal static int GetTraitStep(HiredTrait trait, bool own, FactionHQ? hq)
     {
         int full = trait switch
         {
@@ -153,14 +154,14 @@ internal sealed partial class CommanderEconomyService
             _ => 10,
         };
         return own ? full
-            : HasTech(CommanderGameAccess.GetLocalHq(), CommanderTech.CrossTraining) ? Mathf.CeilToInt(full * 0.8f)
+            : HasTech(hq, CommanderTech.CrossTraining) ? Mathf.CeilToInt(full * 0.8f)
             : Mathf.CeilToInt(full * 0.6f);
     }
 
     /// <summary>How big a commander's own trait is at <paramref name="rank"/> if every rank went into it.</summary>
     internal static int GetTraitBonus(HiredTrait trait, int rank)
     {
-        return rank * GetTraitStep(trait, own: true);
+        return rank * GetTraitStep(trait, own: true, null);
     }
 
     internal static string DescribeTrait(HiredTrait trait, int rank)
@@ -788,7 +789,7 @@ internal sealed partial class CommanderEconomyService
         /// <summary>How big <paramref name="trait"/> is on this commander, in percent.</summary>
         internal int Bonus(HiredTrait trait)
         {
-            return Levels[(int)trait] * GetTraitStep(trait, trait == Trait);
+            return Levels[(int)trait] * GetTraitStep(trait, trait == Trait, Hq);
         }
     }
 }

@@ -342,7 +342,7 @@ internal sealed class CommanderUnitBanService : ICommanderTickPersistent, IComma
     /// <summary>Nobody connected is still on the faction screen: readying alone must not lock out a guest still choosing a side.</summary>
     private static bool EveryoneOnAFaction()
     {
-        NetworkServer? server = NetworkManagerNuclearOption.i?.Server;
+        NetworkServer? server = CommanderGameAccess.NetworkManager?.Server;
         if (server == null || !server.Active)
         {
             return true;
@@ -616,7 +616,7 @@ internal sealed class CommanderUnitBanService : ICommanderTickPersistent, IComma
             }
         }
 
-        foreach (Hangar hangar in UnityEngine.Object.FindObjectsOfType<Hangar>())
+        foreach (Hangar hangar in UnityEngine.Object.FindObjectsByType<Hangar>(FindObjectsSortMode.None))
         {
             AircraftDefinition[] available = hangar.GetAvailableAircraft();
             for (int i = 0; i < available.Length; i++)

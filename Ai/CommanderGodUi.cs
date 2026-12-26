@@ -13,8 +13,7 @@ namespace GroundControlRts;
 /// <summary>
 /// GOD DIFFICULTY's local show: every effect a god line triggers on a client that runs the mod.
 /// The host only sends chat lines; the tag in each one (<c>[GOD AWAKENS]</c>, <c>[GOD, ENRAGED]</c>,
-/// ...) is what tells this class which effect to play, so no second network message exists.
-/// </summary>
+/// ...) is what tells this class which effect to play, so no second network message exists.</summary>
 /// <remarks>
 /// All cosmetic. The screen shake is applied only for the render and undone right after, so no
 /// camera code sees it; the colour grade is our own URP volume on the night-vision volume's layer,
@@ -444,7 +443,7 @@ internal static class CommanderGodUi
                     thunderSource.spatialBlend = 0f;
                 }
 
-                thunderSource.PlayOneShot(clips[Random.Range(0, clips.Length)], 1f);
+                thunderSource.PlayOneShot(clips[Random.Range(0, clips.Length)], CommanderSettings.SfxVolume);
             }
         }
         catch (System.Exception ex)

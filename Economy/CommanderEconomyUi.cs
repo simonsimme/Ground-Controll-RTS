@@ -189,6 +189,7 @@ internal sealed class CommanderEconomyUi
         GUI.enabled = oldEnabled && funds >= cost;
         if (GUI.Button(buttonRect, $"UPGRADE {CommanderEconomyService.FundsLabel(cost)}", CommanderUiTheme.Button))
         {
+            CommanderUiSounds.Say(CommanderUiSound.Buy);
             upgrade();
         }
 
@@ -928,6 +929,7 @@ internal sealed class CommanderEconomyUi
         {
             if (armed)
             {
+                CommanderUiSounds.Say(CommanderUiSound.Cancel);
                 service.CancelBlueprint(site);
                 cancelArmedSite = null;
             }
@@ -1079,6 +1081,7 @@ internal sealed class CommanderEconomyUi
         GUI.enabled = oldEnabled && selectedCandidate != null && funds >= CommanderEconomyService.HireCost;
         if (GUI.Button(new Rect(rect.xMax - buttonWidth, rect.y + 3f, buttonWidth - 4f, rect.height - 6f), new GUIContent(hireLabel, hireTip), CommanderUiTheme.Button))
         {
+            CommanderUiSounds.Say(CommanderUiSound.Buy);
             service.HireCommander(airbase, selectedCandidate!);
             selectedCandidate = null;
         }
@@ -1232,7 +1235,7 @@ internal sealed class CommanderEconomyUi
         {
             HiredTrait trait = traits[i];
             bool own = trait == hired.Trait;
-            int step = CommanderEconomyService.GetTraitStep(trait, own);
+            int step = CommanderEconomyService.GetTraitStep(trait, own, hired.Hq);
             string tip = $"{CommanderEconomyService.GetTraitName(trait)}: {CommanderEconomyService.DescribeBonus(trait, step)} more"
                 + (own ? " (its own trait: the full step)." : ".");
             if (GUI.Button(

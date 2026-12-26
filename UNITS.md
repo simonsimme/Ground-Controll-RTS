@@ -24,6 +24,9 @@ unit is 10 or more, and tier 1 if it is less.
 | `MSV MLRS` | 250 | 3 | Rocket artillery. |
 | `MSV Ballistic Missile Launcher` | 250 | 2 | Fires Piledrivers, two before reloading. |
 | `MSV Nuclear Ballistic Missile Launcher` | 500 | 3 | Fires nuclear rounds. Each round also costs uranium. |
+| `HLT TBM Launcher` | 250 | 2 | BDF's ballistic truck. Needs Ballistic Missiles research. |
+| `HLT Nuclear TBM Launcher` | 500 | 3 | Same as the MSV nuclear launcher. |
+| `HLT CEV` | 40 | Auto | BDF truck. |
 | `MSV CRAM` | 100 | Auto | Gun defence against incoming munitions. |
 | `MSV LADS` | 200 | Auto | Laser point defence. |
 | `HLT Radar Truck`, `MSV Radar` | 100 | 2 | Mobile radar with the range of a radar station. |
@@ -88,5 +91,6 @@ Bought in the BUILD window. Any other building costs the game's own value, with 
 | Ammunition bunker | 300 |
 | `Hardened Aircraft Shelter` | 500 |
 | `Medium Aircraft Hangar` | 750 |
+| `Large Aircraft Hangar` | 1000 |
 | Enrichment plant | 2000 |
 

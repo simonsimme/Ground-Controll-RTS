@@ -111,7 +111,7 @@ internal static class CommanderFreeAiPilots
             owner.PendingDefinition = null;
             owner.Aircraft = aircraft;
             Owners[aircraft] = owner;
-            aircraft.NetworkunitName = owner.Name;
+            aircraft.unitName = owner.Name;
         }
 
         // The second call, from RegisterFactionUnit, is the one with a persistent ID to credit kills to.

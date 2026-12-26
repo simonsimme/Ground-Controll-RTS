@@ -60,6 +60,7 @@ internal static class CommanderMovePatches
             __state = default;
             Unit shooter = TurretAttachedUnit(__instance);
             if (CommanderMoveService.Instance?.HasAttackOrders != true
+                || !CommanderMoveService.HasTargetOrder(shooter)
                 || (CommanderMoveService.GetShipTargetRank(shooter, targetCandidate) < 0
                     && !CommanderMoveService.IsOrderedTarget(shooter, targetCandidate)))
             {
@@ -79,6 +80,11 @@ internal static class CommanderMovePatches
         internal static void Postfix(Turret __instance, Unit targetCandidate, ref float priorityThreshold, Held __state)
         {
             Unit shooter = TurretAttachedUnit(__instance);
+            if (!__state.Active && !CommanderMoveService.HasTargetOrder(shooter))
+            {
+                return;
+            }
+
             int rank = CommanderMoveService.Instance?.HasAttackOrders == true
                 ? CommanderMoveService.GetShipTargetRank(shooter, targetCandidate)
                 : -1;

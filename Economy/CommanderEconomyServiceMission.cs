@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using NuclearOption.Networking;
 
 namespace GroundControlRts;
 
@@ -91,7 +90,7 @@ internal sealed partial class CommanderEconomyService
         for (int i = 0; buildings != null && i < buildings.Count; i++)
         {
             Factory? factory = buildings[i]?.unitPrefab == null ? null : buildings[i].unitPrefab.GetComponentInChildren<Factory>(true);
-            if (factory != null && factory.factoryType == Factory.FactoryType.Nukes)
+            if (factory != null && IsWarheadPrefab(factory, buildings[i]))
             {
                 return buildings[i];
             }
@@ -157,7 +156,7 @@ internal sealed partial class CommanderEconomyService
     /// </summary>
     private void AdoptMissionBuildings()
     {
-        if (!CommanderFeatureGate.IsTaggedMission || NetworkManagerNuclearOption.i == null || !NetworkManagerNuclearOption.i.Server.Active)
+        if (!CommanderFeatureGate.IsTaggedMission || CommanderGameAccess.NetworkManager == null || !CommanderGameAccess.NetworkManager.Server.Active)
         {
             return;
         }
@@ -176,7 +175,7 @@ internal sealed partial class CommanderEconomyService
                 continue;
             }
 
-            building.NetworkunitName = GetMissionLabel(kind);
+            building.unitName = GetMissionLabel(kind);
             CommanderPlugin.Log.LogInfo($"Mission building '{building.UniqueName}' is a {GetMissionLabel(kind)}.");
             builtUnits.Add(building);
             if (kind == CommanderBuildKind.NavalDock)

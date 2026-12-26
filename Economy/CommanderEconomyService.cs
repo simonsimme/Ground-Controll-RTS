@@ -53,8 +53,7 @@ internal sealed partial class CommanderEconomyService
     internal const float BuiltWreckSeconds = 120f;
 
     /// <summary>
-    /// In code, not config, like the income table, so old config values cannot override it.
-    /// </summary>
+    /// In code, not config, like the income table, so old config values cannot override it.</summary>
     internal const float FactoryBuildCost = 250f;
 
     /// <summary>What a built mine calls itself, whatever industrial prefab it is wearing.</summary>
@@ -72,8 +71,7 @@ internal sealed partial class CommanderEconomyService
     /// The economy review builds one thing. A Champions commander holding seven bases has a shelf,
     /// a depot, a mine, a radar and an air-defence post to put on each of them, which at half a
     /// minute apiece is most of a match before its far bases can field anything - so on that
-    /// mission it reviews three times as often. Each build still has to be paid for.
-    /// </summary>
+    /// mission it reviews three times as often. Each build still has to be paid for.</summary>
     private const float ChampionsEnemyReviewIntervalSeconds = 10f;
     private const float FactoryRefreshIntervalSeconds = 5f;
 
@@ -87,8 +85,7 @@ internal sealed partial class CommanderEconomyService
     /// <summary>
     /// The duel's targets. A commander capped at two mines and one factory falls behind a player
     /// who keeps building, so on the mod's own map it is allowed to keep pace. The mine count is
-    /// rolled per commander (<see cref="RollEnemyMines"/>) so no two matches open the same way.
-    /// </summary>
+    /// rolled per commander (<see cref="RollEnemyMines"/>) so no two matches open the same way.</summary>
     private const int DuelEnemyFactoryTarget = 3;
 
     /// <summary>GOD DIFFICULTY's opening plants, all aircraft lines (see <c>TryPickEnemyFactory</c>).</summary>
@@ -97,10 +94,15 @@ internal sealed partial class CommanderEconomyService
     /// <summary>Longest GOD DIFFICULTY holds its convoys for the opening plants (see <c>IsGodOpening</c>).</summary>
     private const float GodOpeningMaxSeconds = 600f;
 
+    /// <summary>Longest a Champions AI holds its head start for its opening plants (see <c>IsChampionsOpening</c>).</summary>
+    private const float ChampionsOpeningMaxSeconds = 900f;
+
+    /// <summary>Depots the enemy upgrades, one level each, on separate bases.</summary>
+    private const int EnemyUpgradedDepots = 2;
+
     /// <summary>
     /// Reserve multiple a commander keeps clear of an economy purchase. Faction balances are
-    /// mission-authored and scale-free, so this is a ratio rather than an absolute floor.
-    /// </summary>
+    /// mission-authored and scale-free, so this is a ratio rather than an absolute floor.</summary>
     private const float EnemyReserveMultiple = 4f;
 
     /// <summary>How far a factory's price may fall below and rise above <see cref="FactoryBuildCost"/>
@@ -116,8 +118,7 @@ internal sealed partial class CommanderEconomyService
     /// <summary>
     /// A ground plant costs this many of its product. At the 240 s cycle that is an 8 minute payback,
     /// level with a Fuel Exchange and a little behind a Gold Mine (6), since what a plant makes is
-    /// units, not money it could spend elsewhere or put against upkeep.
-    /// </summary>
+    /// units, not money it could spend elsewhere or put against upkeep.</summary>
     private const float GroundFactoryPaybackUnits = 2f;
 
     /// <summary>Least a ground plant costs, so a near-worthless product does not make one free.</summary>
@@ -134,8 +135,7 @@ internal sealed partial class CommanderEconomyService
     /// The hall a light product is built in, best first. "Vertical Factory" (<c>factory_tall</c>) used
     /// to sit in the STRUCTURES catalogue, where it was a factory bought without choosing a product.
     /// It is listed nowhere now and is only ever seen as the plant behind the cheaper vehicles, which
-    /// is what the request asked for: the model is reused rather than thrown away.
-    /// </summary>
+    /// is what the request asked for: the model is reused rather than thrown away.</summary>
     private static readonly string[] LightFactoryPrefabKeys =
     {
         "factory_tall",
@@ -144,8 +144,7 @@ internal sealed partial class CommanderEconomyService
 
     /// <summary>
     /// Buildings a naval dock prefers to look like, best first. The game ships no dock, so the
-    /// harbour crane stands in for one — it is the only structure that reads as a quayside.
-    /// </summary>
+    /// harbour crane stands in for one — it is the only structure that reads as a quayside.</summary>
     private static readonly string[] VehicleDepotKeys = { "VehicleDepot1" };
 
     private static readonly string[] NavalDockPrefabKeys =
@@ -207,8 +206,7 @@ internal sealed partial class CommanderEconomyService
 
     /// <summary>
     /// What the status line says while a placement is armed: the reason the site under the cursor
-    /// is blocked, or the go-ahead. Falls back to <see cref="StatusText"/> when nothing is armed.
-    /// </summary>
+    /// is blocked, or the go-ahead. Falls back to <see cref="StatusText"/> when nothing is armed.</summary>
     internal string PlacementStatus
     {
         get
@@ -348,6 +346,7 @@ internal sealed partial class CommanderEconomyService
         constructionSites.Clear();
         ghostedBuilders.Clear();
         builderProgress.Clear();
+        RoadOnlyBuilders.Clear();
         builderResting.Clear();
         queuedBuildOrders.Clear();
         ChampionsDealt = false;
@@ -378,8 +377,7 @@ internal sealed partial class CommanderEconomyService
     /// <summary>
     /// Anything either commander built. The marker layer reads this so a mine you put down can be
     /// clicked and boxed like a vehicle — without it, the Basegame rule that buildings are not
-    /// selectable made your own economy invisible to selection.
-    /// </summary>
+    /// selectable made your own economy invisible to selection.</summary>
     internal static bool IsCommanderBuilt(Unit? unit)
     {
         return unit != null && Instance != null && Instance.builtUnits.Contains(unit);
@@ -387,18 +385,16 @@ internal sealed partial class CommanderEconomyService
 
     /// <summary>
     /// Every destroyed building is cleared except a map-placed vehicle depot, which stays to be
-    /// repaired: the starting depot. Commander-built depots are cleared like everything else.
-    /// </summary>
+    /// repaired: the starting depot. Commander-built depots are cleared like everything else.</summary>
     internal static bool DespawnsWhenWrecked(Unit unit)
     {
-        return unit is Building && !(unit is VehicleDepot && !IsCommanderBuilt(unit));
+        return unit is Building && !(unit.TryGetComponent<VehicleDepot>(out _) && !IsCommanderBuilt(unit));
     }
 
     /// <summary>
     /// True within <see cref="CommanderBuildPreview.TowerBuildRadiusMeters"/> of a standing control
     /// tower <paramref name="hq"/> built. Towers anchor building like an airbase does, and can be
-    /// chained outward on purpose: that is the forward base.
-    /// </summary>
+    /// chained outward on purpose: that is the forward base.</summary>
     internal static bool IsNearBuiltTower(FactionHQ hq, GlobalPosition target)
     {
         if (Instance == null)
@@ -432,8 +428,7 @@ internal sealed partial class CommanderEconomyService
     /// True when <paramref name="position"/> is inside a forward base <paramref name="hq"/> built (a
     /// standing control tower) that also holds a built landing spot for that airframe: a helipad for
     /// a helicopter or tiltwing, a hangar for anything else. A landed ejection there is a finished
-    /// sortie rather than a crash, the same as at an airbase.
-    /// </summary>
+    /// sortie rather than a crash, the same as at an airbase.</summary>
     /// <remarks>
     /// The base game's question only carries a position, so the aircraft is the one sitting exactly
     /// there. Nothing is (a walking pilot): either kind of landing spot will do.
@@ -501,8 +496,7 @@ internal sealed partial class CommanderEconomyService
     /// would go. The physics test in the site rule cannot see a building spawned this frame, and the
     /// Champions kit puts both its depots down in one frame, so the second landed inside the first.
     /// Wrecks count until <c>RemoveBuiltWrecks</c> clears them. Footprints are compared as circles, which
-    /// refuses a few tight diagonal fits - every site search throws plenty of darts.
-    /// </summary>
+    /// refuses a few tight diagonal fits - every site search throws plenty of darts.</summary>
     internal static bool OverlapsBuiltUnit(CommanderBuildPreview preview, BuildingDefinition candidate, GlobalPosition target)
     {
         if (Instance == null)
@@ -534,8 +528,7 @@ internal sealed partial class CommanderEconomyService
 
     /// <summary>
     /// The best dock a faction holds, 0 for none. This is the whole naval gate: level 0 buys no
-    /// ships at all, and each level up opens the next class. Both commanders read it.
-    /// </summary>
+    /// ships at all, and each level up opens the next class. Both commanders read it.</summary>
     internal static int GetNavalDockLevel(FactionHQ? hq)
     {
         CommanderEconomyService? service = Instance;
@@ -558,8 +551,7 @@ internal sealed partial class CommanderEconomyService
 
     /// <summary>
     /// Where a faction's best dock stands. Ships enter at the sea lane nearest the dock, since the dock
-    /// is the harbour.
-    /// </summary>
+    /// is the harbour.</summary>
     internal static bool TryGetNavalDockPosition(FactionHQ? hq, out GlobalPosition position)
     {
         return TryGetNavalDockPosition(hq, null, out position);
@@ -575,8 +567,7 @@ internal sealed partial class CommanderEconomyService
     /// <summary>
     /// The level of the dock a hull bought near <paramref name="near"/> launches from. The gate has to
     /// read that dock, not the faction's best: with the best, a level 1 dock built carriers as soon as
-    /// any other dock reached level 3.
-    /// </summary>
+    /// any other dock reached level 3.</summary>
     internal static int GetNavalDockLevel(FactionHQ? hq, GlobalPosition? near)
     {
         return TryGetNavalDock(hq, near, out _, out int level) ? level : 0;
@@ -638,8 +629,7 @@ internal sealed partial class CommanderEconomyService
     /// main battle tanks is not the price of one that turns out light carriers. The scale is the
     /// product's own <c>value</c> against <see cref="CommanderSettings.FactoryProductReferenceValue"/>,
     /// clamped, so the game's own ranking does the balancing and no price table goes stale - the same
-    /// reasoning as the structure catalogue's prices.
-    /// </summary>
+    /// reasoning as the structure catalogue's prices.</summary>
     internal static float GetFactoryBuildCost(UnitDefinition? production)
     {
         return production != null && CommanderPriceProfile.TryGetBuildingPrice(GetFactoryLabel(production), out float price)
@@ -702,8 +692,7 @@ internal sealed partial class CommanderEconomyService
 
     /// <summary>
     /// Aircraft and helicopter factories stop at level 2 (one upgrade, double output); ground
-    /// factories go to 3 like mines and docks.
-    /// </summary>
+    /// factories go to 3 like mines and docks.</summary>
     internal static int GetFactoryMaxLevel(Factory factory)
     {
         return factory.ProductionUnit is AircraftDefinition ? 2 : MaxLevel;
@@ -713,8 +702,7 @@ internal sealed partial class CommanderEconomyService
     /// Cost of taking a factory from <paramref name="level"/> to the next one. Each level adds one unit
     /// a cycle, as much as a second plant would, so a ground plant's upgrade costs one plant and pays
     /// back as fast as the plant did. Aircraft plants keep the rising ladder: their price times the
-    /// level they start from.
-    /// </summary>
+    /// level they start from.</summary>
     internal static float GetFactoryUpgradeCost(Factory factory, int level)
     {
         float buildCost = GetFactoryBuildCost(factory.ProductionUnit);
@@ -742,8 +730,7 @@ internal sealed partial class CommanderEconomyService
     /// One runnable check for the price ladder, run at plugin load next to the other self-checks
     /// because a Unity plugin has nowhere else to run a test. The two things that actually break
     /// the economy if a default is retuned badly: an upgrade that gets cheaper as it gets stronger,
-    /// and a factory nobody upgraded reporting anything other than its stock output of one.
-    /// </summary>
+    /// and a factory nobody upgraded reporting anything other than its stock output of one.</summary>
     internal static void SelfCheck()
     {
         for (int level = 1; level < MaxLevel; level++)
@@ -840,8 +827,7 @@ internal sealed partial class CommanderEconomyService
     /// itself - the same <c>MissionFaction.startingBalance</c> <c>FactionHQ.OnMissionLoad</c> copies.
     /// Never off the HQ's live fields: the treasury hold above raises the threshold all match, and
     /// by the enemy's first review it already read 2970 and 2760 on a mission authored at 1000,
-    /// which is what handed the enemy a triple head start.
-    /// </summary>
+    /// which is what handed the enemy a triple head start.</summary>
     internal static float GetAuthoredThreshold(FactionHQ hq)
     {
         return TryGetAuthoredBalance(hq, out float balance) ? balance : hq.excessFundsThreshold;
@@ -849,8 +835,7 @@ internal sealed partial class CommanderEconomyService
 
     /// <summary>
     /// Whether the loaded mission authors <paramref name="hq"/>'s faction at all. An authored 0 is a
-    /// real answer: reading it as "none" handed an enemy set to 0 the player's whole balance.
-    /// </summary>
+    /// real answer: reading it as "none" handed an enemy set to 0 the player's whole balance.</summary>
     internal static bool TryGetAuthoredBalance(FactionHQ hq, out float balance)
     {
         NuclearOption.SavedMission.Mission? mission = MissionManager.CurrentMission;
@@ -954,6 +939,7 @@ internal sealed partial class CommanderEconomyService
         }
 
         StatusText = $"{PendingBuildLabel()} placement cancelled.";
+        CommanderUiSounds.Say(CommanderUiSound.Cancel);
         PendingBuild = CommanderBuildKind.None;
         PendingStructure = null;
         preview.Hide();
@@ -971,6 +957,7 @@ internal sealed partial class CommanderEconomyService
         if (!CommanderGameAccess.TryRaycastWorldPosition(screenPosition, out GlobalPosition position))
         {
             StatusText = "No valid ground under the cursor.";
+            CommanderUiSounds.Say(CommanderUiSound.Denied);
             return true;
         }
 
@@ -995,6 +982,7 @@ internal sealed partial class CommanderEconomyService
                 placed, position, CommanderGameAccess.GetLocalHq(), out string blocked, kind == CommanderBuildKind.NavalDock, rotation))
         {
             StatusText = blocked;
+            CommanderUiSounds.Say(CommanderUiSound.Denied);
             return true;
         }
 
@@ -1015,6 +1003,7 @@ internal sealed partial class CommanderEconomyService
             PendingStructure = null;
             preview.Hide();
             StatusText = $"{label} could not be built.";
+            CommanderUiSounds.Say(CommanderUiSound.Denied);
             return true;
         }
 
@@ -1028,11 +1017,14 @@ internal sealed partial class CommanderEconomyService
             CommanderNetwork.Num(rotation.eulerAngles.y)))
         {
             StatusText = CommanderNetwork.HostHasMod ? $"{label}: blueprint placed." : CommanderNetwork.HostMissingReason;
+            CommanderUiSounds.Say(CommanderUiSound.Place);
             return true;
         }
 
+        CommanderUiSounds.Say(CommanderUiSound.Place);
         if (!CommitBuild(hq, kind, structure, production, position, rotation))
         {
+            CommanderUiSounds.Say(CommanderUiSound.Denied);
             PendingBuild = CommanderBuildKind.None;
             PendingStructure = null;
             preview.Hide();
@@ -1108,8 +1100,7 @@ internal sealed partial class CommanderEconomyService
 
     /// <summary>
     /// Tears a commander-built building down. There is no refund: the money went into the ground,
-    /// and a full refund would make a mine a free scouting tool.
-    /// </summary>
+    /// and a full refund would make a mine a free scouting tool.</summary>
     internal void Demolish(Unit? unit)
     {
         FactionHQ? hq = CommanderGameAccess.GetLocalHq();
@@ -1148,8 +1139,7 @@ internal sealed partial class CommanderEconomyService
     }
 
     /// <summary>
-    /// Stops the Basegame paying the mod's economy out to individual pilots' wallets.
-    /// </summary>
+    /// Stops the Basegame paying the mod's economy out to individual pilots' wallets.</summary>
     /// <remarks>
     /// <c>FactionHQ.DistributeFunds</c> runs every 30 s and hands each player
     /// <c>(factionFunds - excessFundsThreshold) * excessFundsDistributePercent</c> — a quarter of
@@ -1182,8 +1172,7 @@ internal sealed partial class CommanderEconomyService
     }
 
     /// <summary>
-    /// Files a newly built hangar or landing pad under the nearest airfield its faction holds.
-    /// </summary>
+    /// Files a newly built hangar or landing pad under the nearest airfield its faction holds.</summary>
     /// <remarks>
     /// The base game only calls <c>Airbase.AddBuilding</c> for mission-authored buildings. Unlinked, a
     /// built pad has a null <c>Hangar.parentAirbase</c>, so AIR COMMAND cannot filter by hangar, the
@@ -1230,8 +1219,7 @@ internal sealed partial class CommanderEconomyService
     /// <summary>
     /// Names the airframes a built pad will actually take. <c>Hangar.availableAircraft</c> is a
     /// serialized field on the prefab, i.e. asset data a decompile cannot read, so an empty list is
-    /// otherwise a pad that silently refuses everything.
-    /// </summary>
+    /// otherwise a pad that silently refuses everything.</summary>
     private static void LogHangarRoster(Building building, Airbase airbase)
     {
         Hangar[] hangars = building.GetComponentsInChildren<Hangar>(true);
@@ -1300,8 +1288,7 @@ internal sealed partial class CommanderEconomyService
     /// <summary>
     /// Champions: every AI commander gets a flat income on top of its buildings. A faction with no
     /// human player gets no mission <c>regularIncome</c> at all. Team Duel PvE pays only the
-    /// per-opponent share.
-    /// </summary>
+    /// per-opponent share.</summary>
     private static void PayChampionsStipend()
     {
         FactionHQ? localHq = CommanderGameAccess.GetLocalHq();
@@ -1395,8 +1382,7 @@ internal sealed partial class CommanderEconomyService
     /// <summary>
     /// Pays for one blueprint; repair vehicles do the building (CommanderEconomyServiceConstruction.cs).
     /// The host's own placement click and a guest's forwarded one both end here, so a guest builds
-    /// under exactly the host's rules and prices.
-    /// </summary>
+    /// under exactly the host's rules and prices.</summary>
     private bool CommitBuild(
         FactionHQ hq,
         CommanderBuildKind kind,
@@ -1487,8 +1473,7 @@ internal sealed partial class CommanderEconomyService
 
     /// <summary>
     /// Pays every faction's income buildings. <c>factionFunds</c> is a server SyncVar, so this is a no-op on a
-    /// pure multiplayer client — the host runs the economy for everyone.
-    /// </summary>
+    /// pure multiplayer client — the host runs the economy for everyone.</summary>
     /// <summary>Forgets a built building and removes it from the world. Host only.</summary>
     private bool Despawn(Unit unit)
     {
@@ -1501,7 +1486,7 @@ internal sealed partial class CommanderEconomyService
         depotLevels.Remove(unit);
         researchLabs.Remove(unit);
 
-        NetworkManagerNuclearOption? manager = NetworkManagerNuclearOption.i;
+        NetworkManagerNuclearOption? manager = CommanderGameAccess.NetworkManager;
         if (unit.Identity == null || manager?.ServerObjectManager == null)
         {
             return false;
@@ -1514,6 +1499,7 @@ internal sealed partial class CommanderEconomyService
         if (sceneObject && unit != null)
         {
             unit.gameObject.SetActive(false);
+            CommanderGameAccess.ForgetDeactivatedUnit(unit);
         }
 
         RefreshFriendlyLists();
@@ -1523,8 +1509,7 @@ internal sealed partial class CommanderEconomyService
     /// <summary>
     /// A destroyed building cannot be repaired (<c>CommanderEconomyPatches</c>) unless it is the
     /// starting depot, so the wreck stands for <see cref="BuiltWreckSeconds"/> and is then
-    /// despawned, which also frees the site. Host only, runs on the income tick.
-    /// </summary>
+    /// despawned, which also frees the site. Host only, runs on the income tick.</summary>
     private void RemoveBuiltWrecks()
     {
         FactionHQ? hq = CommanderGameAccess.GetLocalHq();
@@ -1640,8 +1625,7 @@ internal sealed partial class CommanderEconomyService
     /// <summary>
     /// The dock that gates naval purchases. It carries no game behaviour of its own — the prefab is
     /// scenery — so everything it does lives in <see cref="GetNavalDockLevel(FactionHQ)"/>, which
-    /// both the player's naval window and the enemy commander read before they buy a ship.
-    /// </summary>
+    /// both the player's naval window and the enemy commander read before they buy a ship.</summary>
     private Unit? SpawnNavalDock(FactionHQ hq, GlobalPosition position, bool randomRotation = false, Quaternion? facing = null)
     {
         Unit? dock = SpawnBuilding(
@@ -1666,8 +1650,7 @@ internal sealed partial class CommanderEconomyService
     /// Builds a working factory: the prefab carries the <see cref="Factory"/> component, and
     /// <c>SetFactory</c> is what registers the production cycle — the same call the game makes for
     /// a mission-authored factory. Its cadence cannot be changed afterwards, so the interval is
-    /// chosen here and the upgrades move batch size instead.
-    /// </summary>
+    /// chosen here and the upgrades move batch size instead.</summary>
     private Unit? SpawnFactory(
         FactionHQ hq,
         GlobalPosition position,
@@ -1694,20 +1677,18 @@ internal sealed partial class CommanderEconomyService
             return null;
         }
 
-        factory.SetFactory(production.jsonKey, FactoryProductionSeconds);
+        StartFactory(factory, production.jsonKey, FactoryProductionSeconds);
         return unit;
     }
 
     /// <summary>
     /// Spawns the building. The player's placements are unrotated so the ghost preview is exactly
     /// what lands; the enemy commander still scatters its rotations, because nobody is watching a
-    /// ghost for those.
-    /// </summary>
+    /// ghost for those.</summary>
     /// <summary>
     /// Spawns the building under <paramref name="displayName"/>. The player's placements are
     /// unrotated so the ghost preview is exactly what lands; the enemy commander still scatters
-    /// its rotations, because nobody is watching a ghost for those.
-    /// </summary>
+    /// its rotations, because nobody is watching a ghost for those.</summary>
     /// <remarks>
     /// The name is written twice on purpose. <c>UniqueName</c> is the id the game registers the
     /// unit under and the first thing <c>GetUnitLabel</c> reads, so it gets a numbered copy;
@@ -1825,7 +1806,7 @@ internal sealed partial class CommanderEconomyService
             CollectFactoryProducts(productionOptions, CommanderGameAccess.GetSupplyHq());
         }
 
-        Factory[] factories = Object.FindObjectsOfType<Factory>();
+        Factory[] factories = GetFactories();
         for (int i = 0; i < factories.Length; i++)
         {
             Factory factory = factories[i];
@@ -1869,8 +1850,7 @@ internal sealed partial class CommanderEconomyService
 
     /// <summary>
     /// Which hall a factory wears, by its price: a plant costing more than
-    /// <see cref="LargeFactoryMinCost"/> gets the wide shed, every cheaper one the tall vertical plant.
-    /// </summary>
+    /// <see cref="LargeFactoryMinCost"/> gets the wide shed, every cheaper one the tall vertical plant.</summary>
     private BuildingDefinition? ResolveFactoryDefinition(UnitDefinition? production)
     {
         if (production == null || GetFactoryBuildCost(production) > LargeFactoryMinCost)

@@ -62,12 +62,10 @@ internal sealed partial class CommanderSamSiteAnalyzerService
 
     private static string BuildMapKey(MapSettings settings)
     {
-        int prefix = settings.NetworkMap != null ? settings.NetworkMap.MapPrefix : 0;
         return string.Join(
             "|",
             Application.version,
             settings.name,
-            prefix,
             settings.MapSize.x.ToString("R", CultureInfo.CurrentCulture),
             settings.MapSize.y.ToString("R", CultureInfo.CurrentCulture),
             settings.GridSizeX,

@@ -24,7 +24,10 @@ internal sealed partial class CommanderOverlayUi : ICommanderActivate, ICommande
     private const float SupplyRowHeight = 92f;
     private const float StructureRowHeight = 64f;
     private const float HangarRowHeight = 62f;
-    private const float CargoRunRowHeight = 62f;
+    private const float CargoRunRowBaseHeight = 84f;
+
+    /// <summary>The selection bar's DROP ALT slider under an airdrop's SET LZ row.</summary>
+    private const float DropAltitudeRowHeight = 24f;
     private const float SlingRowHeight = 94f;
     private const float DepotRowHeight = 100f;
 
@@ -207,8 +210,7 @@ internal sealed partial class CommanderOverlayUi : ICommanderActivate, ICommande
 
     internal bool CommanderUiHidden => ScreenshotUiHidden;
 
-    internal bool ShowTacticalMapUi => CommanderFeatureGate.AdvancedFeaturesEnabled
-        && (showTacticalMap || airCommandUi.Visible)
+    internal bool ShowTacticalMapUi => (showTacticalMap || airCommandUi.Visible)
         && !ScreenshotUiHidden;
 
     private bool ScreenshotUiHidden => screenshotUiStage != 0;
@@ -559,7 +561,7 @@ internal sealed partial class CommanderOverlayUi : ICommanderActivate, ICommande
 
             if (pinnedWindowVisible)
             {
-                pinnedWindowRect = CommanderWindowScale.Window(PinnedWindowId, pinnedWindowRect, DrawPinnedWindow, "UNIT LIST");
+                pinnedWindowRect = CommanderWindowScale.Window(PinnedWindowId, pinnedWindowRect, DrawPinnedWindow, "UNIT LIST", silent: true);
             }
         }
 
@@ -568,7 +570,7 @@ internal sealed partial class CommanderOverlayUi : ICommanderActivate, ICommande
             string title = samSiteService.IsConstructionCore(selectionService.FocusedSelection)
                 ? "SAM SITE LOGISTICS"
                 : "UNIT SYSTEMS";
-            radarWindowRect = CommanderWindowScale.Window(RadarWindowId, radarWindowRect, DrawRadarWindow, title);
+            radarWindowRect = CommanderWindowScale.Window(RadarWindowId, radarWindowRect, DrawRadarWindow, title, silent: true);
         }
 
         if (showUnitListUi)
@@ -659,7 +661,7 @@ internal sealed partial class CommanderOverlayUi : ICommanderActivate, ICommande
 
     private void MaintainAllUiHidden()
     {
-        Canvas[] canvases = UnityEngine.Object.FindObjectsOfType<Canvas>();
+        Canvas[] canvases = UnityEngine.Object.FindObjectsByType<Canvas>(FindObjectsSortMode.None);
         for (int i = 0; i < canvases.Length; i++)
         {
             Canvas canvas = canvases[i];

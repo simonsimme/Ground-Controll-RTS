@@ -19,7 +19,8 @@ namespace GroundControlRts;
 /// The GC RTS Settings page of Customize Mission writes the same tags, onto the mission copy it is
 /// customising, exactly as the game's own tabs write their fields: the editor sets a map's values and
 /// Customize Mission changes them for one match. <c>CommanderSettings</c> asks <see cref="Override"/>
-/// first; a Ground Control map with no tag for an option plays the config's value, any other
+/// first; a Ground Control map with no tag for an option plays the config's value (Friendly AI Off
+/// is on there instead), any other
 /// mission the stock game's (<see cref="StockValue"/>).
 /// </remarks>
 internal static class CommanderMapSettings
@@ -145,12 +146,19 @@ internal static class CommanderMapSettings
     /// What an option with no tag means on a mission that is not a Ground Control map: the value
     /// that leaves the base game as it is, rather than the config's. Null
     /// on a Ground Control map, or for an option that changes nothing until RTS mode is used.
+    /// Friendly AI Off is the exception: on for every Ground Control map,
+    /// set here because existing config files hold the old default.
     /// </summary>
     internal static float? StockValue(Mission? mission, string prefix)
     {
-        if (mission == null || IsGroundControlMap(mission))
+        if (mission == null)
         {
             return null;
+        }
+
+        if (IsGroundControlMap(mission))
+        {
+            return prefix == FriendlyAiOffPrefix ? 1f : null;
         }
 
         return prefix is AiCommandersPrefix or HumanTeamsPrefix or FriendlyAiOffPrefix or BanVotePrefix

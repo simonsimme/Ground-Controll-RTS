@@ -104,6 +104,7 @@ internal sealed class CommanderNetwork : ICommanderTickPersistent
     private static string lastLoggedRequest = string.Empty;
     private static float lastLoggedRequestAt;
     private static float lastHostMessageAt;
+    private static float boundClientAt;
     private static bool hostQuietLogged;
     private static int nextPieceId;
 
@@ -127,7 +128,7 @@ internal sealed class CommanderNetwork : ICommanderTickPersistent
     {
         get
         {
-            NetworkManagerNuclearOption? manager = NetworkManagerNuclearOption.i;
+            NetworkManagerNuclearOption? manager = CommanderGameAccess.NetworkManager;
             return manager != null
                 && manager.Client != null
                 && manager.Client.Active
@@ -169,7 +170,7 @@ internal sealed class CommanderNetwork : ICommanderTickPersistent
     {
         get
         {
-            NetworkServer? server = NetworkManagerNuclearOption.i?.Server;
+            NetworkServer? server = CommanderGameAccess.NetworkManager?.Server;
             if (server == null || !server.Active)
             {
                 return false;
@@ -191,14 +192,20 @@ internal sealed class CommanderNetwork : ICommanderTickPersistent
     /// <summary>The host's game speed, for a guest's speed buttons: <c>Time.timeScale</c> is not networked.</summary>
     internal static float HostTimeScale { get; private set; } = 1f;
 
+    /// <summary>The host announces itself every <see cref="HelloIntervalSeconds"/>, so right after a join it
+    /// has not been heard yet: that is a wait, not a host without the mod.</summary>
     internal static string HostMissingReason => hostVersion.Length == 0
-        ? "Only the host can do that: the host is not running Ground Control."
+        ? IsAwaitingHello ? "Still connecting to the host's Ground Control. Try again in a few seconds."
+        : "Only the host can do that: the host is not running Ground Control."
         : $"Only the host can do that: the host runs a different build of Ground Control ({hostVersion}, you run {WireVersion}).";
+
+    private static bool IsAwaitingHello =>
+        Mathf.Min(Time.realtimeSinceStartup - boundClientAt, Time.timeSinceLevelLoad) < HelloIntervalSeconds * 3f;
 
     public void TickPersistent()
     {
         FlushDestinations();
-        NetworkManagerNuclearOption? manager = NetworkManagerNuclearOption.i;
+        NetworkManagerNuclearOption? manager = CommanderGameAccess.NetworkManager;
         if (!registered || manager == null)
         {
             return;
@@ -248,6 +255,7 @@ internal sealed class CommanderNetwork : ICommanderTickPersistent
         if (!ReferenceEquals(boundClient, client.MessageHandler))
         {
             boundClient = client.MessageHandler;
+            boundClientAt = Time.realtimeSinceStartup;
             boundClient.RegisterHandler<CommanderNetMessage>(OnGuestMessage, allowUnauthenticated: false);
         }
 
@@ -478,7 +486,7 @@ internal sealed class CommanderNetwork : ICommanderTickPersistent
     /// </summary>
     internal static void SendToFaction(FactionHQ hq, string verb, params string[] args)
     {
-        NetworkServer? server = NetworkManagerNuclearOption.i?.Server;
+        NetworkServer? server = CommanderGameAccess.NetworkManager?.Server;
         if (server == null || !server.Active)
         {
             return;
@@ -772,7 +780,7 @@ internal sealed class CommanderNetwork : ICommanderTickPersistent
     /// <summary>Sends one payload from a guest to the host, split if it is over the wire limit.</summary>
     private static void SendToHost(string text)
     {
-        NetworkClient? client = NetworkManagerNuclearOption.i?.Client;
+        NetworkClient? client = CommanderGameAccess.NetworkManager?.Client;
         if (client != null)
         {
             SendPieces(text, piece => client.Send(new CommanderNetMessage { Text = piece }));
@@ -1112,7 +1120,7 @@ internal sealed class CommanderNetwork : ICommanderTickPersistent
 
     private static FactionHQ? GetDedicatedStandIn()
     {
-        NetworkManagerNuclearOption? manager = NetworkManagerNuclearOption.i;
+        NetworkManagerNuclearOption? manager = CommanderGameAccess.NetworkManager;
         if (ActingHq != null || manager?.Server == null || !manager.Server.Active)
         {
             return null;

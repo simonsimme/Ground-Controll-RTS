@@ -35,12 +35,36 @@ internal sealed partial class CommanderEconomyService
         return GetResearchFactor(hq, CommanderTech.FuelBladders);
     }
 
+    /// <summary>Bulk Freight Contracts: what <paramref name="hq"/> pays for a transport run, airframe and cargo, against the list price.</summary>
+    internal static float TransportCostFactor(FactionHQ? hq)
+    {
+        return GetResearchFactor(hq, CommanderTech.BulkFreightContracts);
+    }
+
+    /// <summary>Insurance Policy: the share of a lost transport's value paid back, 0 without the tech.</summary>
+    internal static float InsuranceShare(FactionHQ? hq)
+    {
+        return GetResearchFactor(hq, CommanderTech.InsurancePolicy) - 1f;
+    }
+
+    /// <summary>Lighter Cargo: what a load in a bay or on a hook weighs against its own mass.</summary>
+    internal static float CargoMassFactor(FactionHQ? hq)
+    {
+        return GetResearchFactor(hq, CommanderTech.LighterCargo);
+    }
+
+    /// <summary>Lightweight Fuel: what a kilogram of aircraft fuel weighs.</summary>
+    internal static float FuelMassFactor(FactionHQ? hq)
+    {
+        return GetResearchFactor(hq, CommanderTech.LightweightFuel);
+    }
+
     /// <summary>
     /// Grows each transport's ammunition shelf to its own size times the tech. A transport first seen
     /// full is a new one, whose spawn paid for the bigger load, so the host fills the new room too; one
     /// that grows later gets the room empty, to be filled at a bunker.
     /// </summary>
-    private void RefreshTransportLoads()
+    private void PruneTransportLoads()
     {
         rearmerScratch.Clear();
         rearmerScratch.AddRange(grownRearmers.Keys);
@@ -51,10 +75,19 @@ internal sealed partial class CommanderEconomyService
                 grownRearmers.Remove(gone!);
             }
         }
+    }
 
-        foreach (Rearmer rearmer in Object.FindObjectsOfType<Rearmer>())
+    private void ApplyTransportLoads(Unit owner)
+    {
+        if (!IsSupplyTransport(owner))
         {
-            Unit unit = rearmer.Unit;
+            return;
+        }
+
+        owner.GetComponentsInChildren(true, rearmerParts);
+        foreach (Rearmer rearmer in rearmerParts)
+        {
+            Unit unit = rearmer.attachedUnit;
             if (!IsSupplyTransport(unit) || unit.disabled)
             {
                 continue;

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using NuclearOption.SavedMission;
 
 namespace GroundControlRts;
@@ -10,32 +10,19 @@ internal static class CommanderFeatureGate
     /// picker already lists every tag as a filter.</summary>
     internal const string MissionTag = "GC RTS";
 
-    private static readonly string[] SupportedMissionNames =
-    {
-        "Altercation",
-        "Carrier Duel",
-        "Confrontation",
-        "Domination",
-        "Escalation",
-        "Ground Control",
-        "Terminal Control",
-    };
-
     private static bool initialized;
     private static bool manuallyUnlocked;
 
     internal static string MissionName { get; private set; } = string.Empty;
 
-    internal static bool IsSupportedMission { get; private set; }
-
     /// <summary>A custom map made a Ground Control map in the editor. Off inside the editor itself,
     /// where nothing should be paying income or buying armies.</summary>
     internal static bool IsTaggedMission { get; private set; }
 
-    /// <summary>On for the listed missions, by hand, or on every mission once the host's AI
-    /// COMMANDERS setting reaches past the listed ones: the commander is an advanced service.</summary>
+    /// <summary>On in every mission. Off in the mission
+    /// editor, where nothing should be paying income or buying armies, unless unlocked by hand.</summary>
     internal static bool AdvancedFeaturesEnabled =>
-        IsSupportedMission || IsTaggedMission || manuallyUnlocked || CommanderEnemyCommanderService.CommandersEverywhere;
+        GameManager.gameState != GameState.Editor || manuallyUnlocked;
 
     internal static void RefreshMission()
     {
@@ -49,7 +36,6 @@ internal static class CommanderFeatureGate
         }
 
         MissionName = currentName;
-        IsSupportedMission = IsSupportedName(currentName);
         manuallyUnlocked = false;
         initialized = true;
     }
@@ -62,7 +48,6 @@ internal static class CommanderFeatureGate
     internal static void ResetSession()
     {
         MissionName = string.Empty;
-        IsSupportedMission = false;
         IsTaggedMission = false;
         manuallyUnlocked = false;
         initialized = false;
@@ -76,18 +61,5 @@ internal static class CommanderFeatureGate
     internal static void SetTag(Mission mission, bool on)
     {
         CommanderMapSettings.SetTag(mission, MissionTag, on);
-    }
-
-    private static bool IsSupportedName(string name)
-    {
-        for (int i = 0; i < SupportedMissionNames.Length; i++)
-        {
-            if (name.IndexOf(SupportedMissionNames[i], StringComparison.OrdinalIgnoreCase) >= 0)
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 }

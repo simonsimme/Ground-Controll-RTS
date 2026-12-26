@@ -1,18 +1,24 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net472</TargetFramework>
+    <!-- Unity 6's engine modules are built against netstandard 2.1 and take ReadOnlySpan overloads,
+         neither of which net472's reference assemblies have (CS1705, CS0518). The game runs Mono,
+         which loads a netstandard 2.1 library as it is. -->
+    <TargetFramework>netstandard2.1</TargetFramework>
     <LangVersion>latest</LangVersion>
     <Nullable>enable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <AssemblyName>GroundControlRts</AssemblyName>
     <RootNamespace>GroundControlRts</RootNamespace>
-    <Version>1.0.0.5</Version>
-    <AssemblyVersion>1.0.0.5</AssemblyVersion>
-    <FileVersion>1.0.0.5</FileVersion>
-    <InformationalVersion>1.0.0.5</InformationalVersion>
+    <Version>1.0.0.7</Version>
+    <AssemblyVersion>1.0.0.7</AssemblyVersion>
+    <FileVersion>1.0.0.7</FileVersion>
+    <InformationalVersion>1.0.0.7</InformationalVersion>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <!-- The SDK would otherwise stamp the git remote into the .pdb as a source link. -->
     <EnableSourceLink>false</EnableSourceLink>
+    <!-- Suggestions that only apply because netstandard 2.1 has span, range and char overloads
+         net472 did not: switching the whole codebase to them is churn, not a fix. -->
+    <NoWarn>$(NoWarn);CA1307;CA1846;CA1847;CA1865;CA2249;IDE0056;IDE0057</NoWarn>
   </PropertyGroup>
 
   <PropertyGroup>
@@ -29,9 +35,12 @@
     <PackageReference Include="Microsoft.Unity.Analyzers" Version="1.19.0" PrivateAssets="all" />
   </ItemGroup>
 
-  <!-- The public build: dotnet build -c Release -p:NoLogs=true. Compiles out every Ground Control
-       log line (Core/CommanderLog.cs). Same output path and install. No debug info either: it
-       writes this machine's folder path into the DLL. -->
+  <!-- Every Ground Control log line (Core/CommanderLog.cs) is compiled out unless you ask for them:
+       dotnet build -c Release -p:NoLogs=false. Same output path and install. No debug info without
+       them either: it writes this machine's folder path into the DLL. -->
+  <PropertyGroup>
+    <NoLogs Condition="'$(NoLogs)' == ''">true</NoLogs>
+  </PropertyGroup>
   <PropertyGroup Condition="'$(NoLogs)' != 'true'">
     <DefineConstants>$(DefineConstants);GC_LOGS</DefineConstants>
   </PropertyGroup>

@@ -1,6 +1,5 @@
 ﻿using System.Collections.Generic;
 using HarmonyLib;
-using UnityEngine;
 
 namespace GroundControlRts;
 
@@ -70,7 +69,7 @@ internal sealed partial class CommanderEconomyService
     /// speed, so the thrust goes up by the square of the speed factor. A propulsion with no thrust
     /// is a wrecked engine and stays wrecked.
     /// </summary>
-    private void RefreshShipSpeeds()
+    private void PruneShipSpeeds()
     {
         propulsionScratch.Clear();
         propulsionScratch.AddRange(boostedPropulsion.Keys);
@@ -81,8 +80,12 @@ internal sealed partial class CommanderEconomyService
                 boostedPropulsion.Remove(gone!);
             }
         }
+    }
 
-        foreach (ShipPropulsion propulsion in Object.FindObjectsOfType<ShipPropulsion>())
+    private void ApplyShipSpeed(Ship owner)
+    {
+        owner.GetComponentsInChildren(true, propulsionParts);
+        foreach (ShipPropulsion propulsion in propulsionParts)
         {
             Ship ship = PropulsionShipRef(propulsion);
             if (ship == null || ship.disabled || PropulsionThrustRef(propulsion) == 0f)
@@ -112,7 +115,7 @@ internal sealed partial class CommanderEconomyService
     /// eyes both find them by line of sight out to visibility times the detector's magnification,
     /// so this one factor hides them from both.
     /// </summary>
-    private void RefreshShipVisibility()
+    private void PruneShipVisibility()
     {
         shipScratch.Clear();
         shipScratch.AddRange(shadowShips.Keys);
@@ -123,23 +126,23 @@ internal sealed partial class CommanderEconomyService
                 shadowShips.Remove(gone!);
             }
         }
+    }
 
-        foreach (Ship ship in Object.FindObjectsOfType<Ship>())
+    private void ApplyShipVisibility(Ship ship)
+    {
+        if (ship.definition == null)
         {
-            if (ship.definition == null)
-            {
-                continue;
-            }
-
-            float now = ShadowFleetFactor(ship.NetworkHQ);
-            float was = shadowShips.TryGetValue(ship, out float applied) ? applied : 1f;
-            if (now == was)
-            {
-                continue;
-            }
-
-            shadowShips[ship] = now;
-            ship.ModifyVisibility(ship.definition.visibleRange * (now - was));
+            return;
         }
+
+        float now = ShadowFleetFactor(ship.NetworkHQ);
+        float was = shadowShips.TryGetValue(ship, out float applied) ? applied : 1f;
+        if (now == was)
+        {
+            return;
+        }
+
+        shadowShips[ship] = now;
+        ship.ModifyVisibility(ship.definition.visibleRange * (now - was));
     }
 }

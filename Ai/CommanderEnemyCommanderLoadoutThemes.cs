@@ -59,7 +59,7 @@ internal sealed partial class CommanderEnemyCommanderService
         for (int i = 0; i < LoadoutThemes.Length; i++)
         {
             LoadoutTheme theme = LoadoutThemes[i];
-            if ((!bombing && !theme.Convoy) || !theme.Fits(definition) || (theme.Nuclear && !MissionManager.AllowTactical())
+            if ((!bombing && !theme.Convoy) || !theme.Fits(definition) || (theme.Nuclear && !CommanderEscalationPatches.IsCleared(hq, strategic: theme.Store == "PILEDRIVER"))
                 || (theme.Nuclear && theme.Store == "PILEDRIVER" && Random.value >= NuclearPiledriverShare))
             {
                 continue;
@@ -107,7 +107,7 @@ internal sealed partial class CommanderEnemyCommanderService
         Loadout loadout = new();
         for (int i = 0; i < sets.Length; i++)
         {
-            loadout.weapons.Add(null!);
+            loadout.AddWeapon(null);
         }
 
         int warheads = theme.Nuclear ? hq.GetWarheadAvailableForAI() : 0;
@@ -124,7 +124,8 @@ internal sealed partial class CommanderEnemyCommanderService
                     WeaponMount option = options[m];
                     int rounds = option?.info != null ? sets[i].hardpoints.Count * option.ammo : 0;
                     if (option?.info != null && option.info.nuclear && rounds <= warheads
-                        && WeaponChecker.MountAllowedHQ(option, hq) && IsThemeStore(option, theme))
+                        && WeaponChecker.MountAllowedHQ(option, hq) && IsThemeStore(option, theme)
+                        && CommanderEscalationPatches.IsNuclearCleared(hq, option.info, strategic: theme.Store == "PILEDRIVER"))
                     {
                         pick = option;
                         warheads -= rounds;
@@ -148,10 +149,10 @@ internal sealed partial class CommanderEnemyCommanderService
                 continue;
             }
 
-            loadout.weapons[i] = pick;
+            loadout.SetWeapon(i, pick);
             if (sets[i].BlockedByOtherHardpoint(loadout))
             {
-                loadout.weapons[i] = null!;
+                loadout.SetWeapon(i, null);
             }
             else
             {
@@ -179,13 +180,13 @@ internal sealed partial class CommanderEnemyCommanderService
             string? name = null;
             for (int i = 0; i < sets.Length; i++)
             {
-                if (loadout.weapons[i] != null)
+                if (loadout.WeaponAt(i) != null)
                 {
                     continue;
                 }
 
                 WeaponChecker.GetAvailableWeaponsNonAlloc(null!, sets[i], airbase, hq, allowEmpty: false, LegalMounts);
-                for (int m = 0; m < LegalMounts.Count && loadout.weapons[i] == null; m++)
+                for (int m = 0; m < LegalMounts.Count && loadout.WeaponAt(i) == null; m++)
                 {
                     WeaponMount mount = LegalMounts[m];
                     if (mount?.info == null || mount.info.nuclear || !MountKey(mount).Contains(store))
@@ -193,10 +194,10 @@ internal sealed partial class CommanderEnemyCommanderService
                         continue;
                     }
 
-                    loadout.weapons[i] = mount;
+                    loadout.SetWeapon(i, mount);
                     if (sets[i].BlockedByOtherHardpoint(loadout))
                     {
-                        loadout.weapons[i] = null!;
+                        loadout.SetWeapon(i, null);
                     }
                     else
                     {

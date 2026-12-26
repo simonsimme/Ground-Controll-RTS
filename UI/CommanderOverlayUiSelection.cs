@@ -55,8 +55,35 @@ internal sealed partial class CommanderOverlayUi
         && selectionService.SelectedUnits.Count == 1
         && CommanderSlingLiftService.CanLift(selectionService.FocusedSelection);
 
-    /// <summary>True when the selection holds an aircraft of ours, which gets the altitude slider.</summary>
-    internal bool HasAltitudeRow => CommanderFeatureGate.AdvancedFeaturesEnabled && moveService.HasSelectedAircraft;
+    /// <summary>
+    /// True when the selection holds an aircraft of ours, which gets the altitude slider, or the
+    /// player's own aircraft while the autopilot flies it for the Commander view (any tier).
+    /// </summary>
+    internal bool HasAltitudeRow => (CommanderFeatureGate.AdvancedFeaturesEnabled && moveService.HasSelectedAircraft)
+        || IsOwnHeldAircraftSelected;
+
+    internal bool IsOwnHeldAircraftSelected
+    {
+        get
+        {
+            Aircraft? own = CommanderFlightHold.HeldAircraft;
+            if (own == null)
+            {
+                return false;
+            }
+
+            IReadOnlyList<Unit> selected = selectionService.SelectedUnits;
+            for (int i = 0; i < selected.Count; i++)
+            {
+                if (selected[i] == own)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+    }
 
     internal float LoadoutHeight =>
         loadoutRows.Count > 0 ? ((loadoutRows.Count + 1) / 2 * LoadoutRowHeight) + 4f : 0f;
@@ -70,6 +97,13 @@ internal sealed partial class CommanderOverlayUi
     /// docked while it grows or shrinks. Its layout stays in unscaled units; hit tests go through
     /// <see cref="ToSelectionSpace"/>.
     /// </summary>
+    /// <summary>The cargo row, plus the drop plan editor for an aeroplane that airdrops.</summary>
+    private float CargoRunRowHeight => CargoRunRowBaseHeight
+        + (supplyHeliService.GetCargoRunDropAltitude(selectionService.FocusedSelection) >= 0f ? DropAltitudeRowHeight : 0f)
+        + (supplyHeliService.UsesDropPlan(selectionService.FocusedSelection)
+            ? CommanderSupplyHeliUi.GetDropPlanHeight(supplyHeliService, selectionBarRect.width - 28f) + 4f
+            : 0f);
+
     private Vector2 SelectionPivot => new((selectionPortraitRect.x + selectionBarRect.xMax) * 0.5f, selectionBarRect.yMax);
 
     /// <summary>Top of the per-unit detail block: below the header, below the loadout rows.</summary>
@@ -441,7 +475,7 @@ internal sealed partial class CommanderOverlayUi
         if (selectionHelpVisible)
         {
             // Grows upward to fit, above the MORE row when that is open.
-            const string help = "Hover any button to see what it does; MORE holds the less-used orders. The type chips narrow a mixed selection to one type; hold the add-selection key to drop that type instead. What else shows here depends on what you select: a supply depot shows its fuel and ammunition with BUY buttons, a building you put up shows its level, UPGRADE and DESTROY, a hangar or landing pad shows SPAWN AIRCRAFT HERE, a vehicle depot shows SET RALLY POINT (click it, then click where new units should gather), an aircraft shows its ALTITUDE slider, a cargo aircraft shows SET LZ and LAND / FLY-BY, and a helicopter with the cargo hook shows SLING LIFT.";
+            const string help = "Hover any button to see what it does; MORE holds the less-used orders. The type chips narrow a mixed selection to one type; hold the add-selection key to drop that type instead. What else shows here depends on what you select: a supply depot shows its fuel and ammunition with BUY buttons, a building you put up shows its level, UPGRADE and DESTROY, a hangar or landing pad shows SPAWN AIRCRAFT HERE, a vehicle depot shows SET RALLY POINT (click it, then click where new units should gather), an aircraft shows its ALTITUDE slider, a cargo aircraft shows SET LZ and LAND / FLY-BY / ROPE, and a helicopter with the cargo hook shows SLING LIFT.";
             float height = CommanderUiTheme.Label.CalcHeight(new GUIContent(help), selectionBarRect.width - 20f) + 16f;
             float bottom = selectionMoreVisible ? selectionMoreRect.y : selectionBarRect.y;
             selectionHelpRect = new Rect(selectionBarRect.x, bottom - height - 8f, selectionBarRect.width, height);
@@ -646,15 +680,15 @@ internal sealed partial class CommanderOverlayUi
     /// </summary>
     private void DrawAltitudeRow()
     {
-        CommanderAirCommandService? air = CommanderAirCommandService.Instance;
-        if (!HasAltitudeRow || air == null)
+        if (!HasAltitudeRow)
         {
             return;
         }
 
+        CommanderAirCommandService? air = CommanderFeatureGate.AdvancedFeaturesEnabled ? CommanderAirCommandService.Instance : null;
         IReadOnlyList<Unit> selected = selectionService.SelectedUnits;
         Aircraft? lead = null;
-        for (int i = 0; lead == null && i < selected.Count; i++)
+        for (int i = 0; air != null && lead == null && i < selected.Count; i++)
         {
             if (selected[i] is Aircraft aircraft && CommanderAirCommandService.IsTaskableAircraft(aircraft))
             {
@@ -662,7 +696,8 @@ internal sealed partial class CommanderOverlayUi
             }
         }
 
-        if (lead == null)
+        bool own = IsOwnHeldAircraftSelected;
+        if (lead == null && !own)
         {
             return;
         }
@@ -672,10 +707,10 @@ internal sealed partial class CommanderOverlayUi
         float x = selectionBarRect.x + 14f;
         float width = selectionBarRect.width - 28f;
         float y = selectionBarRect.yMax - 62f;
-        float altitude = air.GetMissionAltitude(lead);
+        float altitude = lead != null ? air!.GetMissionAltitude(lead) : CommanderFlightHold.OrderedAltitude;
         GUI.Label(
             new Rect(x, y, labelWidth, 20f),
-            new GUIContent("ALTITUDE", "The height to cruise at, from LOW LEVEL up. AUTO leaves it to the game. Drag to change it at any time; it applies at once."),
+            new GUIContent("ALTITUDE", "The height to cruise at, from LOW LEVEL up. AUTO leaves it to the game, or for your own aircraft holds the height you left the cockpit at. Drag to change it at any time; it applies at once."),
             CommanderUiTheme.MutedLabel);
         float delta = CommanderAirCommandUi.AltitudeSlider(
             new Rect(x + labelWidth, y + 4f, width - labelWidth - valueWidth - 6f, 12f),
@@ -690,7 +725,12 @@ internal sealed partial class CommanderOverlayUi
         }
 
         float picked = CommanderAirCommandService.StepAltitude(altitude, delta);
-        for (int i = 0; i < selected.Count; i++)
+        if (own)
+        {
+            CommanderFlightHold.OrderedAltitude = picked;
+        }
+
+        for (int i = 0; air != null && i < selected.Count; i++)
         {
             if (selected[i] is Aircraft aircraft && CommanderAirCommandService.IsTaskableAircraft(aircraft))
             {
@@ -989,6 +1029,9 @@ internal sealed partial class CommanderOverlayUi
 
                     fuelText += $"   FLARE : {flares}";
                 }
+
+                // Global y is height above sea level; local y wanders with the floating origin.
+                fuelText += $"   ALT {aircraft.GlobalPosition().y:0}   SPD {aircraft.speed * 3.6f:0}";
             }
             else if (IsReloading(focused))
             {
@@ -1050,6 +1093,13 @@ internal sealed partial class CommanderOverlayUi
             // the readout to one row per weapon type instead of one row per pylon. Capped at full
             // because a Laser keeps a serialized ammo of 1000 against a GetFullAmmo of 1.
             string name = GetWeaponName(info);
+
+            // The C-75's JATO and JAL rows read alike; say which way each pushes.
+            if (info.jato && focused is Aircraft boosted)
+            {
+                name += CommanderAirCommandService.PushesForward(boosted, station) ? " (FORWARD)" : " (BACKWARD)";
+            }
+
             int index = loadoutNames.IndexOf(name);
             if (index < 0)
             {
@@ -1185,7 +1235,7 @@ internal sealed partial class CommanderOverlayUi
             if (hasFire
                 && GUI.RepeatButton(
                     new Rect(x + columnWidth - fireWidth, rowY + 1f, fireWidth, LoadoutRowHeight - 2f),
-                    new GUIContent("FIRE", "Fires this weapon now: at the unit's current target, or the nearest enemy it can reach. Hold it down to keep firing until this weapon is empty. An aircraft given several targets puts one round on each of them. A bomb drops on the target it was sent at, or on whatever is below. A scouting pod is sent wherever the unit is looking, in range or not."),
+                    new GUIContent("FIRE", "Fires this weapon now: at the unit's current target, or the nearest enemy it can reach. Hold it down to keep firing until this weapon is empty. An aircraft given several targets puts one round on each of them. A bomb drops on the target it was sent at, or on whatever is below. A scouting pod is sent wherever the unit is looking, in range or not. Takeoff boosters light one slot per press, forward first; hold to use them up one by one."),
                     CommanderUiTheme.Button))
             {
                 float now = Time.realtimeSinceStartup;
@@ -1434,14 +1484,20 @@ internal sealed partial class CommanderOverlayUi
         float width = selectionBarRect.width - 28f;
         float half = (width - 8f) * 0.5f;
 
+        CommanderUiTheme.FitLabel(new Rect(x, y, width, 22f), supplyHeliService.GetCargoAboardLabel(unit), CommanderUiTheme.Label);
+        y += 22f;
         GUI.Label(new Rect(x, y, width, 22f), supplyHeliService.GetCargoRunLabel(unit), CommanderUiTheme.MutedLabel);
         y += 24f;
 
         bool oldEnabled = GUI.enabled;
         bool armed = supplyHeliService.AwaitingLzSelection;
+        bool plan = supplyHeliService.UsesDropPlan(unit);
+        string armedLabel = !plan || supplyHeliService.PlanClicksNeeded == 1
+            ? "CLICK THE NEW LZ"
+            : $"CLICK DROP {supplyHeliService.PlanClicks.Count + 1} OF {supplyHeliService.PlanClicksNeeded}";
         if (GUI.Button(
             new Rect(x, y, half, 32f),
-            armed ? "CLICK THE NEW LZ" : "SET LZ",
+            armed ? armedLabel : "SET LZ",
             armed ? CommanderUiTheme.SelectedButton : CommanderUiTheme.PrimaryButton))
         {
             if (armed)
@@ -1454,22 +1510,55 @@ internal sealed partial class CommanderOverlayUi
             }
         }
 
-        // A fixed-wing transport has no landing option at all, so the toggle says so rather than
-        // offering a choice that would be refused.
+        // An aeroplane lands at the held field nearest the LZ, a helicopter on the LZ itself.
         bool canLand = CommanderSupplyHeliService.CargoRunCanLand(unit);
         bool airdrop = supplyHeliService.CargoRunIsAirdrop(unit);
 
         // Land or fly by belongs to a run, so with no LZ yet the button waits for SET LZ.
-        GUI.enabled = oldEnabled && canLand && supplyHeliService.IsCargoRunAircraft(unit);
+        GUI.enabled = oldEnabled && supplyHeliService.IsCargoRunAircraft(unit);
         if (GUI.Button(
             new Rect(x + half + 8f, y, half, 32f),
-            !canLand ? "FLY-BY ONLY" : airdrop ? "FLY-BY DROP" : "LAND AT LZ",
+            airdrop ? (canLand ? "FLY-BY DROP" : "AIRDROP") : CommanderSupplyHeliService.CarriesBoat(unit) ? "BOAT LAUNCH" : supplyHeliService.CargoRunRopes(unit) ? "ROPE DOWN" : (canLand ? "LAND AT LZ" : "LAND AT AIRFIELD"),
             airdrop ? CommanderUiTheme.SelectedButton : CommanderUiTheme.Button))
         {
             supplyHeliService.ToggleCargoRunDelivery(unit);
         }
 
         GUI.enabled = oldEnabled;
+        y += 36f;
+
+        // The height it drops from, changed in flight; the run-in picks it up on its next tick.
+        float dropAltitude = supplyHeliService.GetCargoRunDropAltitude(unit);
+        if (dropAltitude >= 0f)
+        {
+            const float labelWidth = 70f;
+            const float valueWidth = 80f;
+            GUI.Label(
+                new Rect(x, y, labelWidth, 20f),
+                new GUIContent("DROP ALT", "The height it climbs or descends to on the run in to the drop, then back to the height it was cruising at. CRUISE: it drops from its cruise height."),
+                CommanderUiTheme.MutedLabel);
+            float picked = Mathf.Max(0f, CommanderAirCommandService.AltitudeAt(GUI.HorizontalSlider(
+                new Rect(x + labelWidth, y + 4f, width - labelWidth - valueWidth - 6f, 12f),
+                CommanderAirCommandService.AltitudeSliderPosition(dropAltitude),
+                0f,
+                1f)));
+            CommanderUiTheme.FitLabel(
+                new Rect(x + width - valueWidth, y, valueWidth, 20f),
+                picked <= 0f ? "CRUISE" : $"{picked:0} m",
+                CommanderUiTheme.MutedLabel);
+            if (picked != dropAltitude)
+            {
+                supplyHeliService.SetCargoRunDropAltitude(unit, picked);
+            }
+
+            y += DropAltitudeRowHeight;
+        }
+
+        // The plan the next SET LZ takes: a click per point once it is armed.
+        if (plan)
+        {
+            CommanderSupplyHeliUi.DrawDropPlan(x, y, width, supplyHeliService, CommanderSupplyHeliService.CountCargoAboard(unit));
+        }
     }
 
     /// <summary>SLING LIFT for a helicopter with the cargo hook: pick a vehicle, then where it goes.</summary>

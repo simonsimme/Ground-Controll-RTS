@@ -71,6 +71,7 @@ internal static class CommanderNotice
     {
         text = message.ToUpperInvariant();
         good = isGood;
+        CommanderUiSounds.Say(isGood ? CommanderUiSound.Ready : CommanderUiSound.Denied);
         until = Time.unscaledTime + (isGood ? DurationSeconds * 1.5f : DurationSeconds);
     }
 }

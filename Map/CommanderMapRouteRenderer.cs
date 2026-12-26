@@ -116,7 +116,7 @@ internal sealed class CommanderMapRouteRenderer : ICommanderTickActive, ICommand
                 return;
             }
         }
-        else if (!moveService.TryGetOrder(unit, out waypoints, out index, out attackTarget))
+        else if (!moveService.TryGetDrawnOrder(unit, out waypoints, out index, out attackTarget))
         {
             return;
         }

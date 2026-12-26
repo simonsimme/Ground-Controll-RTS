@@ -6,8 +6,7 @@ namespace GroundControlRts;
 /// <summary>
 /// Construction: the player's build click no longer spawns the building. It pays for a blueprint,
 /// every free repair vehicle the faction owns drives out and parks round it, and the building rises
-/// out of the ground while they work. More builders on site is a faster build.
-/// </summary>
+/// out of the ground while they work. More builders on site is a faster build.</summary>
 /// <remarks>
 /// What rises is the preview's <c>Graphics.DrawMesh</c> of the prefab, and the real unit is
 /// only spawned at 100 %. Spawning it early and sinking it would mean a half-built SAM site that can
@@ -69,6 +68,11 @@ internal sealed partial class CommanderEconomyService
     /// <summary>Width of the building <see cref="CommanderSettings.ConstructionSeconds"/> is timed for.</summary>
     private const float ConstructionReferenceMeters = 20f;
 
+    /// <summary>
+    /// AI builders that were let go as stuck once: their next job is driven by road. A straight line
+    /// over the ground (<see cref="AiBuilderOffRoadMeters"/>) is what wedges them on a hillside or a tree line.</summary>
+    private static readonly HashSet<Unit> RoadOnlyBuilders = new();
+
     /// <summary>A guest's vehicles on a move order of the guest's, which the host cannot see: left
     /// alone until they reach their destination, as a host's own order leaves them.</summary>
     private static readonly HashSet<Unit> GuestMoved = new();
@@ -78,8 +82,10 @@ internal sealed partial class CommanderEconomyService
     private readonly Dictionary<Unit, ConstructionSite> pulledHelperScratch = new();
     private readonly List<GhostedBuilder> ghostedBuilders = new();
 
-    /// <summary>Where each AI builder short of its blueprint last moved, and when.</summary>
-    private readonly Dictionary<Unit, (GlobalPosition Position, float Since)> builderProgress = new();
+    /// <summary>Last place each AI builder on its way to a blueprint was seen moving, and which blueprint
+    /// it was on then. Keyed by the job too: an idle builder's old record, parked for 30 s, read as
+    /// stuck on the first check of its next job, the second it was given.</summary>
+    private readonly Dictionary<Unit, (GlobalPosition Position, float Since, ConstructionSite Site)> builderProgress = new();
 
     /// <summary>AI builders let go for being stuck, and until when nothing sends them anywhere.</summary>
     private readonly Dictionary<Unit, float> builderResting = new();
@@ -123,8 +129,7 @@ internal sealed partial class CommanderEconomyService
     /// <summary>
     /// <paramref name="hq"/>'s blueprints of <paramref name="kind"/> (any kind when null). The enemy
     /// ladder counts a blueprint as already built, which is what lets it have one going up at every
-    /// base at once without queueing the same rung twice.
-    /// </summary>
+    /// base at once without queueing the same rung twice.</summary>
     internal static int CountBlueprints(FactionHQ hq, CommanderBuildKind? kind = null)
     {
         CommanderEconomyService? service = Instance;
@@ -193,8 +198,7 @@ internal sealed partial class CommanderEconomyService
     /// <summary>
     /// Sends a builder that something else stopped back to its blueprint. A cargo run hands its
     /// vehicle over stopped and on hold, and <see cref="ReviewBuilders"/> never re-sends one already
-    /// on a site's list: a Jackknife flown in beside its blueprint stood still on the LZ.
-    /// </summary>
+    /// on a site's list: a Jackknife flown in beside its blueprint stood still on the LZ.</summary>
     internal static void ResumeBuilder(Unit unit)
     {
         CommanderEconomyService? service = Instance;
@@ -211,12 +215,10 @@ internal sealed partial class CommanderEconomyService
     /// <summary>
     /// The faction has blueprints and not one builder on any of them. A second blueprint queued
     /// behind one that is going up has no builders either, but that one is waiting its turn, not
-    /// stuck — which is why this asks about the faction, not about each site.
-    /// </summary>
+    /// stuck — which is why this asks about the faction, not about each site.</summary>
     /// <summary>
     /// Seconds one builder takes to put up <paramref name="definition"/>: the 20 m time scaled by the
-    /// footprint's side (the square root of its area), so a hangar takes a few times a radar station.
-    /// </summary>
+    /// footprint's side (the square root of its area), so a hangar takes a few times a radar station.</summary>
     internal float GetBuildSeconds(BuildingDefinition definition)
     {
         Vector3 half = preview.GetFootprint(definition);
@@ -262,11 +264,11 @@ internal sealed partial class CommanderEconomyService
     }
 
     /// <summary>
-    /// A right-click on a blueprint with nothing but repair vehicles selected: those build it. It is
+    /// A right-click on a blueprint with repair vehicles in the selection: those build it, the rest
+    /// get no order. It is
     /// the only way to send builders beyond <see cref="AutoBuildRangeMeters"/>, and it replaces a
     /// plain move order that parked the vehicle on the slab, stopped it being a builder, and so made
-    /// it the thing blocking the building from spawning.
-    /// </summary>
+    /// it the thing blocking the building from spawning.</summary>
     internal bool TryAssignBuilders(IReadOnlyList<Unit> units, GlobalPosition point, bool append = false)
     {
         if (units.Count == 0 || constructionSites.Count == 0)
@@ -274,15 +276,30 @@ internal sealed partial class CommanderEconomyService
             return false;
         }
 
-        CommanderRepairService? repair = CommanderRepairService.Instance;
+        if (CommanderRepairService.Instance == null)
+        {
+            return false;
+        }
+
+        // Whichever selected vehicles can build take the order. Requiring every one of them to be a
+        // live repair vehicle turned a multi-builder click into a move order whenever anything else
+        // was in the selection.
+        List<Unit> builders = new();
         for (int i = 0; i < units.Count; i++)
         {
             Unit unit = units[i];
-            if (unit is not GroundVehicle || unit.disabled || repair == null || !CommanderRepairService.IsRepairUnit(unit))
+            if (unit is GroundVehicle && !unit.disabled && CommanderRepairService.IsRepairUnit(unit))
             {
-                return false;
+                builders.Add(unit);
             }
         }
+
+        if (builders.Count == 0)
+        {
+            return false;
+        }
+
+        units = builders;
 
         // Only this commander's own blueprints: a multiplayer guest's sit in the same list.
         ConstructionSite? site = FindSiteAt(point, CommanderGameAccess.GetLocalHq());
@@ -386,14 +403,14 @@ internal sealed partial class CommanderEconomyService
             return false;
         }
 
+        CommanderUiSounds.Say(CommanderUiSound.Cancel);
         CancelBlueprint(site);
         return true;
     }
 
     /// <summary>
     /// Takes a mis-placed blueprint back at its full price, however far along it is: nothing spawns
-    /// before 100 %, so an unfinished blueprint has paid out nothing and cancelling it gains nothing.
-    /// </summary>
+    /// before 100 %, so an unfinished blueprint has paid out nothing and cancelling it gains nothing.</summary>
     internal void CancelBlueprint(ConstructionSite site)
     {
         // A guest's list is the host's picture of it (ApplyBlueprints), and only the host can refund.
@@ -425,8 +442,7 @@ internal sealed partial class CommanderEconomyService
     /// sited from, and nothing else ever cancels one: when that base changes hands the loser's
     /// builders kept driving into the winner's base to work on it, and it kept blocking the winner's
     /// own placements there. Same rule as the building hand-over: within the build radius, unless its
-    /// owner still holds a nearer base.
-    /// </summary>
+    /// owner still holds a nearer base.</summary>
     internal void DropBlueprintsOnCapture(Airbase airbase, Vector3 center, float radiusSq, FactionHQ winner)
     {
         CommanderRepairService? repair = CommanderRepairService.Instance;
@@ -465,8 +481,7 @@ internal sealed partial class CommanderEconomyService
     /// <summary>
     /// An AI blueprint whose builder is further off than it can drive: <see cref="DockAirliftMeters"/>
     /// for a dock, <see cref="AiBuilderDriveMeters"/> for anything else (shores and other islands may
-    /// have no road). The enemy's airlift flies the builder there instead.
-    /// </summary>
+    /// have no road). The enemy's airlift flies the builder there instead.</summary>
     internal bool TryGetStrandedBuilder(FactionHQ hq, out GlobalPosition site, out Unit builder)
     {
         for (int s = 0; s < constructionSites.Count; s++)
@@ -505,8 +520,7 @@ internal sealed partial class CommanderEconomyService
     /// <summary>
     /// Repair vehicles with nothing better to do. A paid crew is on its way to the building it was
     /// hired for, a SAM-site Jacknife belongs to its site, and anything under a player order or the
-    /// Hold Position stance is where the player wants it.
-    /// </summary>
+    /// Hold Position stance is where the player wants it.</summary>
     private static void CollectIdleBuilders(FactionHQ hq, List<Unit> into)
     {
         into.Clear();
@@ -654,7 +668,7 @@ internal sealed partial class CommanderEconomyService
             CommanderRepairService.KeepAtCommandedDestination(vehicle);
             if (CommanderEnemyCommanderService.IsAiFaction(site.Hq, CommanderGameAccess.GetLocalHq()))
             {
-                if (from.sqrMagnitude <= AiBuilderOffRoadMeters * AiBuilderOffRoadMeters)
+                if (from.sqrMagnitude <= AiBuilderOffRoadMeters * AiBuilderOffRoadMeters && !RoadOnlyBuilders.Contains(builder))
                 {
                     CommanderDirectPathService.ForceEnabled(vehicle);
                 }
@@ -694,8 +708,7 @@ internal sealed partial class CommanderEconomyService
     /// rose round them. A box the size of the footprint stops them, and an obstacle in the battlefield
     /// grid makes <c>GroundVehicle</c>'s steering go round it rather than into it. Default layer, not
     /// Statics: the site checks and the terrain snap read Statics, and the building must still be
-    /// allowed to spawn on its own blueprint.
-    /// </summary>
+    /// allowed to spawn on its own blueprint.</summary>
     private void AddBlocker(ConstructionSite site)
     {
         Vector3 half = preview.GetFootprint(site.Definition);
@@ -712,7 +725,7 @@ internal sealed partial class CommanderEconomyService
         // could see it from (UpdateObstacles looks 200 m out) gets it.
         float reach = preview.GetReach(site.Definition);
         site.BlockerSquares = new List<GridSquare>(BattlefieldGrid.GetGridSquaresInRange(site.Site, reach + 200f));
-        Obstacle obstacle = new(blocker.transform, reach, float.MaxValue);
+        Obstacle obstacle = new(blocker.transform, reach, float.MaxValue, 0);
         for (int i = 0; i < site.BlockerSquares.Count; i++)
         {
             site.BlockerSquares[i].obstacles.Add(obstacle);
@@ -824,8 +837,7 @@ internal sealed partial class CommanderEconomyService
     /// <summary>
     /// The enemy commander's build: paid for here, put up by its own repair vehicles, finished by
     /// <see cref="FinishSite(ConstructionSite)"/> like the player's. The same site rule runs first,
-    /// with the facing it will be built at, so a blueprint that can never be finished is never paid for.
-    /// </summary>
+    /// with the facing it will be built at, so a blueprint that can never be finished is never paid for.</summary>
     private bool QueueEnemyBlueprint(
         FactionHQ hq,
         CommanderBuildKind kind,
@@ -949,8 +961,7 @@ internal sealed partial class CommanderEconomyService
     /// <summary>
     /// Hands each queued build order over once its route is done (finished orders are removed on
     /// arrival). A new order in the meantime is a different order object, and drops the build.
-    /// Runs on a guest too: there the assignment is forwarded to the host as a normal build order.
-    /// </summary>
+    /// Runs on a guest too: there the assignment is forwarded to the host as a normal build order.</summary>
     private void TickQueuedBuildOrders()
     {
         CommanderMoveService? moves = CommanderMoveService.Instance;
@@ -1006,8 +1017,7 @@ internal sealed partial class CommanderEconomyService
     /// Counts who is actually on site, lets go of builders that died or were given an order, and
     /// sends each free repair vehicle to the oldest blueprint within its reach, so a queue of
     /// blueprints at one base goes up one after another at full speed rather than all at once at a
-    /// crawl.
-    /// </summary>
+    /// crawl.</summary>
     private void ReviewBuilders()
     {
         CommanderMoveService? moves = CommanderMoveService.Instance;
@@ -1203,8 +1213,7 @@ internal sealed partial class CommanderEconomyService
     /// <summary>
     /// A paid builder rolled out beside the depot of the base <paramref name="site"/> is at, for an AI
     /// blueprint with no builder of that base's own. A base with no depot gets none here: the airlift
-    /// lands one there (<c>ReviewBaseAirlift</c>).
-    /// </summary>
+    /// lands one there (<c>ReviewBaseAirlift</c>).</summary>
     private bool TrySpawnLocalBuilder(ConstructionSite site)
     {
         FactionHQ hq = site.Hq;
@@ -1214,7 +1223,7 @@ internal sealed partial class CommanderEconomyService
             || builder == null
             || hq.factionFunds < cost
             || CommanderUnitCap.IsGroundFull(hq)
-            || !hq.TryGetNearestDepot(site.Site.ToLocalPosition(), AiBuilderDriveMeters, out VehicleDepot depot)
+            || !hq.TryGetNearestDepot(site.Site.ToLocalPosition(), out VehicleDepot depot, AiBuilderDriveMeters)
             || !TryGiveStartingBuilders(hq, depot, 1)
             || !CommanderGameAccess.TrySpend(hq, cost))
         {
@@ -1229,8 +1238,7 @@ internal sealed partial class CommanderEconomyService
 
     /// <summary>
     /// An AI builder that has not moved for <see cref="BuilderStuckSeconds"/> on its way to a blueprint,
-    /// so the job can be handed to a free builder instead.
-    /// </summary>
+    /// so the job can be handed to a free builder instead.</summary>
     private bool IsStuckAiBuilder(ConstructionSite site, Unit builder)
     {
         if (!CommanderEnemyCommanderService.IsAiFaction(site.Hq, CommanderGameAccess.GetLocalHq()))
@@ -1247,10 +1255,11 @@ internal sealed partial class CommanderEconomyService
             return false;
         }
 
-        if (!builderProgress.TryGetValue(builder, out (GlobalPosition Position, float Since) last)
+        if (!builderProgress.TryGetValue(builder, out (GlobalPosition Position, float Since, ConstructionSite Site) last)
+            || !ReferenceEquals(last.Site, site)
             || FastMath.OutOfRange(at, last.Position, BuilderStuckMeters))
         {
-            builderProgress[builder] = (at, Time.time);
+            builderProgress[builder] = (at, Time.time, site);
             return false;
         }
 
@@ -1261,6 +1270,7 @@ internal sealed partial class CommanderEconomyService
 
         builderProgress.Remove(builder);
         builderResting[builder] = Time.time + BuilderRestSeconds;
+        RoadOnlyBuilders.Add(builder);
         PruneBuilderRecords();
         CommanderPlugin.Log.LogInfo(
             $"Enemy commander ({site.Hq.faction.name}) let a stuck builder go from its {site.Label} blueprint "
@@ -1297,8 +1307,7 @@ internal sealed partial class CommanderEconomyService
     /// <summary>
     /// 100 %: the real building, through the same spawn every build ends in. The site is checked
     /// again because time has passed since the click (a base lost, a tank parked on the slab), and a
-    /// build that cannot finish hands the money back rather than keeping it.
-    /// </summary>
+    /// build that cannot finish hands the money back rather than keeping it.</summary>
     private void CompleteConstruction(ConstructionSite site)
     {
         // Its own builders park round it, and one that ended up on the slab must not refuse it.
@@ -1406,8 +1415,7 @@ internal sealed partial class CommanderEconomyService
     /// <summary>
     /// The finished building's colliders ignore its own builders for <see cref="BuilderGhostSeconds"/>.
     /// A builder that ended up on the slab, or wedged against a wall that rose round it, would
-    /// otherwise be stuck there for good; this lets it drive out on its way home.
-    /// </summary>
+    /// otherwise be stuck there for good; this lets it drive out on its way home.</summary>
     private void GhostBuilders(Unit building, List<Unit> builders)
     {
         Collider[] walls = building.GetComponentsInChildren<Collider>(true);

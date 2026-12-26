@@ -204,7 +204,7 @@ internal sealed partial class CommanderOverlayUi
         }
         else
         {
-            float contentHeight = settingsTab switch { 0 => 674f, 1 => 416f, 4 => 734f, 5 => 602f, _ => 732f };
+            float contentHeight = settingsTab switch { 0 => 674f, 1 => 452f, 4 => 734f, 5 => 602f, _ => 732f };
             Rect view = new(0f, y, settingsWindowRect.width, settingsWindowRect.height - y - 8f);
             Rect inner = new(0f, 0f, settingsWindowRect.width - 20f, contentHeight);
             settingsScroll = GUI.BeginScrollView(view, settingsScroll, inner);
@@ -652,7 +652,7 @@ internal sealed partial class CommanderOverlayUi
 
     private void DrawUiSettings(float y)
     {
-        GUI.Box(new Rect(12f, y, settingsWindowRect.width - 24f, 412f), string.Empty, CommanderUiTheme.Panel);
+        GUI.Box(new Rect(12f, y, settingsWindowRect.width - 24f, 448f), string.Empty, CommanderUiTheme.Panel);
         float left = 28f;
         float right = (settingsWindowRect.width * 0.5f) + 10f;
         float width = (settingsWindowRect.width * 0.5f) - 40f;
@@ -709,7 +709,16 @@ internal sealed partial class CommanderOverlayUi
             new Rect(28f, y + 352f, settingsWindowRect.width - 56f, 20f),
             $"{CommanderSettings.ToggleUi} cycles visible, RTS UI hidden, and all UI hidden.",
             CommanderUiTheme.MutedLabel);
-        if (GUI.Button(new Rect(28f, y + 376f, settingsWindowRect.width - 56f, 30f), "RESET UI LAYOUT", CommanderUiTheme.Button))
+        GUI.Label(
+            new Rect(28f, y + 380f, 260f, 24f),
+            $"GC RTS SFX volume   {CommanderSettings.SfxVolume * 100f:0}%",
+            CommanderUiTheme.Label);
+        CommanderSettings.SfxVolume = Mathf.Round(GUI.HorizontalSlider(
+            new Rect(296f, y + 386f, settingsWindowRect.width - 324f, 20f),
+            CommanderSettings.SfxVolume,
+            0f,
+            1f) * 20f) / 20f;
+        if (GUI.Button(new Rect(28f, y + 412f, settingsWindowRect.width - 56f, 30f), "RESET UI LAYOUT", CommanderUiTheme.Button))
         {
             ResetUiLayout();
         }

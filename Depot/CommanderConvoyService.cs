@@ -364,7 +364,7 @@ internal static class CommanderConvoyService
 
     private static bool TickRun(CommanderSpawnService spawnService, Run run)
     {
-        if (run.Depot == null || run.Depot.disabled)
+        if (run.Depot == null || run.Depot.Disabled)
         {
             run.Unclaimed.Clear();
         }

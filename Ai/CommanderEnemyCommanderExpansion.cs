@@ -6,11 +6,10 @@ namespace GroundControlRts;
 
 /// <summary>
 /// The air half of the enemy's expansion: an occasional airframe landed on a neutral base to take
-/// it, and a helicopter that flies a builder to a base it has taken so that base can put up a depot.
-/// </summary>
+/// it, and a helicopter that flies a builder to a base it has taken so that base can put up a depot.</summary>
 /// <remarks>
-/// Both are deliberately small next to the attack on the player. One neutral capture landing is in
-/// the air at a time and a new one is sent at most every <see cref="NeutralAirCaptureSeconds"/>;
+/// Both are deliberately small next to the attack on the player. Up to three neutral capture landings
+/// are in the air at a time, a new one at most every <see cref="NeutralAirCaptureSeconds"/>;
 /// one airlift runs at a time. The airlift is the sling lift the player uses
 /// (<see cref="CommanderSlingLiftService.TryStartAiLift"/>), because nothing in the base game's AI
 /// ever uses the hook. A captured base has no builder and no depot, and a builder driving there from
@@ -20,6 +19,17 @@ internal sealed partial class CommanderEnemyCommanderService
 {
     /// <summary>Least time between two neutral capture landings.</summary>
     private const float NeutralAirCaptureSeconds = 240f;
+
+    /// <summary>Neutral bases with a capture landing on them at once (one airframe each).</summary>
+    private const int NeutralAirCapturesAtOnce = 1;
+    private const int ChallengingNeutralAirCapturesAtOnce = 3;
+
+    /// <summary>Least scaled time between two airframes bought only to land on a neutral base.</summary>
+    private const float CaptureLanderBuySeconds = 45f;
+
+    /// <summary>Tank a bought capture lander leaves with: a neutral base is the nearest one, and weight is
+    /// what stalls it.</summary>
+    private const float CaptureLanderFuel = 0.4f;
 
     /// <summary>Least time between two airlift helicopter launches, so one still taxiing out is not
     /// joined by another every review.</summary>
@@ -41,60 +51,52 @@ internal sealed partial class CommanderEnemyCommanderService
 
     private static readonly List<Airbase> AirliftScratch = new();
 
-    /// <summary>
-    /// Once a review: when the timer is up and no capture landing of this commander's is already on
-    /// a neutral base, land one idle airframe on the nearest neutral base it can use. A helicopter
-    /// lands anywhere; a fixed-wing only where its takeoff roll fits, or it cannot leave again.
-    /// </summary>
-    private static void TrySendNeutralCaptureLanding(
-        CommanderAirCommandService airCommand, FactionHQ hq, CommanderState state)
+    /// <summary>The neutral base nearest any base it holds with no capture landing of its own on it.</summary>
+    private static Airbase? PickNeutralLandingTarget(CommanderAirCommandService airCommand, FactionHQ hq)
     {
-        if (Time.time < state.NextNeutralAirCaptureAt)
-        {
-            return;
-        }
-
-        foreach (KeyValuePair<string, Airbase> entry in FactionRegistry.airbaseLookup)
-        {
-            if (IsNeutralTarget(entry.Value) && airCommand.CountAiCaptureLandings(hq, entry.Value) > 0)
-            {
-                return;
-            }
-        }
-
-        GlobalPosition home = CommanderCaptureService.GetTerritoryCenter(hq);
         Airbase? target = null;
         float best = float.MaxValue;
         foreach (KeyValuePair<string, Airbase> entry in FactionRegistry.airbaseLookup)
         {
             Airbase airbase = entry.Value;
-            if (!IsNeutralTarget(airbase))
+            if (!IsNeutralTarget(airbase) || airCommand.CountAiCaptureLandings(hq, airbase) > 0)
             {
                 continue;
             }
 
-            float distance = FastMath.Distance(home, airbase.center.GlobalPosition());
-            if (distance < best)
+            foreach (Airbase own in hq.GetAirbases())
             {
-                best = distance;
-                target = airbase;
+                if (own == null || own.center == null)
+                {
+                    continue;
+                }
+
+                float distance = FastMath.Distance(own.center.GlobalPosition(), airbase.center.GlobalPosition());
+                if (distance < best)
+                {
+                    best = distance;
+                    target = airbase;
+                }
             }
         }
 
-        if (target == null)
-        {
-            return;
-        }
+        return target;
+    }
 
+    /// <summary>An airframe already up sent to land on <paramref name="target"/>. Never the picket, a
+    /// transport, a fighter or the airlift helicopter; with <paramref name="cheapOnly"/> only a Cricket or
+    /// a helicopter, so the strike wing is not spent on a job a cheap airframe does.</summary>
+    private static bool TrySendSpareLander(
+        CommanderAirCommandService airCommand, FactionHQ hq, CommanderState state, Airbase target, bool cheapOnly)
+    {
         foreach (Aircraft aircraft in EnumerateAircraft(hq))
         {
-            // Never the picket, a transport, a fighter or the airlift helicopter: a capture lander is
-            // whatever strike airframe can best be spared.
             bool rotary = CommanderAirCommandService.HasRotaryPilot(aircraft);
             if (IsCargoConfigured(aircraft)
                 || CommanderSlingLiftService.GetHook(aircraft) != null
                 || IsRadarPicket(aircraft.definition, hq)
                 || GetAirRole(aircraft) == AirRole.Fighter
+                || (cheapOnly && !rotary && !IsLightCricket(aircraft))
                 || (!rotary && (aircraft.definition is not AircraftDefinition definition
                     || !CommanderAirCommandService.HasTakeoffRunway(target, definition))))
             {
@@ -108,9 +110,21 @@ internal sealed partial class CommanderEnemyCommanderService
                 CommanderPlugin.Log.LogInfo(
                     $"Enemy commander ({hq.faction.name}) sends {CommanderGameAccess.GetUnitLabel(aircraft)} "
                         + $"to land on the neutral {CommanderCaptureService.GetAirbaseLabel(target)} and capture it.");
-                return;
+                return true;
             }
         }
+
+        return false;
+    }
+
+    /// <summary>A Cricket light enough to land on a strange field: no bombs and at most half a tank, which
+    /// is how a bought capture lander leaves. A loaded one on full tanks stalls on its final turn.</summary>
+    private static bool IsLightCricket(Aircraft aircraft)
+    {
+        return aircraft.definition is AircraftDefinition definition
+            && CommanderEconomyService.IsCricket(definition)
+            && !HasBombLoadout(aircraft)
+            && aircraft.GetFuelLevel() <= CaptureLanderFuel + 0.1f;
     }
 
     private static bool IsNeutralTarget(Airbase? airbase)
@@ -193,9 +207,9 @@ internal sealed partial class CommanderEnemyCommanderService
     private static bool HasDepotNear(FactionHQ hq, GlobalPosition centre, float radius)
     {
         // The faction's own depot list, not a scene-wide object search once per base per review.
-        return hq.TryGetNearestDepot(centre.ToLocalPosition(), radius, out VehicleDepot depot)
+        return hq.TryGetNearestDepot(centre.ToLocalPosition(), out VehicleDepot depot, radius)
             && depot != null
-            && !depot.disabled;
+            && !depot.Disabled;
     }
 
     /// <summary>A builder the hook can take: not slung, not on a construction job, nearest first.</summary>
@@ -232,8 +246,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// <summary>
     /// Anything standing more than 10 m over the vehicle within 10 m of it. An Ibis came down on
     /// a 30 m building beside a Jackknife, sat on the roof with the rope out of reach, and the next
-    /// review sent it back to the same nearest builder three times running.
-    /// </summary>
+    /// review sent it back to the same nearest builder three times running.</summary>
     private static bool IsUnderCover(Unit unit)
     {
         Vector3 at = unit.transform.position;
@@ -252,8 +265,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// No builder on the ground anywhere: the helicopter brings one with it. Carrier Duel's commander
     /// starts on ship decks, so the builders it bought waited in a reserve no depot could roll out,
     /// its airlift Ibis had nothing to carry, and a captured base never built a thing. A builder
-    /// already bought is taken out of the reserve; otherwise one is paid for here.
-    /// </summary>
+    /// already bought is taken out of the reserve; otherwise one is paid for here.</summary>
     private static void TryAirliftNewBuilder(
         FactionHQ hq, CommanderState state, CommanderSlingLiftService sling, Aircraft helo, Airbase destination, GlobalPosition drop)
     {
@@ -306,8 +318,7 @@ internal sealed partial class CommanderEnemyCommanderService
     /// the build radius gets a builder flown in. A helicopter with a hook that is not busy takes the
     /// nearest free builder; with none, one is launched from a field that has a hook-capable airframe.
     /// The builder is set down on the base's hold point, the lift makes it the base's standby builder
-    /// (<c>SetHome</c>), and the economy ladder's per-base depot blueprint does the rest.
-    /// </summary>
+    /// (<c>SetHome</c>), and the economy ladder's per-base depot blueprint does the rest.</summary>
     private void ReviewAirlift(FactionHQ hq, CommanderState state)
     {
         CommanderSlingLiftService? sling = CommanderSlingLiftService.Instance;
@@ -466,5 +477,104 @@ internal sealed partial class CommanderEnemyCommanderService
                 return;
             }
         }
+    }
+
+    /// <summary>
+    /// Once a review: land an airframe on the neutral base nearest any base this commander holds, up to
+    /// <see cref="NeutralAirCapturesAtOnce"/> bases at a time (CHALLENGING <see cref="ChallengingNeutralAirCapturesAtOnce"/>),
+    /// one per base, a new one at most every <see cref="NeutralAirCaptureSeconds"/>. A spare Cricket or
+    /// helicopter goes first; with none free a cheap airframe that fits the base's runway is bought for the
+    /// job;
+    /// only then any spare strike airframe.
+    /// A helicopter lands anywhere; a fixed-wing only where its takeoff roll fits, or it cannot leave again.</summary>
+    private void TrySendNeutralCaptureLanding(
+        CommanderAirCommandService airCommand, FactionHQ hq, CommanderState state)
+    {
+        if (Time.time < state.NextNeutralAirCaptureAt || CommanderSettings.DisableCapture)
+        {
+            return;
+        }
+
+        int inFlight = 0;
+        foreach (KeyValuePair<string, Airbase> entry in FactionRegistry.airbaseLookup)
+        {
+            if (IsNeutralTarget(entry.Value) && airCommand.CountAiCaptureLandings(hq, entry.Value) > 0)
+            {
+                inFlight++;
+            }
+        }
+
+        if (inFlight >= (IsChallenging(hq) ? ChallengingNeutralAirCapturesAtOnce : NeutralAirCapturesAtOnce))
+        {
+            return;
+        }
+
+        Airbase? target = PickNeutralLandingTarget(airCommand, hq);
+        if (target == null)
+        {
+            return;
+        }
+
+        if (TrySendSpareLander(airCommand, hq, state, target, cheapOnly: true))
+        {
+            return;
+        }
+
+        if (Time.time >= state.NextCaptureLanderBuyAt && TryLaunchCaptureLander(hq, state, target))
+        {
+            // It is on a mission by the next review and the spare pass above lands it.
+            state.NextCaptureLanderBuyAt = Time.time + CaptureLanderBuySeconds;
+            return;
+        }
+
+        TrySendSpareLander(airCommand, hq, state, target, cheapOnly: false);
+    }
+
+    /// <summary>Buys and launches the cheapest airframe on its roster that fits the target's runway (the
+    /// Cricket on every stock roster), paid from the balance like any launch.</summary>
+    private bool TryLaunchCaptureLander(FactionHQ hq, CommanderState state, Airbase target)
+    {
+        AircraftDefinition? pick = null;
+        Airbase? field = null;
+        float price = float.MaxValue;
+        foreach (AircraftDefinition definition in GetAirRoster(hq))
+        {
+            if (definition == null
+                || !CommanderAirCommandService.CanAiFly(definition)
+                || IsRadarPicket(definition, hq)
+                || !IsInDraftStock(hq, definition)
+                || !CommanderAirCommandService.HasTakeoffRunway(target, definition))
+            {
+                continue;
+            }
+
+            float cost = GetLaunchPrice(hq, definition);
+            if (cost >= price || cost > hq.factionFunds || PickLaunchField(hq, definition) is not Airbase from)
+            {
+                continue;
+            }
+
+            pick = definition;
+            field = from;
+            price = cost;
+        }
+
+        if (pick == null || field == null)
+        {
+            return false;
+        }
+
+        // Empty pylons and a part tank. On the hangar's random stores and full tanks a Cricket weighs 5.4 t
+        // and climbs out or turns final at 43-48 m/s against a 50 m/s takeoff speed: three of the first
+        // four stalled and dived in, two of them seconds after takeoff.
+        Loadout empty = new();
+        HardpointSet[]? sets = pick.unitPrefab?.GetComponent<Aircraft>()?.weaponManager?.hardpointSets;
+        for (int i = 0; i < (sets?.Length ?? 0); i++)
+        {
+            empty.AddWeapon(null!);
+        }
+
+        return TryLaunchAirframe(
+            hq, state, field, pick, empty, $"CAPTURE LANDER for {CommanderCaptureService.GetAirbaseLabel(target)}, empty pylons", out _, CaptureLanderFuel);
     }
 }

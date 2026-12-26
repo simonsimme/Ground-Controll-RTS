@@ -25,6 +25,7 @@ internal sealed partial class CommanderEnemyCommanderService
         ["Alkyon AB-4"] = (0, 0, 3), // Bomber and interdictor: airfields, defended sites, ships.
         ["SFB-81 Darkreach"] = (0, 0, 3), // Strategic bomber, no air-to-air, needs an escort.
         ["EW-25 Medusa"] = (0, 0, 0), // Electronic warfare; only ever bought as the radar picket.
+        ["C-75 Mercator"] = (0, 0, 0), // Cargo jet (Unity 6 update); its pylons read as a Strike hull with an interceptor score of 2.
     };
 
     /// <summary>
