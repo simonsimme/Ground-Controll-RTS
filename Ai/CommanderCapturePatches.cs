@@ -12,7 +12,8 @@ namespace GroundControlRts;
 /// The stock rule is attacker strength minus defender strength, and a half-way bar never recovers
 /// once the attackers die. Here:
 /// <list type="bullet">
-/// <item>Every ground vehicle inside the ring is one head, capture-capable or not, and so is every
+/// <item>Every ground vehicle standing inside the ring is one head, capture-capable or not (one still
+/// under a parachute or on a sling is not), and so is every
 /// aircraft below <see cref="AircraftHeadCeilingMeters"/>: one landed, taking off, hovering or
 /// strafing is at the base, one passing over at altitude is not, and counted it froze captures.</item>
 /// <item>Equal heads on both sides is contested: the bar does not move.</item>
@@ -30,13 +31,13 @@ internal static class CommanderCapturePatches
     /// <summary>Radar altitude above which an aircraft in the ring is only passing over.</summary>
     private const float AircraftHeadCeilingMeters = 300f;
 
+    /// <summary>Height above which a ground vehicle is still being dropped. Loose enough for bumps and slopes.</summary>
+    private const float VehicleLandedCeilingMeters = 5f;
+
     private const float StalemateLogSeconds = 60f;
 
     private static readonly AccessTools.FieldRef<Capture, ICapturable> TargetRef =
         AccessTools.FieldRefAccess<Capture, ICapturable>("target");
-
-    private static readonly AccessTools.FieldRef<Capture, float> LastCaptureCheckRef =
-        AccessTools.FieldRefAccess<Capture, float>("lastCaptureCheck");
 
     private static readonly Dictionary<FactionHQ, Side> Sides = new();
     private static readonly Dictionary<Capture, float> StalemateLoggedAt = new();
@@ -76,30 +77,6 @@ internal static class CommanderCapturePatches
         }
 
         return count;
-    }
-
-    /// <summary>
-    /// Puts base capture on the same clock as everything else. <c>Capture.Update</c> measures its
-    /// own interval with <c>Time.realtimeSinceStartup</c>, which ignores <c>Time.timeScale</c>
-    /// altogether: pressing Esc in single player sets the scale to zero, and the bar went on
-    /// climbing behind the menu until a base fell while the game was paused. Dragging the
-    /// last-checked stamp forward by the part of each frame the game did not play leaves the game's
-    /// own subtraction holding scaled time, so a pause stops capture dead and the CMD panel's 2x/4x
-    /// speeds it up with the rest of the mod. Nothing is skipped, so no pause is repaid as one jump
-    /// on the way out of the menu.
-    /// </summary>
-    [HarmonyPatch(typeof(Capture), nameof(Capture.Update))]
-    [HarmonyPrefix]
-    [System.Diagnostics.CodeAnalysis.SuppressMessage("CodeQuality", "IDE0051:Remove unused private members", Justification = "Harmony calls it.")]
-    private static void UpdatePrefix(Capture __instance)
-    {
-        ref float lastCheck = ref LastCaptureCheckRef(__instance);
-
-        // Zero is the game's "never checked" sentinel, which it answers with a whole interval.
-        if (lastCheck > 0f)
-        {
-            lastCheck += UnityEngine.Time.unscaledDeltaTime * (1f - UnityEngine.Time.timeScale);
-        }
     }
 
     [HarmonyPatch(typeof(Capture), "GetChange")]
@@ -196,13 +173,33 @@ internal static class CommanderCapturePatches
         return false;
     }
 
-    /// <summary>A ground vehicle, or a crewed aircraft low enough to be at the base. Drones (the Q-4D
+    /// <summary>A ground vehicle on the ground, or a crewed aircraft low enough to be at the base. Drones (the Q-4D
     /// Hammerhead flies with a mechanical pilot) neither take nor hold a base.</summary>
     private static bool IsHead(Unit unit)
     {
-        return unit is GroundVehicle
+        return (unit is GroundVehicle vehicle && HasLanded(vehicle))
             || (unit is Aircraft aircraft && aircraft.radarAlt < AircraftHeadCeilingMeters
                 && !(aircraft.pilots.Length > 0 && aircraft.pilots[0].category == Pilot.Category.Mechanical));
+    }
+
+    /// <summary>
+    /// False while a vehicle is airdropped or slung. The game only keeps a vehicle's own height fresh while
+    /// its component is enabled, which it is not on the way down, and a vehicle on its roof reads 100 m, so
+    /// in both cases the height is measured straight down instead.
+    /// </summary>
+    private static bool HasLanded(GroundVehicle vehicle)
+    {
+        if (vehicle.IsSlung())
+        {
+            return false;
+        }
+
+        if (!vehicle.enabled || vehicle.radarAlt >= VehicleLandedCeilingMeters)
+        {
+            vehicle.CheckRadarAlt();
+        }
+
+        return vehicle.radarAlt < VehicleLandedCeilingMeters;
     }
 
     /// <summary>Tallies every live ground vehicle and aircraft inside the ring into <see cref="Sides"/>,

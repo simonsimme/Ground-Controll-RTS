@@ -63,6 +63,12 @@ internal sealed partial class CommanderSupplyHeliService
             return;
         }
 
+        if (CommanderUnitCap.GetRefusal(hq!, aircraft.Definition, 0, 0, 0, 0) is string refusal)
+        {
+            NavalSupplyFailed(refusal);
+            return;
+        }
+
         bool purchased = false;
         float cargoCost = Mathf.Max(aircraft.HardpointSets[slot!.HardpointIndex].hardpoints?.Count ?? 0, 1)
             * choice.Count * GetCargoUnitCost(choice.Unit);

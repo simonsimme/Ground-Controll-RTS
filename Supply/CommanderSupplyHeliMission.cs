@@ -20,6 +20,28 @@ internal sealed partial class CommanderSupplyHeliService
         return CommanderSettings.HeloMissionFollowRoads;
     }
 
+    /// <summary>The collider the game switches on for the slide down the ramp: the first one that is off.</summary>
+    internal static Collider? FindRampCollider(Collider[]? colliders)
+    {
+        for (int i = 0; colliders != null && i < colliders.Length; i++)
+        {
+            if (colliders[i] != null && !colliders[i].enabled)
+            {
+                return colliders[i];
+            }
+        }
+
+        return null;
+    }
+
+    internal static void WakeVehicleClearOfRamp(GroundVehicle vehicle, Unit carrier, Collider? rampCollider)
+    {
+        if (vehicle.IsServer && carrier != null)
+        {
+            CommanderPlugin.Instance?.StartCoroutine(WakeWhenClearOfRamp(vehicle, carrier, rampCollider));
+        }
+    }
+
     private static int GetSamSiteId(string supportSummary)
     {
         int siteId = ParseFoundationSiteId(supportSummary);
@@ -196,6 +218,42 @@ internal sealed partial class CommanderSupplyHeliService
         }
     }
 
+    /// <summary>
+    /// The game leaves an unloaded vehicle switched off until its carrier is 40 m plus its own radius
+    /// away, so beside a transport that stays parked it took orders and never moved. This does what the
+    /// end of its RampDeploySequence does, as soon as CarriedUnit.Deploy has stopped pushing the
+    /// vehicle away (10 m plus the radius), or after 10 s when something blocked that push.
+    /// </summary>
+    private static IEnumerator WakeWhenClearOfRamp(GroundVehicle vehicle, Unit carrier, Collider? rampCollider)
+    {
+        float giveUpAt = Time.timeSinceLevelLoad + 10f;
+        while (vehicle != null
+            && carrier != null
+            && Time.timeSinceLevelLoad < giveUpAt
+            && CommanderGameAccess.HorizontalDistance(carrier.transform.position, vehicle.transform.position) < carrier.maxRadius + 10f)
+        {
+            yield return new WaitForSeconds(0.25f);
+        }
+
+        if (vehicle == null || vehicle.disabled || vehicle.enabled)
+        {
+            yield break;
+        }
+
+        vehicle.enabled = true;
+        if (rampCollider != null)
+        {
+            UnityEngine.Object.Destroy(rampCollider);
+        }
+    }
+
+    /// <summary>The player has sent this vehicle somewhere already, so the unload must not stop it again.</summary>
+    private static bool HasPlayerOrder(Unit unit)
+    {
+        return CommanderMoveService.Instance is CommanderMoveService moves
+            && (moves.HasOrder(unit) || moves.TryGetPlayerDestination(unit, out _));
+    }
+
     private static IEnumerator ClearGroundVehicleFromRamp(
         Aircraft aircraft,
         GroundVehicle vehicle,
@@ -205,6 +263,13 @@ internal sealed partial class CommanderSupplyHeliService
         while (vehicle != null && aircraft != null && Time.timeSinceLevelLoad < earliestMoveAt)
         {
             yield return new WaitForSeconds(0.1f);
+        }
+
+        if (vehicle != null && HasPlayerOrder(vehicle))
+        {
+            NotifyFoundationCargoActivated(mission, vehicle);
+            mission.CargoClearancePending = false;
+            yield break;
         }
 
         if (vehicle == null || aircraft == null
@@ -227,6 +292,7 @@ internal sealed partial class CommanderSupplyHeliService
         while (vehicle != null
             && !vehicle.disabled
             && Time.timeSinceLevelLoad < timeout
+            && !HasPlayerOrder(vehicle)
             && CommanderGameAccess.HorizontalDistance(vehicle.transform.position, clearPoint.ToLocalPosition()) > 1.25f)
         {
             yield return new WaitForSeconds(0.25f);
@@ -234,8 +300,12 @@ internal sealed partial class CommanderSupplyHeliService
 
         if (vehicle != null && !vehicle.disabled)
         {
-            vehicle.SetHoldPosition(true);
-            vehicle.UnitCommand?.SetDestination(vehicle.GlobalPosition(), playerCommand: false);
+            if (!HasPlayerOrder(vehicle))
+            {
+                vehicle.SetHoldPosition(true);
+                vehicle.UnitCommand?.SetDestination(vehicle.GlobalPosition(), playerCommand: false);
+            }
+
             NotifyFoundationCargoActivated(mission, vehicle);
         }
 
@@ -854,6 +924,12 @@ internal sealed partial class CommanderSupplyHeliService
             DropAltitudeMeters = dropAltitudeMeters,
             Flight = flight,
         };
+        if (GetRunRefusal(hq!, request, out _, out _, out _) is string refusal)
+        {
+            RefuseRun(hq!, request, refusal);
+            return;
+        }
+
         Airbase? spawnAirbase = ResolveSpawnAirbase(request, hq!);
         if (spawnAirbase == null
             || IsSamHelipadBusy(request))
@@ -951,7 +1027,7 @@ internal sealed partial class CommanderSupplyHeliService
 
     /// <summary>
     /// A guest's cargo run: the loadout goes as one jsonKey per pylon, like an Air Command launch,
-    /// and the host rebuilds it against the airframe's own options.
+    /// plus what each cargo bay carries, and the host rebuilds it against the airframe's own options.
     /// </summary>
     private void ForwardCargoRun(
         CargoAircraftOption aircraftOption,
@@ -993,7 +1069,15 @@ internal sealed partial class CommanderSupplyHeliService
             args.Add(CommanderNetwork.Position(targets[i]));
         }
 
-        // After the points: a flight token is not a position, so an older host just skips it.
+        // After the points: a load or flight token is not a position, so an older host just skips it.
+        for (int i = 0; i < cargoLoadout.mounts.Count; i++)
+        {
+            if (cargoLoadout.mounts[i].CargoLoad?.CarriedUnits is List<string> { Count: > 0 } units)
+            {
+                args.Add(CargoLoadToken(i, units));
+            }
+        }
+
         if (flight.Length > 0)
         {
             args.Add(flight);
@@ -1047,7 +1131,20 @@ internal sealed partial class CommanderSupplyHeliService
                     && WeaponChecker.MountAllowedHQ(mount, hq)
                     && WeaponChecker.MountAllowedAirbase(mount, airbase))
                 {
-                    loadout.SetWeapon(i, mount);
+                    if (!IsRuntimeCargoMount(mount))
+                    {
+                        loadout.SetWeapon(i, mount);
+                    }
+                    else if (TryRebuildCargo(option, i, ReadCargoLoad(args, i), out CargoChoice? load, out string error))
+                    {
+                        loadout.SetCargo(i, mount, load!.Load());
+                    }
+                    else
+                    {
+                        FailLaunch(error);
+                        return;
+                    }
+
                     break;
                 }
             }
@@ -1139,6 +1236,13 @@ internal sealed partial class CommanderSupplyHeliService
     {
         CargoAircraftOption aircraftOption = request.Aircraft;
 
+        // Asked again here: a queued run can launch long after it was ordered.
+        if (GetRunRefusal(hq, request, out int vehicles, out int artillery, out int warheads) is string refusal)
+        {
+            RefuseRun(hq, request, refusal);
+            return;
+        }
+
         // The cargo is paid on every launch, stocked airframe or not, like an AIR launch's munitions.
         float discount = CommanderEconomyService.TransportCostFactor(hq);
         float cargoCost = IsSamSiteRun(request.SupportSummary) ? 0f : GetCargoCost(aircraftOption.Definition, request.Loadout) * discount;
@@ -1187,6 +1291,8 @@ internal sealed partial class CommanderSupplyHeliService
             Flight = request.Flight,
             AirframeValue = airframePrice,
             CargoValue = cargoCost,
+            Vehicles = vehicles,
+            Artillery = artillery,
         };
         pendingAircraftSpawns.Add(pendingSpawn);
 
@@ -1222,6 +1328,12 @@ internal sealed partial class CommanderSupplyHeliService
             return;
         }
 
+        // After the spawn is allowed, so a refused run never burns uranium.
+        if (warheads > 0)
+        {
+            airbase.RemoveWarheads(warheads);
+        }
+
         string purchaseLabel = purchased ? " Purchased from faction funds." : string.Empty;
         if (cargoCost > 0f)
         {
@@ -1230,6 +1342,21 @@ internal sealed partial class CommanderSupplyHeliService
 
         cargoRunsSpawned++;
         SetStatus($"Spawned {aircraftOption.Label} with {request.CargoLabel}.{purchaseLabel}");
+    }
+
+    private void RefuseRun(FactionHQ hq, QueuedCargoSpawn request, string refusal)
+    {
+        DropFlightMember(hq, request.Flight);
+
+        // The AI commander reads the status line and logs it; the banner is the player's.
+        if (request.SupportSummary == AiMercatorSummary)
+        {
+            SetStatus(refusal);
+            return;
+        }
+
+        NotifySamMissionFailed(request.SupportSummary);
+        FailLaunch(refusal);
     }
 
     private void FailLaunch(string message)
@@ -2292,6 +2419,12 @@ internal sealed partial class CommanderSupplyHeliService
 
         /// <summary>The cargo at what this run paid for it.</summary>
         internal float CargoValue { get; set; }
+
+        /// <summary>Vehicles in the bays, which the unit cap cannot see until the airframe is up.</summary>
+        internal int Vehicles { get; set; }
+
+        /// <summary>How many of <see cref="Vehicles"/> are artillery.</summary>
+        internal int Artillery { get; set; }
 
         internal string DropPlan { get; set; } = string.Empty;
 

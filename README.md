@@ -45,8 +45,8 @@ Join us on **[Discord](https://discord.gg/F5DGy9ystd)**.
 - **Mission editor:** tick Ground Control RTS in a mission's parameters to make your own map.
 - **Ground Control Factions:** with that separate mod installed too, matches of up to ten factions.
   The AI commander plays every faction nobody plays, each faction handed a base gets a vehicle depot
-  and a munitions bunker, a beaten faction leaves the match instead of ending it, and the unit cap is
-  shared out so eight factions field about what a duel does.
+  and a munitions bunker, a beaten faction leaves the match instead of ending it, and every
+  faction gets the full unit cap.
 
 ## Gallery
 

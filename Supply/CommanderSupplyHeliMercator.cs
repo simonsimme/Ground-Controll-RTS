@@ -82,7 +82,10 @@ internal sealed partial class CommanderSupplyHeliService
                 slot.Clear();
                 foreach (UnitDefinition vehicle in vehicles)
                 {
-                    slot.TryAdd(vehicle);
+                    if (!IsCargoHeld(hq, vehicle, out _, out _))
+                    {
+                        slot.TryAdd(vehicle);
+                    }
                 }
 
                 if (slot.SelectedChoice is CargoChoice choice)

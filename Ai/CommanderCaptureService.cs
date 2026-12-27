@@ -607,8 +607,12 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
         if (IsSelectionAlreadySentTo(best))
         {
             ForgetSelectionAssignments();
-            CommanderAlertService.Instance?.NotifyCaptureOrder(
-                $"LEAVING {GetAirbaseLabel(best).ToUpperInvariant()}", selectionService.SelectedUnits[0]);
+            if (bestDistance > best.SavedAirbase.CaptureRange)
+            {
+                CommanderAlertService.Instance?.NotifyCaptureOrder(
+                    $"LEAVING {GetAirbaseLabel(best).ToUpperInvariant()}", selectionService.SelectedUnits[0]);
+            }
+
             return false;
         }
 
@@ -1167,9 +1171,11 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
     }
 
     /// <summary>
-    /// True when every orderable unit in the selection is already committed to this base. One unit
-    /// in the selection that has not been sent there means the order is reinforcement, not a
-    /// redirect, so it still snaps.</summary>
+    /// True when every orderable unit in the selection is already committed to this base: sent
+    /// there, or a vehicle standing in its ring, which captures where it is (one unloaded from a
+    /// transport there had its first move order pulled to the middle). One unit in the selection
+    /// that is neither means the order is reinforcement, not a redirect, so it still snaps.
+    /// </summary>
     private bool IsSelectionAlreadySentTo(Airbase airbase)
     {
         IReadOnlyList<Unit> selection = selectionService.SelectedUnits;
@@ -1183,7 +1189,10 @@ internal sealed class CommanderCaptureService : ICommanderTickPersistent, IComma
             }
 
             considered++;
-            if (!assignments.TryGetValue(unit, out Airbase assigned) || !ReferenceEquals(assigned, airbase))
+            bool sent = assignments.TryGetValue(unit, out Airbase assigned) && ReferenceEquals(assigned, airbase);
+            bool standingInRing = unit is GroundVehicle
+                && CommanderGameAccess.HorizontalDistance(unit.transform.position, airbase.center.position) <= airbase.SavedAirbase.CaptureRange;
+            if (!sent && !standingInRing)
             {
                 return false;
             }

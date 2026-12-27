@@ -53,6 +53,9 @@ internal sealed class CommanderFogShroud
 
     private const float CameraClearance = 5f;
 
+    /// <summary><see cref="GroundLight"/> at noon under a clear sky, measured in the game.</summary>
+    private const float NoonLight = 4.9f;
+
     private const byte Visible = 0;
     private const byte Explored = 1;
     private const byte Unexplored = 2;
@@ -111,6 +114,7 @@ internal sealed class CommanderFogShroud
     private int built;
     private GameObject? root;
     private Material? material;
+    private float appliedDim = 1f;
     private float nextStampAt;
     private bool sceneryHidden;
 
@@ -236,6 +240,17 @@ internal sealed class CommanderFogShroud
             }
         }
 
+        // The shade is unlit, so at night its grey glowed white over dark ground, more so through the
+        // goggles. Dimmed with the light on the ground, both go through the same exposure.
+        float dim = Mathf.Clamp01(GroundLight() / NoonLight);
+        if (!Mathf.Approximately(dim, appliedDim))
+        {
+            appliedDim = dim;
+
+            // SetColor converts to linear, and the factor is meant in linear light.
+            material!.SetColor("_Color", new Color(dim, dim, dim, 1f).gamma);
+        }
+
         // The game's floating origin moves the world under us; the grid is laid out from global zero.
         root!.transform.position = new GlobalPosition(0f, 0f, 0f).ToLocalPosition();
         root.SetActive(CommanderPlugin.Instance?.IsCommanderModeActive == true || !ViewingOwnAircraft());
@@ -250,6 +265,23 @@ internal sealed class CommanderFogShroud
     {
         Unit? following = SceneSingleton<CameraStateManager>.i?.followingUnit;
         return following != null && GameManager.IsLocalAircraft(following);
+    }
+
+    /// <summary>
+    /// Light falling on level ground now, linear: the sky's ambient (which holds night vision's fill
+    /// light too) plus the sun and the moon by their height.
+    /// </summary>
+    private static float GroundLight()
+    {
+        CameraStateManager? camera = SceneSingleton<CameraStateManager>.i;
+        return RenderSettings.ambientSkyColor.linear.grayscale + FromAbove(camera?.sunLight) + FromAbove(camera?.moonLight);
+    }
+
+    private static float FromAbove(Light? light)
+    {
+        return light == null
+            ? 0f
+            : light.intensity * light.color.linear.grayscale * Mathf.Max(0f, -light.transform.forward.y);
     }
 
     /// <summary>The map's own meshes, not the mod's markers and ghosts (Internal-Colored) or anything kept across scenes.</summary>

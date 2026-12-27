@@ -1192,17 +1192,21 @@ internal sealed class CommanderSupplyHeliUi
         for (int i = 0; i < slot.Choices.Count; i++)
         {
             UnitDefinition unit = slot.Choices[i].Unit;
-            int more = slot.CountMoreFit(unit);
+            bool locked = CommanderSupplyHeliService.IsCargoHeld(CommanderGameAccess.GetLocalHq(), unit, out string heldLabel, out string heldReason);
+            int more = locked ? 0 : slot.CountMoreFit(unit);
             Rect row = new(4f, 2f + ((i + boatRows) * rowHeight), inner.width - 8f, rowHeight - 4f);
             GUI.Box(row, string.Empty, CommanderUiTheme.Panel);
             CommanderUiTheme.FitLabel(
                 new Rect(row.x + 8f, row.y + 4f, row.width - 172f, 22f),
                 CommanderSupplyHeliService.GetCargoUnitLabel(unit),
                 more > 0 ? CommanderUiTheme.Label : CommanderUiTheme.MutedLabel);
+            GUIContent addLabel = locked
+                ? new GUIContent(heldLabel, heldReason)
+                : new GUIContent($"ADD [{more}]", "Add one. The number is how many more of these still fit.");
             GUI.enabled = oldEnabled && more > 0;
             if (GUI.Button(
                 new Rect(row.xMax - 160f, row.y + 2f, 84f, row.height - 4f),
-                new GUIContent($"ADD [{more}]", "Add one. The number is how many more of these still fit."),
+                addLabel,
                 CommanderUiTheme.Button))
             {
                 service.AddCargo(openCargoSlot, unit, 1);

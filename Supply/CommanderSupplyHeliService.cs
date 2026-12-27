@@ -728,6 +728,11 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
             return;
         }
 
+        if (IsCargoHeld(CommanderGameAccess.GetLocalHq(), unit, out _, out _))
+        {
+            return;
+        }
+
         CargoSlotOption slot = aircraft.CargoSlots[slotIndex];
         if (slot.TryAdd(unit, count))
         {

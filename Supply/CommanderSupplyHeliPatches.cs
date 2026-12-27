@@ -144,9 +144,17 @@ internal static class CommanderSupplyHeliPatches
     // these four with the aircraft it came out of. Postfixes, so the hold the game sets on it comes
     // first and the run's own orders win.
     [HarmonyPatch(typeof(GroundVehicle), nameof(GroundVehicle.DeployFromRamp))]
-    [HarmonyPostfix]
-    private static void VehicleRampPostfix(GroundVehicle __instance, Unit ownerUnit)
+    [HarmonyPrefix]
+    private static void VehicleRampPrefix(Collider[] ___colliders, out Collider? __state)
     {
+        __state = CommanderSupplyHeliService.FindRampCollider(___colliders);
+    }
+
+    [HarmonyPatch(typeof(GroundVehicle), nameof(GroundVehicle.DeployFromRamp))]
+    [HarmonyPostfix]
+    private static void VehicleRampPostfix(GroundVehicle __instance, Unit ownerUnit, Collider? __state)
+    {
+        CommanderSupplyHeliService.WakeVehicleClearOfRamp(__instance, ownerUnit, __state);
         NotifyDeployed(ownerUnit, __instance);
     }
 

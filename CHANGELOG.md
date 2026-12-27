@@ -1,5 +1,21 @@
 ﻿# Changelog
 
+## 1.0.0.8
+
+### Fixed
+
+- With fog of war on, ground your side has seen before no longer glows white at night or with night vision on.
+- Units dropped by parachute or carried on a sling no longer capture or defend a base until they are on the ground.
+- With Aircraft Capture Strength at 0, bases are no longer marked CAPTURABLE on the map or in the 3D view. A capture in progress still shows its bar.
+- A selected research lab shows the research points it makes instead of an enrichment plant's warhead countdown.
+- Vehicles that still need research can no longer be loaded into a transport's cargo bay, from the TRANSPORT window or the aircraft loadout screen.
+- Transport runs now follow the depot's rules: the unit, aircraft and artillery caps, the depot level a vehicle needs, and enriched warheads for nuclear launchers.
+- Vehicles riding in an aircraft's cargo bay count toward the unit and artillery caps.
+- Naval supply helicopters count toward the unit and aircraft caps when they launch.
+- Banned vehicles can no longer be flown in as cargo.
+- In multiplayer, a transport run launched by a player who is not the host now carries and charges for the cargo they picked, instead of leaving with an empty bay.
+- Vehicles unloaded from a landed transport follow orders while it stays parked beside them.
+
 ## 1.0.0.7
 
 ### Added

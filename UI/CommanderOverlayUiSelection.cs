@@ -1667,6 +1667,13 @@ internal sealed partial class CommanderOverlayUi
                 + CommanderNavalPurchaseService.GetLevelUnlockLabel(level).ToUpperInvariant();
         }
 
+        if (CommanderEconomyService.IsResearchLab(building))
+        {
+            CommanderEconomyService.GetResearchRates(building.NetworkHQ, out float made, out _);
+            int labs = Mathf.Max(1, CommanderEconomyService.CountResearchLabs(building.NetworkHQ));
+            return $"RESEARCH LAB   +{made / labs:0.##} POINTS/S   LABS {labs}";
+        }
+
         if (building.TryGetComponent(out Factory factory) && factory.ProductionUnit != null)
         {
             int level = economyService.GetFactoryLevel(factory);
@@ -1675,9 +1682,9 @@ internal sealed partial class CommanderOverlayUi
         }
 
         // A warhead plant has no ProductionUnit, so the vehicle line above skips it and this one would
-        // have fallen through to the bare building name. "Production unit null, interval set" is the
-        // game's own test for a warhead line (Factory.GetProduction), not a guess.
-        if (building.TryGetComponent(out Factory plant) && plant.ProductionInterval > 0f)
+        // have fallen through to the bare building name. The type is what says warheads: an idle
+        // factory hall keeps the prefab's 900 s interval, so the interval says nothing.
+        if (building.TryGetComponent(out Factory plant) && plant.factoryType == Factory.FactoryType.Nukes)
         {
             return $"ENRICHMENT PLANT   NEXT WARHEAD IN {FormatCountdown(plant)}"
                 + $" (EVERY {FormatDuration(plant.ProductionInterval)})"

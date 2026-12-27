@@ -775,6 +775,39 @@ internal sealed partial class CommanderEconomyService
         return GetRequiredTech(definition) is CommanderTech tech && IsTechLocked(hq, tech);
     }
 
+    /// <summary>True while a unit in a cargo load, which the game stores by its jsonKey, is not
+    /// researched by <paramref name="hq"/> or is banned for the match.</summary>
+    internal static bool IsCargoLocked(FactionHQ? hq, string? key)
+    {
+        return Instance != null
+            && !string.IsNullOrEmpty(key)
+            && Encyclopedia.Lookup.TryGetValue(key!, out UnitDefinition? unit)
+            && unit != null
+            && (CommanderUnitBanService.IsBanned(unit) || IsResearchLocked(hq, unit));
+    }
+
+    /// <summary>The first unit aboard <paramref name="loadout"/> that is banned or that <paramref name="hq"/> has not researched, or null.</summary>
+    internal static UnitDefinition? FindLockedCargo(FactionHQ? hq, NuclearOption.SavedMission.Loadout loadout)
+    {
+        foreach (NuclearOption.SavedMission.Loadout.Mount mount in loadout.mounts)
+        {
+            if (mount.CargoLoad?.CarriedUnits is not List<string> units)
+            {
+                continue;
+            }
+
+            foreach (string key in units)
+            {
+                if (IsCargoLocked(hq, key))
+                {
+                    return Encyclopedia.Lookup[key];
+                }
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>What <paramref name="hq"/> pays for a new building, after War Bonds.</summary>
     internal static float BuildPriceFor(FactionHQ? hq, float cost)
     {

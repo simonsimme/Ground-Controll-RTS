@@ -771,6 +771,10 @@ internal sealed class CommanderWorldMarkerRenderer
         bool sceneHidden = IsSceneHiddenByMap;
         CommanderTacticalMapService? map = CommanderTacticalMapService.Instance;
         DrawOwnBasesUnderCapture(camera, mapOpen, sceneHidden, map);
+
+        // With aircraft capture at 0 (the default on base-game missions) no
+        // base is advertised as CAPTURABLE. A capture under way still shows its bar.
+        bool hideIdle = CommanderSettings.AircraftCaptureStrength <= 0f;
         for (int i = 0; i < captureTargets.Count; i++)
         {
             CommanderCaptureService.CaptureTarget target = captureTargets[i];
@@ -791,6 +795,10 @@ internal sealed class CommanderWorldMarkerRenderer
                     : !ours ? "ENEMY CAPTURING"
                     : target.Neutralising ? "NEUTRALISING 1/2" : "CAPTURING 2/2";
                 label = $"{step}  {target.Label.ToUpperInvariant()}  " + BuildCaptureBar(progress);
+            }
+            else if (hideIdle)
+            {
+                continue;
             }
 
             if (!sceneHidden)

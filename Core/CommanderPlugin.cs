@@ -83,6 +83,7 @@ public sealed class CommanderPlugin : BaseUnityPlugin
         CommanderBuildPreview.SelfCheck();
         CommanderCameraTuning.SelfCheck();
         CommanderSupplyStoreService.SelfCheck();
+        CommanderSupplyHeliService.SelfCheck();
         CommanderHeloFlight.SelfCheck();
         CommanderAirCommandService.SelfCheck();
         CommanderLeviathanDeepService.SelfCheck();

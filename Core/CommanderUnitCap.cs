@@ -49,6 +49,7 @@ internal static class CommanderUnitCap
     /// <summary>On a guest, the host's mode, -1 for off. A host without the mod sends nothing, and has no cap.</summary>
     internal static int HostMode { get; set; } = -1;
 
+    /// <summary>The host's setting. Every faction gets the whole cap, however many are in play.</summary>
     internal static bool Enabled => CommanderNetwork.IsGuest ? HostMode >= 0 : CommanderSettings.UnitCapEnabled;
 
     internal static int Mode => CommanderNetwork.IsGuest ? HostMode : CommanderSettings.UnitCapMode;
@@ -140,14 +141,20 @@ internal static class CommanderUnitCap
         return count >= GroundCap;
     }
 
+    /// <summary>Live vehicles, ships and aircraft, and the vehicles riding in an aircraft's bay.</summary>
     internal static int CountUnits(FactionHQ hq)
     {
         int count = 0;
+        int artillery = 0;
         foreach (PersistentID id in hq.factionUnits)
         {
             if (id.TryGetUnit(out Unit unit) && !unit.disabled && (unit is GroundVehicle || unit is Ship || unit is Aircraft))
             {
                 count++;
+                if (unit is Aircraft aircraft)
+                {
+                    CommanderSupplyHeliService.CountVehiclesAboard(aircraft, ref count, ref artillery);
+                }
             }
         }
 
@@ -233,18 +240,7 @@ internal static class CommanderUnitCap
             return false;
         }
 
-        int count = 0;
-        foreach (PersistentID id in hq.factionUnits)
-        {
-            if (id.TryGetUnit(out Unit unit) && !unit.disabled
-                && (kind == "SHIP" ? unit is Ship
-                    : kind == "AIRCRAFT" ? unit is Aircraft
-                    : unit.definition is VehicleDefinition { vehicleType: VehicleType.ART }))
-            {
-                count++;
-            }
-        }
-
+        int count = CountKind(hq, kind);
         if (count < cap)
         {
             LoggedKind.Remove((hq, kind));
@@ -264,5 +260,64 @@ internal static class CommanderUnitCap
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Why a transport may not launch under the caps, or null. It brings an airframe and its whole load
+    /// at once, so room for one more is not enough. The extra counts are what is still in the hangar,
+    /// plus, in <paramref name="extraUnits"/>, this run's own vehicles.
+    /// </summary>
+    internal static string? GetRefusal(
+        FactionHQ hq, AircraftDefinition airframe, int extraUnits, int extraAircraft, int extraArtillery, int artillery)
+    {
+        if (IsFull(hq, tellPlayer: false))
+        {
+            return Enabled ? $"Unit cap reached ({Cap} units)." : "This commander's unit cap is reached.";
+        }
+
+        if (hq.factionUnits == null)
+        {
+            return null;
+        }
+
+        int units = Enabled ? CountUnits(hq) + extraUnits + 1 : 0;
+        if (Enabled && units > Cap)
+        {
+            return $"No room under the unit cap: the {airframe.unitName} and its load would make {units} of {Cap}.";
+        }
+
+        if (AircraftCap > 0 && CountKind(hq, "AIRCRAFT") + extraAircraft >= AircraftCap)
+        {
+            return $"Aircraft cap reached ({AircraftCap}).";
+        }
+
+        int guns = artillery > 0 && ArtilleryCap > 0 ? CountKind(hq, "ARTILLERY") + extraArtillery + artillery : 0;
+        return guns > ArtilleryCap ? $"No room under the artillery cap: this load would make {guns} of {ArtilleryCap}." : null;
+    }
+
+    private static int CountKind(FactionHQ hq, string kind)
+    {
+        int count = 0;
+        int vehicles = 0;
+        foreach (PersistentID id in hq.factionUnits)
+        {
+            if (!id.TryGetUnit(out Unit unit) || unit.disabled)
+            {
+                continue;
+            }
+
+            if (kind == "ARTILLERY" && unit is Aircraft carrier)
+            {
+                CommanderSupplyHeliService.CountVehiclesAboard(carrier, ref vehicles, ref count);
+            }
+            else if (kind == "SHIP" ? unit is Ship
+                : kind == "AIRCRAFT" ? unit is Aircraft
+                : unit.definition is VehicleDefinition { vehicleType: VehicleType.ART })
+            {
+                count++;
+            }
+        }
+
+        return count;
     }
 }

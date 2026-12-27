@@ -1720,9 +1720,16 @@ internal sealed partial class CommanderAirCommandService
             mission.GrantedCaptureStrength = strength;
         }
 
+        // Off by default on every map that is not a Ground Control one: without a word about it,
+        // aircraft sat on every enemy base and "do not capture" read as a bug.
+        // A troop pod still captures, but only switches itself on up to 2 s after the wheels stop.
+        string caveat = CommanderSettings.DisableCapture ? ": BASE CAPTURE IS OFF IN THIS MATCH"
+            : strength <= 0f ? ": ONLY AIRCRAFT CARRYING TROOPS CAPTURE IN THIS MATCH"
+            : string.Empty;
         CommanderAlertService.Instance?.NotifyCaptureOrder(
             $"{CommanderGameAccess.GetUnitLabel(aircraft).ToUpperInvariant()} DOWN ON "
-                + CommanderCaptureService.GetAirbaseLabel(airbase).ToUpperInvariant(),
+                + CommanderCaptureService.GetAirbaseLabel(airbase).ToUpperInvariant()
+                + caveat,
             aircraft);
     }
 
@@ -1975,6 +1982,7 @@ internal sealed partial class CommanderAirCommandService
         }
 
         launchLoadouts.TryGetValue(aircraft, out NuclearOption.SavedMission.Loadout? launchLoadout);
+        launchLoadout = CommanderResearchCargoPatches.WithoutLocked(aircraft.NetworkHQ, launchLoadout);
         if (!stores.TryResupplyAircraft(aircraft, airbase, launchLoadout, out string message))
         {
             // Parked and waiting: the moment the player buys stock the next sweep launches it.
