@@ -43,6 +43,12 @@ internal static class CommanderCaptureSpoils
             return;
         }
 
+        // A ship's flight deck changing sides takes nothing ashore with it.
+        if (airbase.TryGetAttachedUnit(out _))
+        {
+            return;
+        }
+
         Vector3 center = centerTransform.position;
         float radius = Mathf.Max(CommanderSettings.BuildRadiusKm, 0.1f) * 1000f;
         float radiusSq = radius * radius;

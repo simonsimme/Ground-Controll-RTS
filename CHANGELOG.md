@@ -105,6 +105,7 @@
 
 ### Fixed
 
+- Capturing a ship's flight deck no longer hands over the buildings ashore near it.
 - Slow aircraft such as the Compass now climb to the altitude you set instead of levelling off at a few hundred metres.
 - An Eyeball Mk.II flown over a base you have not found now marks it CAPTURABLE, from the same 12 km as an aircraft.
 - AI aeroplanes landing over rising ground keep clear of the terrain until they are close to the runway, instead of coming down in a field short of it.
