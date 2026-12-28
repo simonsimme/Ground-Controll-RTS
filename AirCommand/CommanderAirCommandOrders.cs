@@ -642,6 +642,14 @@ internal sealed partial class CommanderAirCommandService
         out int index,
         out Unit? attackTarget)
     {
+        // A helicopter on a cargo run flies the run's own route, whatever Air Command holds for it.
+        if (CommanderSupplyHeliService.Instance?.TryGetCargoRoute(aircraft, out route) == true)
+        {
+            index = 0;
+            attackTarget = null;
+            return true;
+        }
+
         if (missions.TryGetValue(aircraft, out AirMission mission))
         {
             route = mission.Route;

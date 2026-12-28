@@ -465,6 +465,11 @@ internal sealed partial class CommanderSupplyHeliService
             return mission.ApproachRoute[mission.ApproachRouteIndex - 1];
         }
 
+        if (mission.RouteStart.HasValue)
+        {
+            return mission.RouteStart.Value;
+        }
+
         Transform origin = mission.OriginAirbase.center != null ? mission.OriginAirbase.center : mission.OriginAirbase.transform;
         return origin.GlobalPosition();
     }
@@ -2639,6 +2644,10 @@ internal sealed partial class CommanderSupplyHeliService
         internal float LastTransportOverrideFixedTime { get; set; } = float.NegativeInfinity;
 
         internal int ApproachRouteIndex { get; set; }
+
+        /// <summary>Where the aircraft was when the player gave the route. Measured from the departure
+        /// field instead, a point clicked behind the aircraft counted as passed at once.</summary>
+        internal GlobalPosition? RouteStart { get; set; }
 
         internal bool DeliveryCompleted { get; set; }
 

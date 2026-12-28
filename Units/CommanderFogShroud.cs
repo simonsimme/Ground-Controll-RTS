@@ -75,11 +75,12 @@ internal sealed class CommanderFogShroud
         new[] { 1, 3 }, new[] { 0, 1 }, new[] { 3, 0 }, Array.Empty<int>(),
     };
 
+    private static readonly Dictionary<UnitDefinition, float> SightByDefinition = new();
+    private static readonly List<TargetDetector> Detectors = new();
+
     private static CommanderFogShroud? current;
 
     private readonly CommanderStrategicHeightMap heightMap = new(50f);
-    private readonly Dictionary<UnitDefinition, float> sightByDefinition = new();
-    private readonly List<TargetDetector> detectors = new();
     private readonly List<Vector3> wallVertices = new();
     private readonly List<Color32> wallColors = new();
     private readonly List<int> wallTriangles = new();
@@ -117,6 +118,9 @@ internal sealed class CommanderFogShroud
     private float appliedDim = 1f;
     private float nextStampAt;
     private bool sceneryHidden;
+
+    /// <summary>The shroud is laid and can be told what its side has explored.</summary>
+    internal bool IsReady => shade != null;
 
     /// <summary>
     /// The lowest the RTS camera may go here, local y: just above the roof over ground the local side
@@ -157,6 +161,94 @@ internal sealed class CommanderFogShroud
         return shroud?.shade == null || shroud.shade[shroud.NearestVertex(at)] != Unexplored;
     }
 
+    /// <summary>How far a unit sees ground by eye, metres; 0 for a missile with only a seeker.</summary>
+    internal static float Sight(Unit unit)
+    {
+        UnitDefinition? definition = unit.definition;
+        if (definition != null && SightByDefinition.TryGetValue(definition, out float cached))
+        {
+            return cached;
+        }
+
+        // A missile sees only through an optical detector, the Eyeball Mk.II's sensor suite (the same
+        // test as CommanderFireNow.IsSensorStore); a seeker is a Radar and lifts no shade.
+        bool missile = unit is Missile;
+        unit.GetComponentsInChildren(true, Detectors);
+        float sight = 0f;
+        for (int i = 0; i < Detectors.Count; i++)
+        {
+            if (!missile || Detectors[i] is not Radar)
+            {
+                sight = Mathf.Max(sight, Detectors[i].GetVisualRange());
+            }
+        }
+
+        sight = missile
+            ? (sight > 0f ? Mathf.Clamp(sight, MinimumSight, MaximumSight) : 0f)
+            : Mathf.Clamp(sight > 0f ? sight : (unit is Building ? BuildingSight : UnitSight), MinimumSight, MaximumSight);
+
+        if (definition != null)
+        {
+            SightByDefinition[definition] = sight;
+            if (sight > 0f)
+            {
+                CommanderPlugin.Log.LogInfo($"Fog shroud: {definition.unitName} sees {sight:0} m.");
+            }
+        }
+
+        return sight;
+    }
+
+    /// <summary>The grid for a map this size, the same on every machine.</summary>
+    internal static void Grid(Vector2 size, out float cellSize, out int columns, out int rows)
+    {
+        cellSize = Mathf.Max(MinimumCell, Mathf.Max(size.x, size.y) / MaximumCellsPerSide);
+        columns = Mathf.CeilToInt(size.x / cellSize) + 1;
+        rows = Mathf.CeilToInt(size.y / cellSize) + 1;
+    }
+
+    /// <summary>The player changed sides: what the old side explored is not the new side's to see.</summary>
+    internal void Forget()
+    {
+        if (shade == null)
+        {
+            return;
+        }
+
+        for (int i = 0; i < shade.Length; i++)
+        {
+            shade[i] = Unexplored;
+        }
+
+        for (int i = 0; i < dirty!.Length; i++)
+        {
+            dirty[i] = true;
+        }
+
+        visiblePrevious.Clear();
+        SetSceneryHidden(true);
+    }
+
+    /// <summary>Ground the side has explored without this machine there to see it, from the host's memory.</summary>
+    internal void Remember(bool[] explored)
+    {
+        for (int v = 0; v < explored.Length; v++)
+        {
+            if (explored[v] && shade![v] == Unexplored)
+            {
+                RevealScenery(v);
+                shade[v] = Explored;
+                MarkDirty(v % vertsX, v / vertsX);
+            }
+        }
+    }
+
+    /// <summary>An empty grid to decode the host's memory into, <see cref="IsReady"/> first.</summary>
+    internal bool[] NewGrid()
+    {
+        return new bool[shade!.Length];
+    }
+
     internal void ResetSession()
     {
         if (root != null)
@@ -181,7 +273,7 @@ internal sealed class CommanderFogShroud
         built = 0;
         visibleNow.Clear();
         visiblePrevious.Clear();
-        sightByDefinition.Clear();
+        SightByDefinition.Clear();
 
         // The scene went with its scenery; nothing to show again.
         scenery.Clear();
@@ -399,9 +491,7 @@ internal sealed class CommanderFogShroud
         }
 
         mapSize = map.MapSize;
-        cell = Mathf.Max(MinimumCell, Mathf.Max(mapSize.x, mapSize.y) / MaximumCellsPerSide);
-        vertsX = Mathf.CeilToInt(mapSize.x / cell) + 1;
-        vertsZ = Mathf.CeilToInt(mapSize.y / cell) + 1;
+        Grid(mapSize, out cell, out vertsX, out vertsZ);
         chunksX = Mathf.CeilToInt((vertsX - 1) / (float)ChunkCells);
         chunksZ = Mathf.CeilToInt((vertsZ - 1) / (float)ChunkCells);
         shade = new byte[vertsX * vertsZ];
@@ -503,43 +593,6 @@ internal sealed class CommanderFogShroud
 
         (visiblePrevious, visibleNow) = (visibleNow, visiblePrevious);
         visibleNow.Clear();
-    }
-
-    private float Sight(Unit unit)
-    {
-        UnitDefinition? definition = unit.definition;
-        if (definition != null && sightByDefinition.TryGetValue(definition, out float cached))
-        {
-            return cached;
-        }
-
-        // A missile sees only through an optical detector, the Eyeball Mk.II's sensor suite (the same
-        // test as CommanderFireNow.IsSensorStore); a seeker is a Radar and lifts no shade.
-        bool missile = unit is Missile;
-        unit.GetComponentsInChildren(true, detectors);
-        float sight = 0f;
-        for (int i = 0; i < detectors.Count; i++)
-        {
-            if (!missile || detectors[i] is not Radar)
-            {
-                sight = Mathf.Max(sight, detectors[i].GetVisualRange());
-            }
-        }
-
-        sight = missile
-            ? (sight > 0f ? Mathf.Clamp(sight, MinimumSight, MaximumSight) : 0f)
-            : Mathf.Clamp(sight > 0f ? sight : (unit is Building ? BuildingSight : UnitSight), MinimumSight, MaximumSight);
-
-        if (definition != null)
-        {
-            sightByDefinition[definition] = sight;
-            if (sight > 0f)
-            {
-                CommanderPlugin.Log.LogInfo($"Fog shroud: {definition.unitName} sees {sight:0} m.");
-            }
-        }
-
-        return sight;
     }
 
     /// <summary>A vertex on a chunk's edge is drawn by the chunk on each side of it.</summary>

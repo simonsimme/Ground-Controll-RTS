@@ -313,10 +313,12 @@ internal sealed partial class CommanderSupplyHeliService
             return false;
         }
 
-        if (!append)
+        // A flown-out route starts over too, or the new leg is measured from a point long behind.
+        if (!append || mission.ApproachRouteIndex >= mission.ApproachRoute.Count)
         {
             mission.ApproachRoute.Clear();
             mission.ApproachRouteIndex = 0;
+            mission.RouteStart = aircraft.GlobalPosition();
         }
 
         mission.ApproachRoute.Add(point);

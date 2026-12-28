@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Globalization;
 using UnityEngine;
 
 namespace GroundControlRts;
@@ -10,6 +11,8 @@ namespace GroundControlRts;
 /// machine hides by its own faction's knowledge with no message of ours. A building stays drawn
 /// once it has been seen (it does not move); anything mobile only while its contact is live, the
 /// game's own 4 s window (<c>TrackingInfo.Observed</c>), the same one its map and HUD use.
+/// What a side has explored and which enemy buildings it has seen is the host's to remember
+/// (<see cref="CommanderFogMemory"/>), so it outlives a disconnect and is the same for the whole side.
 /// A hidden unit loses its meshes, lights, sounds and wheel dust; enemy blueprints are not drawn.
 /// </summary>
 /// <remarks>
@@ -24,10 +27,13 @@ internal sealed class CommanderFogOfWarService : ICommanderTickPersistent, IComm
     private const float MobileMemorySeconds = 4f;
     private const float FreshSeconds = 2f;
 
+    /// <summary>How often a guest fetches a memory that has grown. Its own shroud covers the time between.</summary>
+    private const float FetchSeconds = 20f;
+
     private static readonly HashSet<Unit> Hidden = new();
 
-    /// <summary>Enemy buildings the local side has had in sight at least once.</summary>
-    private static readonly HashSet<Unit> SeenBuildings = new();
+    /// <summary>Enemy buildings the local side has had in sight at least once, by persistent id.</summary>
+    private static readonly HashSet<uint> SeenBuildings = new();
 
     // A hidden light's own mask, put back on reveal.
     private static readonly Dictionary<Light, int> LightMasks = new();
@@ -40,8 +46,25 @@ internal sealed class CommanderFogOfWarService : ICommanderTickPersistent, IComm
     private static readonly List<Unit> FreshScratch = new();
 
     private readonly CommanderFogShroud shroud = new();
+    private readonly CommanderFogMemory memory = new();
     private FactionHQ? shroudHq;
+
+    /// <summary>The side the shroud's ground belongs to; kept while the player is on no side.</summary>
+    private FactionHQ? side;
+    private bool fogOn;
+    private bool recalled;
+    private int hostRevision;
+    private int fetchedRevision;
+    private float nextFetchAt;
     private float nextAt;
+
+    internal CommanderFogOfWarService()
+    {
+        CommanderNetwork.OnSync(SyncRevision);
+        CommanderNetwork.OnHost("fog.get", HostSendMemory);
+        CommanderNetwork.OnGuest("fog.rev", HearRevision);
+        CommanderNetwork.OnGuest("fog.map", ApplyMemory);
+    }
 
     public void ResetSession()
     {
@@ -51,19 +74,29 @@ internal sealed class CommanderFogOfWarService : ICommanderTickPersistent, IComm
         LightMasks.Clear();
         FreshUntil.Clear();
         shroud.ResetSession();
+        memory.ResetSession();
         shroudHq = null;
+        side = null;
+        fogOn = false;
+        ForgetFetched();
     }
 
     public void TickPersistent()
     {
         TickFresh();
         shroud.Tick(shroudHq);
+        if (fogOn && !CommanderNetwork.IsGuest)
+        {
+            memory.Tick();
+        }
+
         if (!CommanderScheduler.IsDue(ref nextAt, IntervalSeconds))
         {
             return;
         }
 
         bool on = CommanderSettings.FogOfWar && CommanderMapSettings.InMatch;
+        fogOn = on;
         FactionHQ? local = GameManager.GetLocalHQ(out FactionHQ hq) ? hq : null;
         shroudHq = on ? local : null;
         if (!on || local == null)
@@ -73,6 +106,7 @@ internal sealed class CommanderFogOfWarService : ICommanderTickPersistent, IComm
             return;
         }
 
+        Recall(local);
         List<Unit> units = UnitRegistry.allUnits;
         for (int i = 0; i < units.Count; i++)
         {
@@ -98,7 +132,6 @@ internal sealed class CommanderFogOfWarService : ICommanderTickPersistent, IComm
         // A unit that left the registry (despawned) is dropped without touching it.
         // A destroyed light's mask entry stays until ResetSession; prune here if matches run very long.
         Hidden.RemoveWhere(unit => unit == null);
-        SeenBuildings.RemoveWhere(unit => unit == null);
     }
 
     /// <summary>A unit just spawned: hidden before its first frame is drawn, not at the next tick.</summary>
@@ -135,10 +168,10 @@ internal sealed class CommanderFogOfWarService : ICommanderTickPersistent, IComm
         {
             if (inSight)
             {
-                SeenBuildings.Add(unit);
+                SeenBuildings.Add(unit.persistentID.Id);
             }
 
-            return SeenBuildings.Contains(unit);
+            return SeenBuildings.Contains(unit.persistentID.Id);
         }
 
         TrackingInfo? tracking = local.GetTrackingData(unit.persistentID);
@@ -149,6 +182,11 @@ internal sealed class CommanderFogOfWarService : ICommanderTickPersistent, IComm
     internal static bool IsHidden(Unit unit)
     {
         return Hidden.Contains(unit);
+    }
+
+    private static string NameOf(FactionHQ hq)
+    {
+        return hq.faction == null ? string.Empty : hq.faction.factionName;
     }
 
     private static void TickFresh()
@@ -243,5 +281,112 @@ internal sealed class CommanderFogOfWarService : ICommanderTickPersistent, IComm
         }
 
         Hidden.Clear();
+    }
+
+    /// <summary>Brings the local side's memory in: from this machine if it is the host, else by asking.</summary>
+    private void Recall(FactionHQ local)
+    {
+        if (local != side)
+        {
+            if (side != null)
+            {
+                shroud.Forget();
+                SeenBuildings.Clear();
+            }
+
+            side = local;
+            ForgetFetched();
+        }
+
+        if (!shroud.IsReady)
+        {
+            return;
+        }
+
+        if (CommanderNetwork.IsGuest)
+        {
+            if (hostRevision != fetchedRevision
+                && CommanderNetwork.HostHasMod
+                && CommanderScheduler.IsDueRealtime(ref nextFetchAt, FetchSeconds))
+            {
+                CommanderNetwork.Forward("fog.get");
+            }
+
+            return;
+        }
+
+        if (!recalled)
+        {
+            recalled = true;
+            if (memory.TryGet(local, out CommanderFogMemory.Side known))
+            {
+                shroud.Remember(known.Explored);
+                SeenBuildings.UnionWith(known.SeenBuildings);
+            }
+        }
+    }
+
+    private void ForgetFetched()
+    {
+        recalled = false;
+        hostRevision = 0;
+        fetchedRevision = 0;
+        nextFetchAt = 0f;
+    }
+
+    /// <summary>Only the number goes out with the sync; the ground itself is a few kB, sent when asked for.</summary>
+    private void SyncRevision(FactionHQ hq, List<string[]> messages)
+    {
+        if (fogOn && memory.TryGet(hq, out CommanderFogMemory.Side known))
+        {
+            messages.Add(new[] { "fog.rev", NameOf(hq), CommanderNetwork.Num(known.Revision) });
+        }
+    }
+
+    private void HostSendMemory(FactionHQ hq, string[] args)
+    {
+        if (fogOn && memory.TryGet(hq, out CommanderFogMemory.Side known))
+        {
+            CommanderNetwork.Reply(
+                "fog.map",
+                NameOf(hq),
+                CommanderNetwork.Num(known.Revision),
+                known.Encoded(),
+                string.Join(" ", known.SeenBuildings));
+        }
+    }
+
+    // Both carry the side's name: one sent just before a change of sides must not land on the new side.
+    private void HearRevision(string[] args)
+    {
+        if (side != null && CommanderNetwork.Arg(args, 1) == NameOf(side))
+        {
+            hostRevision = CommanderNetwork.Int(args, 2);
+        }
+    }
+
+    private void ApplyMemory(string[] args)
+    {
+        if (side == null || !shroud.IsReady || CommanderNetwork.Arg(args, 1) != NameOf(side))
+        {
+            return;
+        }
+
+        fetchedRevision = CommanderNetwork.Int(args, 2);
+        bool[] explored = shroud.NewGrid();
+        if (!CommanderFogMemory.TryDecode(CommanderNetwork.Arg(args, 3), explored))
+        {
+            CommanderPlugin.Log.LogWarning("Fog of war: the host's explored ground does not fit this map.");
+            return;
+        }
+
+        shroud.Remember(explored);
+        foreach (string id in CommanderNetwork.Arg(args, 4).Split(' '))
+        {
+            if (uint.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out uint value))
+            {
+                SeenBuildings.Add(value);
+            }
+        }
     }
 }

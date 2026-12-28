@@ -1,5 +1,27 @@
 ﻿# Changelog
 
+## 1.0.0.9
+
+### Added
+
+- Selecting an aircraft on a transport run shows its LZ in the 3D view and on the tactical map.
+
+### Changed
+
+- Clicking an aircraft in the AIR MISSIONS window selects the aircraft as well as its mission.
+- A hired base commander has at most 3 blueprints up at a time.
+
+### Fixed
+
+- A transport helicopter on a cargo run shows its travel line, through your travel points to its LZ, in the 3D view and on the map.
+- A travel point given to a transport helicopter is no longer skipped at once when it lies back toward the base it left from.
+- In multiplayer, players who join a host can buy researched vehicles such as the Boltstrike again, instead of being told they need a higher level depot or the research.
+- The NORMAL priority button in the research queue fits its text on one line.
+- With fog of war on, ground and buildings your side has discovered stay discovered when you disconnect and rejoin, and are the same for everyone on your side.
+- With fog of war on, changing sides no longer keeps what your old side had explored.
+- A hired base commander's builders drive to all the blueprints around their base, and a stuck one hands its job to another.
+- A hired base commander gets its money back for a blueprint no builder can reach.
+
 ## 1.0.0.8
 
 ### Fixed

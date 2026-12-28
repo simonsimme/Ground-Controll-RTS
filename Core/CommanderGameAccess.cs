@@ -786,6 +786,15 @@ internal static class CommanderGameAccess
         return depot.GetComponentInParent<Unit>();
     }
 
+    /// <summary>
+    /// The faction that owns a depot. The game fills <c>VehicleDepot.HQ</c> on the server only, so a
+    /// guest reads null there: every researched unit looked locked. The building's own faction is synced.
+    /// </summary>
+    internal static FactionHQ? GetDepotHq(VehicleDepot? depot)
+    {
+        return depot == null || depot.attachedUnit == null ? null : depot.attachedUnit.NetworkHQ;
+    }
+
     internal static VehicleDepot? GetFriendlyDepotFromUnit(Unit? unit, FactionHQ? localHq)
     {
         if (unit == null)

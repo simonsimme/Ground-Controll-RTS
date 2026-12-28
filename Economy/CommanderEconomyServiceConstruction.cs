@@ -551,6 +551,31 @@ internal sealed partial class CommanderEconomyService
         }
     }
 
+    /// <summary>A blueprint an AI runs: an AI faction's, or one a hired base commander placed. The
+    /// hired one's faction is the player's outside its own turn, so asking only about the faction
+    /// left its blueprints without the stuck-builder release and the refund.</summary>
+    private static bool IsAiRun(ConstructionSite site)
+    {
+        return site.HiredBy != null
+            || CommanderEnemyCommanderService.IsAiFaction(site.Hq, CommanderGameAccess.GetLocalHq());
+    }
+
+    /// <summary>The hired commander's own builder on its own blueprint. The player's builders help there
+    /// too, but keep the player's ROADS switch and range.</summary>
+    private static bool IsHiredBuilderOf(ConstructionSite site, Unit builder)
+    {
+        return site.HiredBy?.Units.Contains(builder.persistentID) == true;
+    }
+
+    /// <summary>How far a builder on a player's side goes to <paramref name="site"/> unasked. A hired
+    /// commander builds all round its base, so a site can be further than the player's range from a
+    /// depot on the other side of the strip.</summary>
+    private static float PlayerReachSquared(ConstructionSite site, Unit builder)
+    {
+        float range = IsHiredBuilderOf(site, builder) ? AiBuilderDriveMeters : AutoBuildRangeMeters;
+        return range * range;
+    }
+
     private static bool IsGuestMoving(Unit unit)
     {
         if (!GuestMoved.Contains(unit))
@@ -666,7 +691,8 @@ internal sealed partial class CommanderEconomyService
         if (builder is GroundVehicle vehicle)
         {
             CommanderRepairService.KeepAtCommandedDestination(vehicle);
-            if (CommanderEnemyCommanderService.IsAiFaction(site.Hq, CommanderGameAccess.GetLocalHq()))
+            if (CommanderEnemyCommanderService.IsAiFaction(site.Hq, CommanderGameAccess.GetLocalHq())
+                || IsHiredBuilderOf(site, builder))
             {
                 if (from.sqrMagnitude <= AiBuilderOffRoadMeters * AiBuilderOffRoadMeters && !RoadOnlyBuilders.Contains(builder))
                 {
@@ -871,6 +897,7 @@ internal sealed partial class CommanderEconomyService
             Rotation = rotation,
             QueuedAt = Time.time,
             BuildSeconds = GetBuildSeconds(definition),
+            HiredBy = CommanderBaseScope.Hired,
         };
         constructionSites.Add(site);
         AddBlocker(site);
@@ -928,11 +955,17 @@ internal sealed partial class CommanderEconomyService
             if (site.Progress < 1f)
             {
                 if (Time.time - site.QueuedAt > EnemyBlueprintTimeoutSeconds + site.BuildSeconds
-                    && CommanderEnemyCommanderService.IsAiFaction(site.Hq, CommanderGameAccess.GetLocalHq()))
+                    && IsAiRun(site))
                 {
                     constructionSites.RemoveAt(i);
                     RemoveBlocker(site);
                     site.Hq.AddFunds(site.Cost);
+                    if (site.HiredBy != null)
+                    {
+                        // It was paid out of the commander's allowance as well as the treasury.
+                        site.HiredBy.Budget += site.Cost;
+                    }
+
                     CommanderPlugin.Log.LogInfo(
                         $"Enemy commander ({site.Hq.faction.name}) gave up on its {site.Label} blueprint after "
                             + $"{Time.time - site.QueuedAt:0} s at {site.Progress:P0}: {DescribeStall(site)}. Refunded.");
@@ -1061,7 +1094,6 @@ internal sealed partial class CommanderEconomyService
         // A multiplayer guest's blueprints sit in the same list, so each faction's builders go to
         // that faction's sites only.
         CommanderRepairService? repair = CommanderRepairService.Instance;
-        float rangeSquared = AutoBuildRangeMeters * AutoBuildRangeMeters;
         for (int h = 0; h < constructionSites.Count; h++)
         {
             FactionHQ hq = constructionSites[h].Hq;
@@ -1080,14 +1112,11 @@ internal sealed partial class CommanderEconomyService
             // builder. AI builders have no range limit; the player's only take sites near their standby post.
             bool ai = CommanderEnemyCommanderService.IsAiFaction(hq, CommanderGameAccess.GetLocalHq());
             CollectIdleBuilders(hq, idleBuilderScratch);
-            if (ai)
+            for (int i = idleBuilderScratch.Count - 1; i >= 0; i--)
             {
-                for (int i = idleBuilderScratch.Count - 1; i >= 0; i--)
+                if (builderResting.TryGetValue(idleBuilderScratch[i], out float until) && Time.time < until)
                 {
-                    if (builderResting.TryGetValue(idleBuilderScratch[i], out float until) && Time.time < until)
-                    {
-                        idleBuilderScratch.RemoveAt(i);
-                    }
+                    idleBuilderScratch.RemoveAt(i);
                 }
             }
 
@@ -1131,11 +1160,11 @@ internal sealed partial class CommanderEconomyService
                 bool local = ai && site.Kind != CommanderBuildKind.NavalDock;
                 float driveSquared = AiBuilderDriveMeters * AiBuilderDriveMeters;
                 int nearest = -1;
-                float best = local ? driveSquared : ai ? float.MaxValue : rangeSquared;
+                float best = local ? driveSquared : float.MaxValue;
                 for (int i = 0; i < idleBuilderScratch.Count; i++)
                 {
                     float distance = SquareReach(repair, idleBuilderScratch[i], site.Site);
-                    if (distance <= best)
+                    if (distance <= best && (ai || distance <= PlayerReachSquared(site, idleBuilderScratch[i])))
                     {
                         best = distance;
                         nearest = i;
@@ -1180,7 +1209,7 @@ internal sealed partial class CommanderEconomyService
                     }
 
                     float distance = SquareReach(repair, builder, site.Site);
-                    float limit = !ai ? rangeSquared
+                    float limit = !ai ? PlayerReachSquared(site, builder)
                         : site.Kind == CommanderBuildKind.NavalDock ? float.MaxValue
                         : AiBuilderDriveMeters * AiBuilderDriveMeters;
                     if (distance <= limit && distance < best)
@@ -1241,7 +1270,7 @@ internal sealed partial class CommanderEconomyService
     /// so the job can be handed to a free builder instead.</summary>
     private bool IsStuckAiBuilder(ConstructionSite site, Unit builder)
     {
-        if (!CommanderEnemyCommanderService.IsAiFaction(site.Hq, CommanderGameAccess.GetLocalHq()))
+        if (!IsAiRun(site) || site.Ordered.Contains(builder))
         {
             return false;
         }
@@ -1523,6 +1552,9 @@ internal sealed partial class CommanderEconomyService
 
         /// <summary><c>Time.time</c> when it was paid for.</summary>
         internal float QueuedAt { get; set; }
+
+        /// <summary>The hired base commander that placed it, or null. Host only.</summary>
+        internal HiredCommander? HiredBy { get; set; }
 
         internal List<Unit> Builders { get; } = new();
 

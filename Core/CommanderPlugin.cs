@@ -76,6 +76,7 @@ public sealed class CommanderPlugin : BaseUnityPlugin
         CommanderScheduler.SelfCheck();
         CommanderPhysicsRate.SelfCheck();
         CommanderNetwork.SelfCheck();
+        CommanderFogMemory.SelfCheck();
         CommanderEnemyCommanderService.SelfCheck();
         CommanderEconomyService.SelfCheck();
         CommanderPriceProfile.SelfCheck();

@@ -321,7 +321,7 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
     internal static bool TryGetAutoAttackPoint(VehicleDepot depot, out GlobalPosition point)
     {
         point = default;
-        FactionHQ? own = depot.HQ;
+        FactionHQ? own = CommanderGameAccess.GetDepotHq(depot);
         Airbase? best = null;
         float bestDistance = float.MaxValue;
         foreach (KeyValuePair<string, Airbase> entry in FactionRegistry.airbaseLookup)
@@ -361,7 +361,7 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
             && !CommanderDraftService.IsDraftMission
             && (CommanderEconomyService.GetDepotLevel(CommanderGameAccess.GetDepotOwner(depot))
                     < CommanderEconomyService.GetRequiredDepotLevel(definition)
-                || CommanderEconomyService.IsResearchLocked(depot.HQ, definition));
+                || CommanderEconomyService.IsResearchLocked(CommanderGameAccess.GetDepotHq(depot), definition));
     }
 
     internal static string GetFactionFundsLabel()
@@ -676,7 +676,7 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
     internal bool QueueVehicle(DepotSpawnQueue queue, VehicleDefinition definition)
     {
         if (queue.Depot is VehicleDepot depot
-            && CommanderEconomyService.IsResearchLocked(depot.HQ, definition)
+            && CommanderEconomyService.IsResearchLocked(CommanderGameAccess.GetDepotHq(depot), definition)
             && CommanderEconomyService.GetRequiredTech(definition) is CommanderTech tech)
         {
             SetStatus($"Research {CommanderEconomyService.GetTechName(tech)} to buy that.");
@@ -736,7 +736,7 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
             && !CommanderDraftService.IsDraftMission
             && CommanderFactionVehicleService.GetReserveCount(definition) <= CountQueued(definition, unpaidOnly: true))
         {
-            if (!CommanderFactionVehicleService.CanPurchase(definition, queue.Depot.HQ))
+            if (!CommanderFactionVehicleService.CanPurchase(definition, CommanderGameAccess.GetDepotHq(queue.Depot)))
             {
                 SetStatus($"{CommanderGameAccess.GetVehicleLabel(definition)} is not available to this faction.");
                 return false;
@@ -1714,7 +1714,7 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
     private void RefreshFactionVehicleDefinitions()
     {
         factionVehicleDefinitions.Clear();
-        FactionHQ? hq = SelectedDepot == null ? CommanderGameAccess.GetLocalHq() : SelectedDepot.HQ;
+        FactionHQ? hq = SelectedDepot == null ? CommanderGameAccess.GetLocalHq() : CommanderGameAccess.GetDepotHq(SelectedDepot);
         for (int i = 0; i < vehicleDefinitions.Count; i++)
         {
             VehicleDefinition definition = vehicleDefinitions[i];
@@ -1809,7 +1809,7 @@ internal sealed class CommanderSpawnService : ICommanderActivate, ICommanderDeac
 
             VehicleDefinition definition = queue.PendingDefinitions[0];
             bool prepaid = queue.PendingPaid[0] > 0f;
-            if (!prepaid && !CommanderFactionVehicleService.CanAcquire(definition, queue.Depot.HQ, out string reason))
+            if (!prepaid && !CommanderFactionVehicleService.CanAcquire(definition, CommanderGameAccess.GetDepotHq(queue.Depot), out string reason))
             {
                 SetStatus(reason);
                 CommanderNotice.Fail($"{CommanderGameAccess.GetVehicleLabel(definition)} CANNOT SPAWN: {reason}");

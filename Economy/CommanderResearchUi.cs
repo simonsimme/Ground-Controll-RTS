@@ -456,7 +456,7 @@ internal sealed class CommanderResearchUi
                 Outline(row, CommanderUiTheme.Accent, 1f);
             }
 
-            const float priorityWidth = 64f;
+            const float priorityWidth = 76f;
             const float cancelWidth = 24f;
             float textWidth = row.width - priorityWidth - cancelWidth - 16f;
             if (GUI.Button(new Rect(row.x, row.y, textWidth, 24f), new GUIContent(string.Empty, "Show it in the tree."), GUIStyle.none))
@@ -468,7 +468,7 @@ internal sealed class CommanderResearchUi
             CommanderUiTheme.FitLineLabel(new Rect(row.x + 4f, row.y + 2f, textWidth, 20f), CommanderEconomyService.GetTechName(tech), CommanderUiTheme.Label);
             GUI.Label(new Rect(row.x + 4f, row.y + 22f, textWidth, 16f), $"{progress * 100f:0}%   {TimeLeftLabel(hq, tech, progress, rate)}", CommanderUiTheme.Caption);
             CommanderUiTheme.DrawBar(new Rect(row.x + 4f, row.yMax - 6f, row.width - 8f, 4f), progress, CommanderEconomyService.IsTechUnlocked(hq, tech) ? CommanderUiTheme.Accent : CommanderUiTheme.StatusColor(0.4f));
-            if (GUI.Button(new Rect(row.xMax - priorityWidth - cancelWidth - 8f, row.y + 4f, priorityWidth, 24f), new GUIContent(CommanderEconomyService.PriorityNames[priority], "Priority: its share of the flow. Click to change."), priority == 2 ? CommanderUiTheme.SelectedButton : CommanderUiTheme.Button))
+            if (CommanderUiTheme.FitWordButton(new Rect(row.xMax - priorityWidth - cancelWidth - 8f, row.y + 4f, priorityWidth, 24f), new GUIContent(CommanderEconomyService.PriorityNames[priority], "Priority: its share of the flow. Click to change."), priority == 2 ? CommanderUiTheme.SelectedButton : CommanderUiTheme.Button))
             {
                 service.CycleResearchPriority(tech);
             }

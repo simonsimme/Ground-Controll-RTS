@@ -100,7 +100,23 @@ internal sealed partial class CommanderAirCommandUi
                 service.GetMissionAircraftLabel(aircraft),
                 service.IsMissionAircraftSelected(aircraft) || IsUnitSelected(aircraft) ? CommanderUiTheme.SelectedButton : CommanderUiTheme.Button))
             {
-                service.ToggleMissionAircraft(aircraft);
+                // The aircraft is selected along with its mission. A second click lets go of both, but
+                // not if the aircraft was deselected elsewhere meanwhile: then it selects it again.
+                bool missionOpen = service.IsMissionAircraftSelected(aircraft);
+                bool close = missionOpen && IsUnitSelected(aircraft);
+                if (close || !missionOpen)
+                {
+                    service.ToggleMissionAircraft(aircraft);
+                }
+
+                if (close)
+                {
+                    CommanderSelectionService.DeselectUnit(aircraft);
+                }
+                else
+                {
+                    CommanderSelectionService.Instance?.SelectUnit(aircraft, false);
+                }
             }
 
             GUI.enabled = oldEnabled && !service.AwaitingAreaSelection;

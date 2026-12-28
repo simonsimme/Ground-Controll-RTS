@@ -730,7 +730,7 @@ internal sealed class CommanderNetwork : ICommanderTickPersistent
         // A refused depot request is asked again every few seconds; one line per change is enough.
         // Move orders arrive many times a second in a battle and say nothing a log reader needs, and
         // a queue report is a clock that changes every time.
-        string request = args[0] is "dest" or "team.report" or "hired.focus" ? string.Empty : string.Join(" ", args);
+        string request = args[0] is "dest" or "team.report" or "hired.focus" or "fog.get" ? string.Empty : string.Join(" ", args);
         if (request.Length > 0
             && (request != lastLoggedRequest || Time.realtimeSinceStartup - lastLoggedRequestAt > 60f))
         {
@@ -1047,6 +1047,13 @@ internal sealed class CommanderNetwork : ICommanderTickPersistent
     {
         List<string> verbs = new(HostHandlers.Keys);
         verbs.AddRange(GuestHandlers.Keys);
+
+        // The guest only asks for fog memory after the host has offered it, so a build without it loses
+        // nothing but the memory: no reason to refuse the other build.
+        verbs.RemoveAll(static verb => verb.StartsWith("fog.", StringComparison.Ordinal));
+
+        // Only draws LZ markers on a guest; a build without it ignores the message.
+        verbs.Remove("cargo.lzs");
         verbs.Sort(StringComparer.Ordinal);
 
         // FNV-1a: string.GetHashCode is not promised to agree between two machines.

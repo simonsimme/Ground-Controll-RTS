@@ -12,6 +12,9 @@ internal sealed partial class CommanderEconomyService
     /// <summary>Sites tried per enemy build before it gives up and waits for the next review.</summary>
     private const int EnemySiteAttempts = 12;
 
+    /// <summary>Most blueprints one hired base commander has waiting or going up at once.</summary>
+    private const int HiredMaxBlueprints = 3;
+
     /// <summary>
     /// The dock search: bearings marched out from each base, the march step (each step is one
     /// terrain probe, so this is the cost knob), bisections to pin the water's edge, and how many
@@ -619,14 +622,22 @@ internal sealed partial class CommanderEconomyService
         return distance < float.MaxValue;
     }
 
+    /// <summary>
+    /// One blueprint per builder at the base. A hired commander counts only its own blueprints (its one
+    /// base is the nearest to everything, so the player's elsewhere counted against it) and has at most
+    /// <see cref="HiredMaxBlueprints"/> up at a time.
+    /// </summary>
     private static bool HasBlueprintRoom(FactionHQ hq, Airbase airbase)
     {
         CommanderEconomyService? service = Instance;
+        HiredCommander? hired = CommanderBaseScope.Hired;
         int blueprints = 0;
         for (int i = 0; service != null && i < service.constructionSites.Count; i++)
         {
             ConstructionSite site = service.constructionSites[i];
-            if (ReferenceEquals(site.Hq, hq) && FindNearestHeldBase(hq, site.Site, float.MaxValue) == airbase)
+            if (hired != null
+                ? ReferenceEquals(site.HiredBy, hired)
+                : ReferenceEquals(site.Hq, hq) && FindNearestHeldBase(hq, site.Site, float.MaxValue) == airbase)
             {
                 blueprints++;
             }
@@ -649,7 +660,8 @@ internal sealed partial class CommanderEconomyService
             }
         }
 
-        return blueprints < Mathf.Max(1, builders);
+        int limit = Mathf.Max(1, builders);
+        return blueprints < (hired != null ? Mathf.Min(HiredMaxBlueprints, limit) : limit);
     }
 
     private static Airbase? FindNearestHeldBase(FactionHQ hq, GlobalPosition at, float radius)

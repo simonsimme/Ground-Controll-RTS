@@ -209,20 +209,17 @@ internal sealed class CommanderWorldMarkerRenderer
             DrawMarker(camera, supplyRoute[i], label, new Color(0.2f, 0.78f, 1f, 0.92f));
         }
 
-        if (!supplyWindowVisible)
-        {
-            return;
-        }
-
-        supplyHeliService.CopyActiveDeliveryTargets(deliveryTargets);
+        // Every run's LZ while the TRANSPORT window shows them, otherwise only the selected transports'.
+        bool selectedOnly = !supplyWindowVisible;
+        supplyHeliService.CopyActiveDeliveryTargets(deliveryTargets, selectedOnly);
         for (int i = 0; i < deliveryTargets.Count; i++)
         {
-            DrawMarker(camera, deliveryTargets[i], "LZ", new Color(0.35f, 0.9f, 0.42f, 0.9f));
+            DrawLandingZone(camera, deliveryTargets[i]);
         }
 
         if (!IsSceneHiddenByMap)
         {
-            supplyHeliService.CopyActiveDropLines(dropLines);
+            supplyHeliService.CopyActiveDropLines(dropLines, selectedOnly);
             for (int i = 0; i + 1 < dropLines.Count; i += 2)
             {
                 DrawLzLine(camera, dropLines[i], dropLines[i + 1]);

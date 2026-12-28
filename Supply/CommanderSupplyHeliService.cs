@@ -121,6 +121,10 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
         CommanderNetwork.OnHost("cargo", HostCargoRun);
         CommanderNetwork.OnHost("cargo.lz", HostSetLz);
         CommanderNetwork.OnHost("naval.supply", HostNavalSupply);
+        CommanderNetwork.OnSync(SyncCargoRoutes);
+        CommanderNetwork.OnGuest("cargo.routes", ApplyCargoRoutes);
+        CommanderNetwork.OnSync(SyncLzs);
+        CommanderNetwork.OnGuest("cargo.lzs", ApplyLzs);
     }
 
     internal static CommanderSupplyHeliService? Instance { get; private set; }
@@ -277,6 +281,8 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
         aircraftOptions.Clear();
         airbaseOptions.Clear();
         assignedMissions.Clear();
+        guestRoutes.Clear();
+        remoteRuns.Clear();
         terrainClearanceAutopilots.Clear();
         assignedAutopilotAircraft.Clear();
         pendingTerrainAutopilotBindings.Clear();
@@ -530,46 +536,58 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
         return $"{(option.Ready ? "READY" : "WAIT")} | {option.Label} | {distance}";
     }
 
-    internal void CopyActiveDeliveryTargets(List<GlobalPosition> targets)
+    /// <summary>The LZs still to be delivered to: every run's, or only those of our selected transports.</summary>
+    internal void CopyActiveDeliveryTargets(List<GlobalPosition> targets, bool selectedOnly)
     {
         targets.Clear();
         foreach (KeyValuePair<Aircraft, CargoMission> entry in assignedMissions)
         {
             CargoMission mission = entry.Value;
-            if (entry.Key == null || entry.Key.disabled || mission.Cancelled)
+            if (entry.Key == null || entry.Key.disabled || mission.Cancelled || (selectedOnly && !IsSelectedOwnTransport(entry.Key)))
             {
                 continue;
             }
 
-            if (mission.FixedWing)
+            AddRemainingTargets(mission, targets);
+        }
+
+        foreach (KeyValuePair<Aircraft, RemoteRun> entry in remoteRuns)
+        {
+            if (entry.Key != null && !entry.Key.disabled && (!selectedOnly || IsSelectedOwnTransport(entry.Key)))
             {
-                // Every drop point still to come, so a split plan shows where the rest will land.
-                for (int i = Mathf.Clamp(mission.DropLegIndex, 0, mission.DeliveryTargets.Count); i < mission.DeliveryTargets.Count; i++)
-                {
-                    targets.Add(mission.DeliveryTargets[i]);
-                }
-            }
-            else if (mission.TargetOverrideActive)
-            {
-                targets.Add(mission.Target);
+                targets.AddRange(entry.Value.Points);
             }
         }
 
         // Points already clicked for an armed plan that wants more.
-        targets.AddRange(planClicks);
+        if (!selectedOnly)
+        {
+            targets.AddRange(planClicks);
+        }
     }
 
     /// <summary>Start and end of every LINE drop still to fly, in pairs, for the green line between its markers.</summary>
-    internal void CopyActiveDropLines(List<GlobalPosition> ends)
+    internal void CopyActiveDropLines(List<GlobalPosition> ends, bool selectedOnly)
     {
         ends.Clear();
         foreach (KeyValuePair<Aircraft, CargoMission> entry in assignedMissions)
         {
             CargoMission mission = entry.Value;
-            if (entry.Key != null && !entry.Key.disabled && !mission.Cancelled && mission.FixedWing && mission.DropLine && mission.DeliveryTargets.Count >= 2)
+            if (entry.Key != null && !entry.Key.disabled && !mission.Cancelled && mission.FixedWing && mission.DropLine && mission.DeliveryTargets.Count >= 2
+                && (!selectedOnly || IsSelectedOwnTransport(entry.Key)))
             {
                 ends.Add(mission.DeliveryTargets[0]);
                 ends.Add(mission.DeliveryTargets[1]);
+            }
+        }
+
+        foreach (KeyValuePair<Aircraft, RemoteRun> entry in remoteRuns)
+        {
+            if (entry.Value.Line && entry.Value.Points.Count >= 2 && entry.Key != null && !entry.Key.disabled
+                && (!selectedOnly || IsSelectedOwnTransport(entry.Key)))
+            {
+                ends.Add(entry.Value.Points[0]);
+                ends.Add(entry.Value.Points[1]);
             }
         }
     }
@@ -1293,6 +1311,29 @@ internal sealed partial class CommanderSupplyHeliService : ICommanderActivate, I
         }
 
         return true;
+    }
+
+    private static void AddRemainingTargets(CargoMission mission, List<GlobalPosition> targets)
+    {
+        if (mission.FixedWing)
+        {
+            // Every drop point still to come, so a split plan shows where the rest will land.
+            for (int i = Mathf.Clamp(mission.DropLegIndex, 0, mission.DeliveryTargets.Count); i < mission.DeliveryTargets.Count; i++)
+            {
+                targets.Add(mission.DeliveryTargets[i]);
+            }
+        }
+        else if (mission.TargetOverrideActive)
+        {
+            targets.Add(mission.Target);
+        }
+    }
+
+    /// <summary>An enemy transport can be selected to inspect it, but where it is going is not ours to see.</summary>
+    private static bool IsSelectedOwnTransport(Aircraft aircraft)
+    {
+        return CommanderSelectionService.Instance?.IsSelected(aircraft) == true
+            && CommanderGameAccess.IsFriendlyUnit(aircraft, CommanderGameAccess.GetLocalHq());
     }
 
     private static bool TryGetAmmunitionCargoCapacity(CargoChoice choice, out float capacity)
