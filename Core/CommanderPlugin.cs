@@ -2,6 +2,7 @@
 using BepInEx;
 using HarmonyLib;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace GroundControlRts;
 
@@ -34,9 +35,16 @@ public sealed class CommanderPlugin : BaseUnityPlugin
     // Unity mixes at most numRealVoices sources (the game ships 64) and silences the rest; big battles
     // exceed that and all sound cuts out. Reset restarts the audio system and stops every source, so it
     // runs here, before any scene plays. The virtual cap (512) is raised too, since Unity logs a
-    // warning for every sound past it.
+    // warning for every sound past it. A dedicated server plays no sound and crashes on the reset, and
+    // no network is up yet to ask, so it is told by running without a window or a graphics card.
     private static void RaiseAudioVoiceLimit()
     {
+        if (Application.isBatchMode || SystemInfo.graphicsDeviceType == GraphicsDeviceType.Null)
+        {
+            Log.LogInfo("Audio voices: left alone on a dedicated server.");
+            return;
+        }
+
         const int WantedVirtualVoices = 2048;
         AudioConfiguration audio = AudioSettings.GetConfiguration();
         int wanted = Mathf.Clamp(CommanderSettings.RealAudioVoices, 1, 255);

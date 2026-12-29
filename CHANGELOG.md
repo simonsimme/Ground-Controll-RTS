@@ -1,5 +1,11 @@
 ﻿# Changelog
 
+## Unreleased
+
+### Fixed
+
+- Dedicated servers no longer crash on startup when the mod raises the audio voice limit.
+
 ## 1.0.0.9
 
 ### Added
